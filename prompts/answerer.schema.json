@@ -1,0 +1,18 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["action", "key", "text", "issue_title", "issue_body", "question", "reading"],
+  "properties": {
+    "action": {
+      "type": "string",
+      "enum": ["choose", "new_issue", "ask"],
+      "description": "choose = the owner picked an option; new_issue = the owner asks for a separate task; ask = it is not clear, ask the owner back"
+    },
+    "key": { "type": "string", "description": "The letter of the chosen option (choose); \"\" otherwise" },
+    "text": { "type": "string", "description": "The owner's instructions, for an option that takes a sentence; \"\" otherwise" },
+    "issue_title": { "type": "string", "description": "The title of the new task (new_issue); \"\" otherwise" },
+    "issue_body": { "type": "string", "description": "What the new task is, as the owner asked for it (new_issue); \"\" otherwise" },
+    "question": { "type": "string", "description": "One short question back to the owner (ask); \"\" otherwise" },
+    "reading": { "type": "string", "description": "One sentence to the owner: how you read their answer" }
+  }
+}

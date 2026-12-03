@@ -9,12 +9,12 @@ import { test } from "node:test"
 import { fileURLToPath } from "node:url"
 import { loadConfig, presetOf } from "../cli/core/config.mjs"
 import { FIX_WORKFLOW, REVIEW_WORKFLOW } from "../cli/core/plan.mjs"
-import { CALLERS, OWN_CHECK, parseCaller } from "../cli/roles/doctor.mjs"
+import { ANSWER_CALLER, CALLERS, OWN_CHECK, parseCaller } from "../cli/roles/doctor.mjs"
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url))
 const read = (path) => readFileSync(join(ROOT, path), "utf8")
-const REUSABLE = ["tick", "fix", "review"].map((n) => ({ name: n, path: `.github/workflows/${n}.yml`, text: read(`.github/workflows/${n}.yml`) }))
-const CALLER = CALLERS.map((c) => ({ ...c, path: `templates/workflows/${c.file}`, text: read(`templates/workflows/${c.file}`) }))
+const REUSABLE = ["tick", "fix", "review", "answer"].map((n) => ({ name: n, path: `.github/workflows/${n}.yml`, text: read(`.github/workflows/${n}.yml`) }))
+const CALLER = [...CALLERS, ANSWER_CALLER].map((c) => ({ ...c, path: `templates/workflows/${c.file}`, text: read(`templates/workflows/${c.file}`) }))
 const ALL = [...REUSABLE, ...CALLER]
 const code = (text) =>
   text
@@ -56,8 +56,8 @@ test("runScripts finds one-line and block scripts", () => {
 })
 
 test("the files the task names are all there, and nothing else is in the workflow directories", () => {
-  assert.deepEqual(readdirSync(join(ROOT, ".github/workflows")).sort(), ["fix.yml", "review.yml", "tick.yml"])
-  assert.deepEqual(readdirSync(join(ROOT, "templates/workflows")).sort(), ["pipeline-fix.yml", "pipeline-review.yml", "pipeline-tick.yml"])
+  assert.deepEqual(readdirSync(join(ROOT, ".github/workflows")).sort(), ["answer.yml", "fix.yml", "review.yml", "tick.yml"])
+  assert.deepEqual(readdirSync(join(ROOT, "templates/workflows")).sort(), ["pipeline-answer.yml", "pipeline-fix.yml", "pipeline-review.yml", "pipeline-tick.yml"])
 })
 
 test("no tabs and no CRLF (YAML forbids one and GitHub chokes on neither quietly)", () => {
@@ -215,6 +215,7 @@ test("each reusable workflow runs exactly its command, with numbers passed throu
     tick: [`${engine} tick --dry="$DRY"`],
     fix: [`${engine} fix prepare --issue="$ISSUE" --row="$ROW" --pr="$PR" --dry="$DRY" ${dirs.order}`, `${engine} fix agent ${dirs.order} ${dirs.result}`, `${engine} fix publish ${dirs.order} --sha256="$ORDER_SHA256" ${dirs.result}`],
     review: [`${engine} review prepare --pr="$PR" --dry="$DRY" ${dirs.order}`, `${engine} review agent ${dirs.order} ${dirs.result}`, `${engine} review publish ${dirs.order} --sha256="$ORDER_SHA256" ${dirs.result}`],
+    answer: [`${engine} answer prepare --item="$ITEM" --comment="$COMMENT" --dry="$DRY" ${dirs.order}`, `${engine} answer agent ${dirs.order} ${dirs.result}`, `${engine} answer publish ${dirs.order} --sha256="$ORDER_SHA256" ${dirs.result}`],
   }
   for (const f of REUSABLE) {
     const scripts = runScripts(code(f.text))
@@ -259,7 +260,8 @@ test("every job has a fixed timeout and a name the dispatcher can tell from the 
   // GitHub ends a hosted job after 360 minutes whatever the file says.
   assert.ok(minutes.fix >= 180 && minutes.fix <= 360)
   // the jobs around the agent's only talk to GitHub
-  for (const k of ["fix-prepare", "fix-publish", "review-prepare", "review-publish"]) assert.ok(minutes[k] > 0 && minutes[k] <= 30, k)
+  assert.ok(minutes.answer > 0 && minutes.answer <= 120)
+  for (const k of ["fix-prepare", "fix-publish", "review-prepare", "review-publish", "answer-prepare", "answer-publish"]) assert.ok(minutes[k] > 0 && minutes[k] <= 30, k)
 })
 
 test("the limits the doctor warns about fit under the job timeouts", async () => {

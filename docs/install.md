@@ -493,6 +493,25 @@ on by itself (`<prefix>*`); a `track` of your own must match the tags the pipeli
 If GitHub refuses a release twice (a tag rule, say), the board asks you to look. Create the
 labels first, or let the doctor's `--fix` do it.
 
+## Answer decision items in your own words
+
+By default only an option letter is an answer to a decision item (`A`, or
+`B: what to change`). With
+
+```yaml
+answers:
+  agent: true
+```
+
+and `templates/workflows/pipeline-answer.yml` copied to `.github/workflows/`, an owner's
+answer in plain words ("looks fine, ship it", "make the button smaller first") is read by an
+agent: the reviewer's CLI and model, with read-only tools and nothing else to read. It may
+only pick one of the item's options (with your instructions, for a rework), open a new plain
+issue for a separate request (nobody works on it until you label it), or ask you back. It
+says on the item how it read you; a choice is applied `apply_after_minutes` later (default
+15), so you can correct it by writing again before then. Each reading is an agent run and
+counts towards `limits.daily_runs` and `limits.daily_usd`.
+
 ## What runs where and what it can access
 
 The executor and the reviewer each run as **three jobs on three separate runners**. The

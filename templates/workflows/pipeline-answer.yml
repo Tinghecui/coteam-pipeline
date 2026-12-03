@@ -1,0 +1,55 @@
+# Copy to .github/workflows/pipeline-answer.yml in your repository (on the default branch),
+# only if you set answers.agent: true in .coteam/pipeline.yml.
+#
+# The answerer: reads an owner's answer to a decision item that is written in plain words
+# instead of an option letter, with read-only tools, and posts on the item what it means.
+# Started by the dispatcher.
+#
+# Replace the version (twice below) with the release you install. Keep the name, the file
+# name and the run-name: the dispatcher starts this workflow as pipeline-answer.yml.
+# Keep it dispatch-only.
+name: pipeline-answer
+run-name: "pipeline-answer #${{ inputs.item }}"
+
+on:
+  workflow_dispatch:
+    inputs:
+      item:
+        description: "Decision item (issue number)"
+        type: string
+        required: true
+      comment:
+        description: "Id of the owner's comment to read"
+        type: string
+        required: true
+      dry:
+        description: "Run the answerer but write nothing"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  pipeline:
+    uses: Tinghecui/coteam-pipeline/.github/workflows/answer.yml@v0.6.0
+    with:
+      engine_ref: v0.6.0
+      app_id: ${{ vars.PIPELINE_APP_ID }}
+      # Optional: see the note on PIPELINE_BOT in pipeline-tick.yml.
+      bot_login: ${{ vars.PIPELINE_BOT }}
+      # Optional: where the agent's job runs. It goes with the reviewer (same CLI and model).
+      # See "Run the agent on your own machine" in docs/install.md.
+      agent_runs_on: ${{ vars.PIPELINE_REVIEWER_RUNS_ON || vars.PIPELINE_AGENT_RUNS_ON }}
+      item: ${{ inputs.item }}
+      comment: ${{ inputs.comment }}
+      dry: ${{ inputs.dry }}
+    secrets:
+      PIPELINE_APP_KEY: ${{ secrets.PIPELINE_APP_KEY }}
+      # One of the two (or neither, on a self-hosted runner whose CLI is logged in).
+      ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+      CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+      # For the Codex CLI (agents: codex in .coteam/pipeline.yml).
+      OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+      # Optional, for Codex: another endpoint in place of api.openai.com (docs/install.md).
+      OPENAI_BASE_URL: ${{ secrets.OPENAI_BASE_URL }}

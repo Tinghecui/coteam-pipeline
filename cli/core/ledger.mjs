@@ -1,5 +1,5 @@
 // The ledger: `ledger.jsonl` on the `pipeline/ledger` branch, one JSON object per agent run:
-//   { at, role: "executor"|"reviewer", agent: "claude"|"codex", issue, row, pr, run, outcome, turns, usd, model, merged? }
+//   { at, role: "executor"|"reviewer"|"answerer", agent: "claude"|"codex", issue, row, pr, run, outcome, turns, usd, model, merged? }
 // (`agent` is missing on lines written before v0.4.0: those were all Claude Code.)
 // plus, when the agent CLI could not be used at all (outcome "unavailable"):
 //   { unavailable: <reason code>, resets_at?: <ISO time> }
@@ -32,7 +32,7 @@ export function parseLedger(text) {
 // use up the issue's allowance, or a refusal would count as an attempt and the issue would be
 // called stuck without the agent ever having looked at it.
 export const NOT_AN_ATTEMPT = ["unavailable", "skipped", "dry"]
-const AGENT_ROLES = ["executor", "reviewer"]
+const AGENT_ROLES = ["executor", "reviewer", "answerer"]
 
 // The executor runs that count against an issue's (or a row's) allowance, oldest first.
 //   row:   given = only this row; entries without a row count as row 0

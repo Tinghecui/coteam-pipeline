@@ -30,7 +30,7 @@ export { TEXT }
 // The order the lists are carried out in. Bookkeeping first, decisions next, then what
 // follows from them; dispatches last, so a round that breaks half-way starts nothing it has
 // not recorded.
-export const ORDER = ["markRows", "applyAnswers", "applyDefaults", "carry", "merge", "update", "closeItems", "refreshItems", "labels", "closeIssues", "release", "released", "openItems", "nudges", "notices", "dispatchReview", "dispatchRework", "dispatchFix"]
+export const ORDER = ["markRows", "applyAnswers", "applyDefaults", "carry", "merge", "update", "closeItems", "refreshItems", "labels", "closeIssues", "release", "released", "openItems", "nudges", "notices", "interpret", "dispatchReview", "dispatchRework", "dispatchFix"]
 
 const names = (labels) => (labels || []).map((l) => (typeof l === "string" ? l : l?.name)).filter(Boolean)
 const firstLine = (e) => String(e?.message || e).split("\n")[0].slice(0, 300)

@@ -125,6 +125,18 @@ issues:
   # right, say what is wrong on the issue and remove the label: the pipeline takes it up again.
   on_merge: close
 
+# Answers to decision items in an owner's own words.
+answers:
+  # false: only an option letter counts as an answer (`A`, `B: what to change`). true: an
+  # owner's answer in plain words is read by an agent (the reviewer's CLI and model, with
+  # read-only tools), which may only pick one of the item's options, open a new plain issue
+  # for a separate request, or ask back. Its reading is posted on the item. Needs the
+  # pipeline-answer.yml workflow; each reading is an agent run and counts towards the limits.
+  agent: false
+  # A choice the agent read is applied this many minutes after it said so, unless an owner
+  # writes on the item before that (to correct it). 0 = in the next round.
+  apply_after_minutes: 15
+
 # Releases (only in mode "on" for tagging; tracking works in every mode).
 release:
   # true: after a round that merged pipeline pull requests, the pipeline tags the newest merge

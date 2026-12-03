@@ -554,6 +554,10 @@ export const PLAN_TEXT = {
     notMerged: (n, why) => `PR #${n} is approved but not merged yet: ${why}`,
     behindUnknown: (n) => `PR #${n} is approved, but whether it is behind the base branch could not be read; not merged this round`,
     releaseFailed: (tag, n) => `${tag} was asked for ${n} times and no such release exists: not asked again (a tag rule, or no Contents: write for the App?); make it by hand, or delete the "release-try" comments to try again`,
+    reading: (item, by) => `item #${item}: @${by}'s answer is being read`,
+    readingLost: (item, by) => `item #${item}: reading @${by}'s answer left no result; it is not read again (an option letter is still taken)`,
+    readingHeld: (item, why) => `item #${item}: an owner's answer waits to be read: ${why}`,
+    readAs: (item, by, key, at) => `item #${item}: @${by}'s answer was read as option ${key}; applied after ${at} unless an owner writes before`,
     verifyUnknown: (n, label) => `#${n}: whether the "${label}" label was taken off by a person could not be read; left alone this round`,
     updatePending: (n) => `PR #${n}: bringing it up to date was asked for; waiting for the new commit`,
     updateFailed: (n, times) => `PR #${n}: bringing it up to date was asked for ${times} times and no new commit came; not asked again (GitHub refuses, for instance, when the base changed a workflow file and the App has no Workflows permission): update the branch by hand`,
@@ -572,6 +576,46 @@ export const PLAN_TEXT = {
     reopened: (n) => `#${n} was reopened but every row of its PR split is merged: nothing to do (add rows or open a new issue)`,
     closedNotRedone: (n, pr, label) => `#${n} is not dispatched: PR #${pr} was closed without merging; put the "${label}" label on the issue to redo it`,
   },
+}
+
+// ---- cli/core/answers.mjs, cli/roles/answer.mjs ----
+// An owner's answer in their own words, read by an agent (answers.agent).
+export const ANSWERS_TEXT = {
+  invalid: {
+    noOutput: "the agent gave no reading",
+    action: (a) => `the agent answered "${a}", which is not one of its moves`,
+    key: (k) => `the agent chose "${k}", which is not an option of this item`,
+    needsText: (k) => `option ${k} needs the owner's instructions and the agent gave none`,
+    noTitle: "the agent asked for a new issue without a title",
+    noQuestion: "the agent wanted to ask back but wrote no question",
+  },
+  comment: {
+    reading: (by, reading) => `@${by}, I read your answer as: ${reading || "(no summary given)"}`,
+    choose: (key, text, minutes) =>
+      `That is option **${key}**${text ? ` with: "${text}"` : ""}. It is applied ${minutes > 0 ? `in ${minutes} minutes` : "in the next round"}, unless you write here before then: answer with an option letter (\`${key}\`, or another), or say what you meant.`,
+    newIssue: (n) => `That is a separate task: I opened #${n} for it (nobody works on it until it gets the work label). This question still waits for your answer.`,
+    ask: (question) => `I could not tell which option you mean. ${question}`,
+    failed: (by, why) => `@${by}, your answer could not be read (${why}). Please answer with an option letter, for example \`A\`, or \`B: what to change\`.`,
+    pending: (by) => `Reading @${by}'s answer.`,
+  },
+  failure: {
+    budget: (reason) => `not read: ${reason}`,
+    unavailable: (why) => `the agent could not be used (${why})`,
+    noOutput: (rc) => `the agent ended without a reading (exit ${rc})`,
+    noResult: "the agent's job left no result",
+    crashed: (why) => `the agent's job failed: ${why}`,
+  },
+  skip: {
+    off: 'mode is "off"',
+    disabled: "answers.agent is off",
+    noItem: (n) => `#${n} is not an open decision item`,
+    noComment: (id) => `comment ${id} is not on the item`,
+    notOwner: (login) => `@${login} is not an owner`,
+    letter: "the comment is already an option letter",
+    done: "this answer was read already",
+  },
+  issueFrom: (item, by) => `Opened from @${by}'s answer on decision item #${item}.`,
+  prompt: { needsText: "takes a sentence: the instructions" },
 }
 
 // ---- cli/core/board.mjs ----
@@ -625,6 +669,7 @@ export const TICK_TEXT = {
     labels: (e) => (e.add ? `put the label "${e.add}" on #${e.on}` : `remove the label "${e.remove}" from #${e.on}`),
     release: (e) => `release ${e.tag} (${e.prs.map((n) => `PR #${n}`).join(", ")})`,
     released: (e) => `mark PR #${e.pr} released in ${e.tag}`,
+    interpret: (e) => `have the answer in comment ${e.comment} on item #${e.item} read`,
     closeIssues: (e) => (e.verify ? `label #${e.issue} for verification: everything is merged` : `close #${e.issue}: everything is merged`),
     openItems: (e) => `open a decision item (${e.kind}, ${e.cause}) for ${e.pr ? `PR #${e.pr}` : `#${e.issue}`}`,
     merge: (e) => `merge PR #${e.pr} (${e.by})`,

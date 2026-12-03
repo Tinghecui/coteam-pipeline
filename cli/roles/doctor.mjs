@@ -23,6 +23,8 @@ export const CALLERS = [
   { file: "pipeline-fix.yml", reusable: "fix" },
   { file: "pipeline-review.yml", reusable: "review" },
 ]
+// Needed only when answers.agent is on.
+export const ANSWER_CALLER = { file: "pipeline-answer.yml", reusable: "answer" }
 // Which check runs are the pipeline's own and not the repository's CI: core/decide.mjs.
 export { OWN_CHECK }
 // What the bot token must be allowed to do, as GitHub names the permissions of an App.
@@ -42,7 +44,8 @@ export const BOT_VARIABLE = "PIPELINE_BOT"
 export const RUNS_ON_VARIABLE = "PIPELINE_AGENT_RUNS_ON"
 // One role's agent job somewhere else than the other's (v0.5.0): each wins over PIPELINE_AGENT_RUNS_ON.
 export const ROLE_RUNS_ON = { executor: "PIPELINE_EXECUTOR_RUNS_ON", reviewer: "PIPELINE_REVIEWER_RUNS_ON" }
-const ROLE_OF = { fix: "executor", review: "reviewer" }
+// The answerer runs where the reviewer does, on the same CLI.
+const ROLE_OF = { fix: "executor", review: "reviewer", answer: "reviewer" }
 // The ceilings of the CI jobs (.github/workflows/fix.yml, review.yml) less room for setup and checks.
 export const MAX_EXECUTOR_MINUTES = 240
 export const MAX_REVIEWER_MINUTES = 45
@@ -336,11 +339,12 @@ export async function run(opts, io) {
     else if (missing) add("labels", "ok", TEXT.labels.ok(wanted.length))
   }
 
-  // ---- the three caller workflows on the base branch ----
+  // ---- the three caller workflows on the base branch (four with answers.agent) ----
+  const callers = [...CALLERS, ...(config.answers?.agent ? [ANSWER_CALLER] : [])]
   const engines = []
   const parsed = []
   let callersOk = true
-  for (const c of CALLERS) {
+  for (const c of callers) {
     const bad = (state, text, hint) => {
       if (state === "FAIL") callersOk = false
       add(`workflow.${c.reusable}`, state, text, hint)
@@ -369,11 +373,12 @@ export async function run(opts, io) {
       if (!p.dispatch) bad("FAIL", TEXT.callers.notDispatch(c.file), TEXT.callers.noUsesHint(c.file))
       const extra = p.triggers.filter((t) => t !== "workflow_dispatch")
       if (extra.length) bad("FAIL", TEXT.callers.extraTrigger(c.file, extra[0]), TEXT.callers.extraTriggerHint)
-      const needs = c.reusable === "fix" ? /#\$\{\{\s*inputs\.issue\b|#\{0\}'\s*,\s*inputs\.issue\b/ : /#\$\{\{\s*inputs\.pr\b|#\{0\}'\s*,\s*inputs\.pr\b/
-      if (!needs.test(p.runName)) bad("FAIL", TEXT.callers.runName(c.file, c.reusable === "fix" ? '"#<issue>"' : '"PR #<number>"'), TEXT.callers.runNameHint(c.file))
+      const input = { fix: "issue", review: "pr", answer: "item" }[c.reusable]
+      const needs = new RegExp(`#\\$\\{\\{\\s*inputs\\.${input}\\b|#\\{0\\}'\\s*,\\s*inputs\\.${input}\\b`)
+      if (!needs.test(p.runName)) bad("FAIL", TEXT.callers.runName(c.file, { fix: '"#<issue>"', review: '"PR #<number>"', answer: '"#<item>"' }[c.reusable]), TEXT.callers.runNameHint(c.file))
     }
   }
-  if (engines.length === CALLERS.length) {
+  if (engines.length === callers.length) {
     const kinds = new Set(engines.map((e) => `${lower(e.repo)}@${e.ref}`))
     if (kinds.size > 1) {
       callersOk = false

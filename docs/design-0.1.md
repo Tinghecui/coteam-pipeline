@@ -422,6 +422,30 @@ Everything here is off by default; with the defaults a round plans what `v0.5.x`
   One release per round, not per PR: the merges of a round land together. Rejected:
   commit-message conventions for the bump (the executor writes those messages).
 
+## Answers in plain words, screenshots (added in `v0.7.0`)
+
+Both off by default.
+
+- **`answers.agent`** (`cli/core/answers.mjs`, `cli/roles/answer.mjs`, `answer.yml` and
+  the `pipeline-answer.yml` caller): in `answerOf` (plan), the newest owner comment on an
+  open item that is not an option letter is, with the option on, sent to the answerer: an
+  `interpret` mark (`{ comment }`) on the item, then a dispatch (list `interpret`, held by
+  the daily budget and the reviewer's cooldown). The answerer runs in three jobs like the
+  reviewer, on the reviewer's CLI, model, time limit and runner, with read-only tools in an
+  empty directory. Its output (schema `prompts/answerer.schema.json`) may only be `choose`
+  (an option key of the item; `text` = the owner's instructions for an option that takes a
+  sentence), `new_issue` (publish opens a plain issue, no labels) or `ask`. Publish
+  validates it against the options in the sealed order, strips marks and mentions, and
+  posts an `interpreted` mark with the reading. The tick applies a `choose` reading as the
+  owner's answer `apply_after_minutes` after it was posted, unless an owner wrote on the
+  item since (their newer words are read first, newest-first, as always). `ask`,
+  `new_issue` and a failed reading wait for the owner. A reading not back within the
+  reviewer's limit plus 30 minutes is not asked for again. Ledger role `answerer`: counts
+  towards the daily runs and spend. The prepare job checks again that an owner wrote the
+  comment (config.owners, else admin/maintain on the repository).
+  Rejected: letting the agent apply its reading at once (a wrong reading would merge);
+  free-form actions (anything beyond choosing among the item's options needs a person).
+
 ## Roles and io (added after the core landed)
 
 Every role is `cli/roles/<name>.mjs` exporting `async function run(opts, io) -> {ok, ...}`

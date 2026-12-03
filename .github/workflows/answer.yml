@@ -1,0 +1,265 @@
+# Reusable workflow: the answerer (`node cli/main.mjs answer`). It reads an owner's answer to
+# a decision item that is not an option letter (answers.agent) with read-only tools and
+# posts on the item what it means. It never merges, closes or dispatches anything.
+#
+# This file is a shell around the command line and holds no logic of its own. Called from
+# the user's repository by templates/workflows/pipeline-answer.yml, which only the dispatcher
+# (or a person with write access) starts through workflow_dispatch.
+#
+# Three jobs, three machines, as in review.yml (read the security notes there before editing
+# this file; they all hold here):
+#   - `prepare` and `publish` hold the bot's key and never run the agent or anything from
+#     the repository's checkout.
+#   - `agent` runs the agent in an empty directory, with the model credential and the
+#     workflow's own read-only token. PIPELINE_APP_KEY may not appear in that job.
+#   - `publish` believes the order only by the digest `prepare` reported, and treats the
+#     result as a stranger's.
+#   - Nothing from the event payload may appear in a `run:` script; the numbers reach the
+#     engine through `env:` and the engine refuses anything that is not a whole number.
+#   - Third-party actions: only actions/checkout, actions/setup-node, actions/upload-artifact
+#     and actions/download-artifact, by major version tag. A user who wants them
+#     pinned by commit SHA can fork this repository and pin them there.
+name: answer
+
+on:
+  workflow_call:
+    inputs:
+      engine_ref:
+        description: "The ref of the engine to run. Pass the same ref as in `uses: ...@<ref>`: a reusable workflow cannot read its own ref."
+        type: string
+        required: true
+      engine_repository:
+        description: "The engine's repository (owner/name). Change it only when running a fork."
+        type: string
+        default: Tinghecui/coteam-pipeline
+      app_id:
+        description: "The id of the GitHub App the pipeline acts as (repository variable PIPELINE_APP_ID)."
+        type: string
+        required: true
+      bot_login:
+        description: "Optional (repository variable PIPELINE_BOT). The engine works out the login the App writes as by itself; logins given here, separated by commas, are trusted as authors of marks in addition to it."
+        type: string
+        default: ""
+      claude_code_version:
+        description: "The exact version of the Claude Code CLI (@anthropic-ai/claude-code) to install on GitHub's machines. Pinned: the engine is tested against this one. A self-hosted runner uses its own CLI (at least the engine's MIN_CLAUDE, cli/io/machine.mjs)."
+        type: string
+        default: "2.1.302"
+      codex_version:
+        description: "The exact version of the Codex CLI (@openai/codex) to install on GitHub's machines when agents.executor or agents.reviewer is codex. A self-hosted runner uses its own CLI (at least the engine's MIN_CODEX, cli/io/machine.mjs)."
+        type: string
+        default: "0.170.0"
+      agent_runs_on:
+        description: "Where the agent's job runs (repository variable PIPELINE_AGENT_RUNS_ON): empty for GitHub's machines (ubuntu-latest), one runner label (self-hosted), or a JSON list of labels ([\"self-hosted\", \"pipeline\"]). Only the agent's job moves; the two jobs that hold the bot's key always run on GitHub's machines."
+        type: string
+        default: ""
+      item:
+        description: "The decision item's issue number."
+        type: string
+        required: true
+      comment:
+        description: "The id of the owner's comment to read."
+        type: string
+        required: true
+      dry:
+        description: "Run the answerer but write nothing to GitHub or the ledger."
+        type: boolean
+        default: false
+    secrets:
+      PIPELINE_APP_KEY:
+        description: "The private key (PEM) of the GitHub App. Given to the prepare and publish jobs, never to the agent's."
+        required: true
+      ANTHROPIC_API_KEY:
+        description: "The team's own Anthropic API key. Given to the agent's job only. Optional: without it, CLAUDE_CODE_OAUTH_TOKEN, or (on a self-hosted runner) the login of the runner's own CLI is used."
+        required: false
+      CLAUDE_CODE_OAUTH_TOKEN:
+        description: "A Claude subscription token (claude setup-token). Given to the agent's job only. Used when there is no ANTHROPIC_API_KEY."
+        required: false
+      OPENAI_API_KEY:
+        description: "The team's own OpenAI API key, for the Codex CLI (agents.executor or agents.reviewer: codex). Given to the agent's job only, and there only to Codex. Optional on a self-hosted runner whose Codex is logged in."
+        required: false
+      OPENAI_BASE_URL:
+        description: "For the Codex CLI: an endpoint that speaks OpenAI's API, in place of api.openai.com (a gateway or relay). Given to Codex as its openai_base_url setting."
+        required: false
+
+# The workflow's own token may read the repository's contents, nothing else. The reading is
+# written by the engine with the bot token.
+permissions:
+  contents: read
+
+jobs:
+  prepare:
+    name: pipeline-answer-prepare
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    outputs:
+      go: ${{ steps.prepare.outputs.go }}
+      order_sha256: ${{ steps.prepare.outputs.order_sha256 }}
+      engine_sha: ${{ steps.prepare.outputs.engine_sha }}
+      # claude | codex: the agent CLI the config names for this role.
+      agent_cli: ${{ steps.prepare.outputs.agent_cli }}
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v4
+        with:
+          # The base branch as dispatched, one commit: the engine reads the config from it.
+          path: repo
+          fetch-depth: 1
+          persist-credentials: false
+      - name: Check out the engine
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ inputs.engine_repository }}
+          ref: ${{ inputs.engine_ref }}
+          path: engine
+          fetch-depth: 1
+          persist-credentials: false
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Prepare the work order
+        id: prepare
+        working-directory: repo
+        env:
+          PIPELINE_APP_ID: ${{ inputs.app_id }}
+          PIPELINE_APP_KEY: ${{ secrets.PIPELINE_APP_KEY }}
+          PIPELINE_BOT: ${{ inputs.bot_login }}
+          ITEM: ${{ inputs.item }}
+          COMMENT: ${{ inputs.comment }}
+          DRY: ${{ inputs.dry }}
+        run: node "$GITHUB_WORKSPACE/engine/cli/main.mjs" answer prepare --item="$ITEM" --comment="$COMMENT" --dry="$DRY" --order="$RUNNER_TEMP/pipeline-order"
+      - name: Hand the work order on
+        if: steps.prepare.outputs.go == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: pipeline-order
+          path: ${{ runner.temp }}/pipeline-order/order.json
+          if-no-files-found: error
+          # A run that is started again writes its order anew.
+          overwrite: true
+          retention-days: 1
+
+  agent:
+    # Dispatch-only, like the reviewer: its check runs sit on a commit of the base branch.
+    name: pipeline-answer
+    needs: prepare
+    if: needs.prepare.outputs.go == 'true'
+    # The one job that may move to a machine of the team's own (agent_runs_on). It holds no
+    # key that can write to GitHub, so a machine it runs on learns nothing that lets it.
+    runs-on: ${{ startsWith(inputs.agent_runs_on, '[') && fromJSON(inputs.agent_runs_on) || inputs.agent_runs_on || 'ubuntu-latest' }}
+    # A fixed ceiling, not the working limit: the engine stops the agent after
+    # limits.reviewer_minutes (default 20), as it does the reviewer.
+    timeout-minutes: 60
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v4
+        with:
+          # One commit of the base branch, for the config. The agent itself runs in an empty directory.
+          path: repo
+          fetch-depth: 1
+          persist-credentials: false
+      - name: Check out the engine
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ inputs.engine_repository }}
+          # The commit the prepare job ran, so the three jobs run one and the same engine.
+          ref: ${{ needs.prepare.outputs.engine_sha || inputs.engine_ref }}
+          path: engine
+          fetch-depth: 1
+          persist-credentials: false
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install the Claude Code CLI
+        # On GitHub's machines only. A self-hosted runner keeps its own CLI and its login;
+        # the engine checks its version before the agent starts.
+        if: runner.environment == 'github-hosted' && needs.prepare.outputs.agent_cli != 'codex'
+        env:
+          CLAUDE_CODE_VERSION: ${{ inputs.claude_code_version }}
+        run: npm install --global --no-audit --no-fund "@anthropic-ai/claude-code@$CLAUDE_CODE_VERSION"
+      - name: Install the Codex CLI
+        if: runner.environment == 'github-hosted' && needs.prepare.outputs.agent_cli == 'codex'
+        env:
+          CODEX_VERSION: ${{ inputs.codex_version }}
+        run: npm install --global --no-audit --no-fund "@openai/codex@$CODEX_VERSION"
+      - name: Take the work order
+        uses: actions/download-artifact@v4
+        with:
+          name: pipeline-order
+          path: ${{ runner.temp }}/pipeline-order
+      - name: Run the agent
+        working-directory: repo
+        env:
+          # The workflow's own token: it can read this repository's contents and nothing else
+          # (see `permissions` above). The bot's key is not in this job.
+          PIPELINE_TOKEN: ${{ github.token }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          # Each CLI is given only its own credential (cli/io/agent.mjs).
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          OPENAI_BASE_URL: ${{ secrets.OPENAI_BASE_URL }}
+          # Where this job runs and whether the repository is private: a self-hosted runner
+          # for a public repository is refused (cli/io/machine.mjs).
+          PIPELINE_RUNNER_ENVIRONMENT: ${{ runner.environment }}
+          PIPELINE_REPO_PRIVATE: ${{ github.event.repository.private }}
+        run: node "$GITHUB_WORKSPACE/engine/cli/main.mjs" answer agent --order="$RUNNER_TEMP/pipeline-order" --result="$RUNNER_TEMP/pipeline-result"
+      - name: Hand the result on
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pipeline-result
+          path: ${{ runner.temp }}/pipeline-result
+          if-no-files-found: ignore
+          overwrite: true
+          retention-days: 1
+
+  publish:
+    name: pipeline-answer-publish
+    needs: [prepare, agent]
+    # Also when the agent's job failed, timed out or was cancelled: the claim has to be
+    # released and the failure said where people and the dispatcher will see it.
+    if: ${{ always() && needs.prepare.outputs.go == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v4
+        with:
+          # One commit of the base branch, for the engine to stand in. Nothing in it is run.
+          path: repo
+          fetch-depth: 1
+          persist-credentials: false
+      - name: Check out the engine
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ inputs.engine_repository }}
+          # The commit the prepare job ran, so the three jobs run one and the same engine.
+          ref: ${{ needs.prepare.outputs.engine_sha || inputs.engine_ref }}
+          path: engine
+          fetch-depth: 1
+          persist-credentials: false
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Take the work order
+        uses: actions/download-artifact@v4
+        with:
+          name: pipeline-order
+          path: ${{ runner.temp }}/pipeline-order
+      - name: Take the result
+        # There is none when the agent's job died before it could leave one. The engine says so.
+        continue-on-error: true
+        uses: actions/download-artifact@v4
+        with:
+          name: pipeline-result
+          path: ${{ runner.temp }}/pipeline-result
+      - name: Check the result and publish it
+        working-directory: repo
+        env:
+          PIPELINE_APP_ID: ${{ inputs.app_id }}
+          PIPELINE_APP_KEY: ${{ secrets.PIPELINE_APP_KEY }}
+          PIPELINE_BOT: ${{ inputs.bot_login }}
+          ORDER_SHA256: ${{ needs.prepare.outputs.order_sha256 }}
+        run: node "$GITHUB_WORKSPACE/engine/cli/main.mjs" answer publish --order="$RUNNER_TEMP/pipeline-order" --sha256="$ORDER_SHA256" --result="$RUNNER_TEMP/pipeline-result"

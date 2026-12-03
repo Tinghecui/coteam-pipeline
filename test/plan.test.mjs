@@ -1428,3 +1428,56 @@ test("release.tag: one release for the merged PRs no release contains, bumped by
   assert.deepEqual(p.release, [])
   assert.equal(p.board.find((b) => b.pr === 40).state, "stuck")
 })
+
+// ---------- answers.agent ----------
+
+test("answers.agent: an owner's plain words are sent to be read (once); the reading applies after its time unless an owner writes again", () => {
+  const on = cfg({ answers: { agent: true, apply_after_minutes: 15 } })
+  const three = reviewed(41, "pipeline/1-x", "h1", "approve", 3)
+  const withComments = (...comments) => ({ prs: [three], items: [releaseItem(900, three, "level3", { comments })] })
+  const words = answer("Looks good, ship it", "ann", ago(30))
+  // sent to the answerer: the mark first, then the dispatch
+  let p = plan(withComments(words), on)
+  assert.deepEqual(p.interpret.map((i) => [i.item, i.comment]), [[900, words.id]])
+  assert.deepEqual(does(p.interpret[0]), ["comment", "dispatch"])
+  assert.deepEqual(parseMark("interpret", p.interpret[0].actions[0].body), { comment: words.id })
+  assert.deepEqual(p.interpret[0].actions[1].inputs, { item: "900", comment: String(words.id) })
+  assert.deepEqual([p.applyAnswers, p.merge], [[], []])
+  // off (the default), a stranger's words, or talk by a non-owner: nothing is read
+  assert.deepEqual(plan(withComments(words)).interpret, [])
+  assert.deepEqual(plan(withComments(answer("ship it", "mallory")), on).interpret, [])
+  // being read: not sent again
+  const sent = m("interpret", { comment: words.id }, { at: ago(25) })
+  p = plan(withComments(words, sent), on)
+  assert.deepEqual([p.interpret, p.applyAnswers], [[], []])
+  assert.ok(noted(p, /answer is being read/))
+  // read as A five minutes ago: waits; twenty minutes ago: applied as the owner's answer
+  const readAs = (minutes, o = {}) => m("interpreted", { comment: words.id, action: "choose", key: "A", ...o }, { at: ago(minutes) })
+  p = plan(withComments(words, sent, readAs(5)), on)
+  assert.deepEqual(p.applyAnswers, [])
+  assert.ok(noted(p, /read as option A; applied after/))
+  p = plan(withComments(words, sent, readAs(20)), on)
+  assert.deepEqual(p.applyAnswers.map((a) => [a.item, a.key, a.by, a.effect]), [[900, "A", "ann", "merge"]])
+  assert.deepEqual(p.merge.map((x) => x.pr), [41])
+  // a rework option needs the owner's instructions in the reading
+  p = plan(withComments(words, sent, readAs(20, { key: "B", text: "smaller steps" })), on)
+  assert.deepEqual(p.applyAnswers.map((a) => [a.key, a.effect]), [["B", "rework"]])
+  assert.match(p.dispatchRework[0].why, /smaller steps/)
+  // the owner wrote again after the reading: their newest words count, the reading does not
+  p = plan(withComments(words, sent, readAs(20), answer("C", "ann", ago(10))), on)
+  assert.deepEqual(p.applyAnswers.map((a) => a.key), ["C"])
+  const later = answer("no wait, hold on", "ann", ago(10))
+  p = plan(withComments(words, sent, readAs(20), later), on)
+  assert.deepEqual([p.applyAnswers, p.interpret.map((i) => i.comment)], [[], [later.id]])
+  // asked back, a new issue, or a failed reading: waits for the owner
+  for (const action of ["ask", "new_issue", "failed"]) {
+    p = plan(withComments(words, sent, m("interpreted", { comment: words.id, action }, { at: ago(20) })), on)
+    assert.deepEqual([p.applyAnswers, p.interpret], [[], []], action)
+  }
+  // a reading typed by someone else is not believed
+  p = plan(withComments(words, sent, c(mark("interpreted", { comment: words.id, action: "choose", key: "A" }), { by: "mallory", at: ago(20) })), on)
+  assert.deepEqual(p.applyAnswers, [])
+  // over today's budget: nothing is sent
+  p = plan({ ...withComments(words), ledger: [entry(1, 10, { usd: 100 })] }, on)
+  assert.deepEqual(p.interpret, [])
+})

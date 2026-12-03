@@ -525,3 +525,18 @@ test("works with a synchronous gh (the real one) as well as an asynchronous one"
   const res = await run({}, f.io)
   assert.equal(res.ok, true, f.lines.join("\n"))
 })
+
+test("answers.agent: the answer caller is needed too, on the same engine, with the item in its run-name", async () => {
+  const cfg = config({ answers: { agent: true, apply_after_minutes: 15 } })
+  const res = await run({}, fake({ cfg, over: { [wf("pipeline-answer.yml")]: () => { throw notFound() } } }).io)
+  assert.equal(one(res, "workflow.answer").state, "FAIL")
+  assert.equal(one(res, "workflow.answer").text, TEXT.callers.missing("pipeline-answer.yml", "main"))
+  const have = { [wf("pipeline-answer.yml")]: content(caller("pipeline-answer.yml")) }
+  const ok = await run({}, fake({ cfg, over: have }).io)
+  assert.equal(of(ok, "workflow.answer").length, 0)
+  assert.equal(one(ok, "workflow.engine").state, "ok")
+  const noName = { [wf("pipeline-answer.yml")]: content(caller("pipeline-answer.yml", (t) => t.replace(/^run-name:.*$/m, "run-name: pipeline-answer"))) }
+  assert.equal(one(await run({}, fake({ cfg, over: noName }).io), "workflow.answer").state, "FAIL")
+  // off: not looked for
+  assert.equal(of(await run({}, fake().io), "workflow.answer").length, 0)
+})

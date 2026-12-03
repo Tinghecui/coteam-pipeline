@@ -1,6 +1,6 @@
 // Prompts for the executor and the reviewer, and the PR body built from the executor's output.
 // Pure: templates (prompts/*.md) are passed in as text, config is an already-validated object.
-import { T } from "./text.mjs"
+import { ANSWERS_TEXT, T } from "./text.mjs"
 
 // ---------- templates ----------
 
@@ -176,6 +176,27 @@ export function buildReviewPrompt({ template, config, pr, issue = null, spec = n
     title: oneLine(pr.title),
     labels: labels.length ? labels.join(", ") : T.prompt.none,
     body: cut(clean(pr.body) || T.prompt.emptyBody, BODY_CUT),
+  })
+}
+
+// ---------- the answerer (cli/roles/answer.mjs) ----------
+
+// item: parseItem's result plus { body }; does: { action -> words } for the options;
+// answer: { by, body } the owner's comment.
+export function buildAnswerPrompt({ template, item, does, answer, nonce }) {
+  const itemD = delimiters("ITEM", nonce)
+  const answerD = delimiters("ANSWER", nonce)
+  const options = (item.options || []).map((o) => `- **${o.key}**: ${oneLine(o.what) || T.prompt.none}. ${oneLine(does[o.action] || "")}${o.needsText ? ` (${ANSWERS_TEXT.prompt.needsText})` : ""}`).join("\n")
+  return fillTemplate(template, {
+    item_number: item.number,
+    item_open: itemD.open,
+    item_close: itemD.close,
+    item_body: cut(stripMarks(item.body) || T.prompt.emptyBody, BODY_CUT),
+    options: options || T.prompt.none,
+    author: answer.by,
+    answer_open: answerD.open,
+    answer_close: answerD.close,
+    answer: cut(clean(answer.body) || T.prompt.emptyBody, COMMENT_CUT * 2),
   })
 }
 

@@ -50,6 +50,10 @@ export const DEFAULTS = deepFreeze({
   // <prefix><next version> and publish a GitHub Release. track: the tag pattern whose newest
   // version counts as "released" on the board ("" = "<prefix>*" when tag is on, else off).
   release: { tag: false, prefix: "v", track: "" },
+  // agent: an owner's answer to a decision item in their own words (not an option letter) is
+  // read by an agent (the reviewer's CLI and model, read-only). apply_after_minutes: a choice
+  // it read is applied this long after it said so, unless an owner writes on the item before.
+  answers: { agent: false, apply_after_minutes: 15 },
   limits: {
     max_parallel: 2,
     max_rework: 4,
@@ -146,6 +150,7 @@ const SCHEMA = {
     require_up_to_date: yesNo,
   },
   issues: { on_merge: oneOf("close", "verify") },
+  answers: { agent: yesNo, apply_after_minutes: int(0, 10080) },
   release: {
     tag: yesNo,
     prefix: (v) => (typeof v === "string" && /^[A-Za-z0-9._/-]*$/.test(v) && !v.includes("..") ? "" : "must be a tag prefix such as v (letters, digits, . _ / -)"),

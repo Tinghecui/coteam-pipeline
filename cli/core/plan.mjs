@@ -102,6 +102,8 @@
 //     release:        [{ tag, target, bump, prs: [n], actions }]      merged PRs no release contains: tagged and
 //                     released (release.tag; mode "on" only), and each PR marked released
 //     released:       [{ pr, tag, actions }]                          a merged PR the newest release contains (release.track)
+//     interpret:      [{ item, comment, actions }]                    an owner's answer in plain words, sent to the answerer
+//                     (answers.agent); its reading comes back as an `interpreted` mark on the item
 //     carry:          [{ pr, sha, from, actions }]                    the review of commit `from` carried over to the new
 //                     head, which only merged the base branch in (merge.require_up_to_date)
 //     update:         [{ pr, sha, behind, by, item?, actions }]       ready to merge but behind the base branch: brought up
@@ -121,12 +123,13 @@ import { appliedWords, decisionComment, fmtTime, parseAnswer, parseItem, prAskIt
 import { agentCooldown, budget, countedRuns, NOT_AN_ATTEMPT } from "./ledger.mjs"
 import { activeClaims, believedReviews, closedRows, countSince, findMarks, hasMark, isAfter, issueOfBranch, latestReview, mark, reworkObsolete, reworks, rowOfBranch, takesIssue, trustedComments } from "./marks.mjs"
 import { parseSpec, specProgress } from "./spec.mjs"
-import { PLAN_TEXT as TEXT } from "./text.mjs"
+import { ANSWERS_TEXT, PLAN_TEXT as TEXT } from "./text.mjs"
 import { bumpOf, nextTag } from "./release.mjs"
 import { UPDATE_RETRY_MS } from "./uptodate.mjs"
 
 export const FIX_WORKFLOW = "pipeline-fix.yml"
 export const REVIEW_WORKFLOW = "pipeline-review.yml"
+export const ANSWER_WORKFLOW = "pipeline-answer.yml"
 // A run that has been queued this long without a single job is a ghost: GitHub sometimes
 // leaves such runs behind (they never start and cannot be cancelled). It takes no slot.
 export const GHOST_RUN_MS = 15 * 60000
@@ -187,6 +190,7 @@ export function emptyPlan(mode) {
     update: [],
     release: [],
     released: [],
+    interpret: [],
     labels: [],
     waiting: [],
     notes: [],
@@ -368,15 +372,47 @@ export function planTick(state, config, now = new Date()) {
   ]
   const closeStale = (it, why) => plan.closeItems.push({ item: it.number, why, actions: closeItemActions(it.number, ITEM_TEXT.receipt.stale(why), "not_planned") })
 
-  // The newest answer by an owner on an open item: { key, text, by, comment } | { nudge } | null.
+  // answers.agent: an owner's answer in plain words is read by an agent (core/answers.mjs).
+  const readWords = Boolean(config.answers?.agent)
+  const applyAfterMs = Number(config.answers?.apply_after_minutes ?? 15) * 60000
+  // The newest answer by an owner on an open item: { key, text, by, comment } | { nudge } |
+  // { interpret: comment id, by } (to be read) | { waits } (being read, or read and not due yet) | null.
   const answerOf = (it) => {
     const nudged = new Set(findMarks("nudge", it.comments).map((m) => String(m.comment)))
+    const readings = new Map(findMarks("interpreted", it.comments).map((m) => [String(m.comment), m]))
+    const reading = new Map(findMarks("interpret", it.comments).map((m) => [String(m.comment), m]))
     for (const c of [...it.comments].reverse()) {
       if (hasMark(c.body)) continue
       // The item was rewritten for a new commit since: what was answered before was about the old one.
       if (it.asked && !(String(c.created_at || "") > it.asked)) continue
       const a = parseAnswer(c, it)
-      if (!a) continue
+      if (!a) {
+        // Plain words by an owner. The newest such comment is what the owner says now: an
+        // older answer is not looked for behind it.
+        const who = c.user?.login || ""
+        if (!readWords || !isOwner(who) || !String(c.body || "").trim()) continue
+        const r = readings.get(String(c.id))
+        if (!r) {
+          const sent = reading.get(String(c.id))
+          if (!sent) return { interpret: c.id, by: who }
+          if (nowMs - ms(sent.at) <= lim.reviewer_minutes * 60000 + REWORK_LOST_GRACE_MS) {
+            note(TEXT.note.reading(it.number, who))
+            return { waits: true }
+          }
+          note(TEXT.note.readingLost(it.number, who))
+          return null
+        }
+        // A question back, a new issue, a reading that failed: the owner's next words decide.
+        if (r.action !== "choose") return null
+        const opt = it.options.find((o) => o.key === r.key)
+        if (!opt || (opt.needsText && !String(r.text || "").trim())) return null
+        const due = ms(r.at) + applyAfterMs
+        if (nowMs < due) {
+          note(TEXT.note.readAs(it.number, who, r.key, new Date(due).toISOString()))
+          return { waits: true }
+        }
+        return { key: r.key, text: String(r.text || ""), by: who, comment: c.id }
+      }
       const login = c.user?.login || ""
       if (!isOwner(login)) {
         note(TEXT.note.notOwner(it.number, login))
@@ -430,6 +466,7 @@ export function planTick(state, config, now = new Date()) {
   const openByPr = new Map()
   const openByIssue = new Map()
   const answers = new Map() // item number -> answer
+  const interpretCands = [] // owners' answers in plain words, to be read
   for (const it of items.filter((i) => i.state === "open")) {
     const map = it.kind === "stuck" ? openByIssue : openByPr
     const target = it.kind === "stuck" ? it.issue : it.pr
@@ -478,7 +515,8 @@ export function planTick(state, config, now = new Date()) {
     if (a && "nudge" in a) {
       // An option that needs a sentence, answered without one: said once, then the item goes on waiting.
       if (a.nudge) plan.nudges.push({ item: it.number, comment: a.comment, key: a.key, actions: [{ do: "comment", on: it.number, body: `${mark("nudge", { comment: a.comment })}\n${ITEM_TEXT.receipt.needsText(a.key)}` }] })
-    } else if (a) answers.set(it.number, a)
+    } else if (a?.interpret) interpretCands.push({ item: it.number, comment: a.interpret, by: a.by })
+    else if (a && !a.waits) answers.set(it.number, a)
   }
   // Was this already asked? (an item, open or closed, opened after the latest decision for the same thing)
   const askedBefore = (want, target, lastD) =>
@@ -1078,6 +1116,23 @@ export function planTick(state, config, now = new Date()) {
     }
     fixCands.push({ issue: n, row })
     held.push({ on: n, comments: cs })
+  }
+
+  // ---- owners' answers in plain words: the answerer reads them (answers.agent) ----
+  for (const c of interpretCands) {
+    if (overDaily || coolReview?.cooling) {
+      note(TEXT.note.readingHeld(c.item, overDaily ? spend.reason : coolReview.reason))
+      continue
+    }
+    plan.interpret.push({
+      item: c.item,
+      comment: c.comment,
+      actions: [
+        // The mark first: it is what keeps the same answer from being read twice.
+        { do: "comment", on: c.item, body: `${mark("interpret", { comment: c.comment })}\n${ANSWERS_TEXT.comment.pending(c.by)}` },
+        { do: "dispatch", workflow: ANSWER_WORKFLOW, inputs: { item: String(c.item), comment: String(c.comment) } },
+      ],
+    })
   }
 
   // ---- releases ----

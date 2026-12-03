@@ -2,7 +2,8 @@
 // Entry point. Workflows call `node cli/main.mjs <command>`:
 //   fix --issue N [--row R] [--pr P] [--dry]    executor: one issue (or one row of a spec issue); --pr = rework that PR
 //   review --pr N [--dry]                       reviewer
-//   fix|review prepare ... --order DIR          the same in three parts, one per job of the workflow (cli/core/handoff.mjs):
+//   answer --item N --comment ID [--dry]        answerer: an owner's answer in plain words (answers.agent)
+//   fix|review|answer prepare ... --order DIR          the same in three parts, one per job of the workflow (cli/core/handoff.mjs):
 //   fix|review agent --order DIR --result DIR     prepare writes the work order, agent runs the agent and leaves a result,
 //   fix|review publish --order DIR --sha256 H --result DIR   publish checks both and writes to GitHub
 //   tick [--dry]                                dispatcher
@@ -40,13 +41,14 @@ import { checkMachine, RUNNER_TEXT } from "./io/machine.mjs"
 import { run as runProc } from "./io/proc.mjs"
 import { AGENT_NAMES, AGENTS } from "./io/agents.mjs"
 import { agentBin, HOME, makeIo } from "./io/real.mjs"
+import * as answerRole from "./roles/answer.mjs"
 import * as doctorRole from "./roles/doctor.mjs"
 import * as fixRole from "./roles/fix.mjs"
 import * as initRole from "./roles/init.mjs"
 import * as reviewRole from "./roles/review.mjs"
 import * as tickRole from "./roles/tick.mjs"
 
-const ROLES = { fix: fixRole, review: reviewRole, tick: tickRole }
+const ROLES = { fix: fixRole, review: reviewRole, answer: answerRole, tick: tickRole }
 const PARTS = ["prepare", "agent", "publish"]
 
 export const TEXT = {
@@ -54,7 +56,8 @@ export const TEXT = {
     "usage: main.mjs <command>",
     "  fix --issue N [--row R] [--pr P] [--dry]",
     "  review --pr N [--dry]",
-    "  fix|review prepare ... --order DIR | agent --order DIR --result DIR | publish --order DIR --sha256 H --result DIR",
+    "  answer --item N --comment ID [--dry]",
+    "  fix|review|answer prepare ... --order DIR | agent --order DIR --result DIR | publish --order DIR --sha256 H --result DIR",
     "  tick [--dry]",
     "  status [--repo owner/name] [--json]",
     "  spec check <file | - | issue number>",
@@ -66,6 +69,7 @@ export const TEXT = {
   notNumber: (flag, v) => `--${flag} must be a number, got "${v}"`,
   fixNeeds: "fix needs --issue N (or --pr P to rework a pull request)",
   reviewNeeds: "review needs --pr N",
+  answerNeeds: "answer needs --item N --comment ID",
   partNeeds: (flag) => `this part needs --${flag} DIR`,
   notOrder: (name) => `the work order is not one for "${name}"`,
   noRepo: "status: say which repository (--repo owner/name), or run it in a checkout whose origin is on GitHub",
@@ -360,8 +364,8 @@ export async function main(argv, ctx = {}) {
   const { positional, flags } = parseArgs(argv)
   const [cmd, ...rest] = positional
   try {
-    const usesAgent = cmd === "fix" || cmd === "review"
-    const safe = ctx.env || !["fix", "review", "tick", "doctor"].includes(cmd) ? true : reexecWithoutSecrets(argv)
+    const usesAgent = cmd === "fix" || cmd === "review" || cmd === "answer"
+    const safe = ctx.env || !["fix", "review", "answer", "tick", "doctor"].includes(cmd) ? true : reexecWithoutSecrets(argv)
     const env = takeSecrets(ctx.env || process.env)
     if (!ctx.env) for (const k of [...CARRIED, ...DROPPED, "PIPELINE_SECRETS_FILE"]) delete process.env[k]
     if (!safe && usesAgent) err(TEXT.exposed)
@@ -379,6 +383,12 @@ export async function main(argv, ctx = {}) {
         const pr = num(flags, "pr")
         if (part !== "agent" && part !== "publish" && !pr) throw new Error(TEXT.reviewNeeds)
         return part ? await rolePart("review", part, { pr, dry }, flags, io) : await role("review", { pr, dry }, io)
+      }
+      case "answer": {
+        const part = PARTS.includes(rest[0]) ? rest[0] : ""
+        const opts = { item: num(flags, "item"), comment: num(flags, "comment"), dry }
+        if (part !== "agent" && part !== "publish" && (!opts.item || !opts.comment)) throw new Error(TEXT.answerNeeds)
+        return part ? await rolePart("answer", part, opts, flags, io) : await role("answer", opts, io)
       }
       case "tick":
         return await role("tick", { dry }, io)

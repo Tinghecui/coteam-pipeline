@@ -14,7 +14,7 @@ project see nothing of your code or credentials.
 
 ## Status
 
-**The current release is `v0.6.0`. It is young.**
+**The current release is `v0.7.0`. It is young.**
 
 The engine (`cli/`), the reusable workflows and the templates have run end to end on a
 small public demonstration repository, with the real Claude Code CLI and the real GitHub
@@ -58,6 +58,13 @@ over when the base touched none of its files); an issue can stay open after the 
 until an owner has verified the result; the status board shows what is released, and the
 pipeline can tag and publish a release after each merge. None of it has run on a real
 repository yet.
+
+`v0.7.0` adds two more, also off by default: an owner can answer a decision item in plain
+words, which an agent with read-only tools reads as one of the item's options, a new issue or
+a question back, and applies only after a delay in which the owner can correct it; and a
+command of the team's can take screenshots of a change to the user interface, which are
+shown in the pull request and given to the reviewer. None of it has run on a real repository
+yet.
 
 What has not been verified: a codebase of real size, or any stack but a small Node
 project; a repository owned by an organisation; answers by people who are not owners and

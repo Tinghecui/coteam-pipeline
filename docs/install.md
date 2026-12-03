@@ -1,6 +1,6 @@
 # Installing the pipeline by hand
 
-> **Status: `v0.6.0` is the current release, and it is young.** The engine has run end to
+> **Status: `v0.7.0` is the current release, and it is young.** The engine has run end to
 > end on a small demonstration repository, and the installer once from an empty start.
 > Expect corrections.
 
@@ -36,7 +36,7 @@ You need:
   [Use a Claude subscription](#use-a-claude-subscription-instead-of-an-api-key));
 - the `gh` command line tool, logged in (`gh auth status`), for the commands below.
 
-In the commands, `ORG/REPO` is your repository, and `Tinghecui/coteam-pipeline@v0.6.0` stands
+In the commands, `ORG/REPO` is your repository, and `Tinghecui/coteam-pipeline@v0.7.0` stands
 for the engine repository and the release you install.
 
 ## 1. Create the GitHub App (the bot's identity)
@@ -127,8 +127,8 @@ From the engine repository, at the release you install:
 
 Keep the file names: the engine starts the workflows by these names.
 
-In each workflow, replace `Tinghecui/coteam-pipeline` with the engine repository and `v0.6.0`
-with the release, in **both** places (`uses: ...@v0.6.0` and `engine_ref: v0.6.0`). The two
+In each workflow, replace `Tinghecui/coteam-pipeline` with the engine repository and `v0.7.0`
+with the release, in **both** places (`uses: ...@v0.7.0` and `engine_ref: v0.7.0`). The two
 must be equal: the first picks the workflow, the second the code it runs. Use a release tag
 or a full commit SHA, not a branch, so that the pipeline changes only when you change it.
 
@@ -182,7 +182,7 @@ The doctor checks the installation and prints one line per check with what to do
 Run it on your machine, in a checkout of your repository, with a checkout of the engine next to it:
 
 ```sh
-git clone --depth 1 --branch v0.6.0 https://github.com/Tinghecui/coteam-pipeline ../coteam-pipeline
+git clone --depth 1 --branch v0.7.0 https://github.com/Tinghecui/coteam-pipeline ../coteam-pipeline
 GITHUB_REPOSITORY=ORG/REPO PIPELINE_TOKEN="$(gh auth token)" node ../coteam-pipeline/cli/main.mjs doctor
 ```
 
@@ -312,7 +312,7 @@ two each.
 3. On that machine, as that user, run the machine check:
 
    ```sh
-   git clone --depth 1 --branch v0.6.0 https://github.com/Tinghecui/coteam-pipeline ~/coteam-pipeline
+   git clone --depth 1 --branch v0.7.0 https://github.com/Tinghecui/coteam-pipeline ~/coteam-pipeline
    node ~/coteam-pipeline/cli/main.mjs doctor --runner --try                 # add --cli codex (or --cli claude,codex) for Codex
    ```
 
@@ -715,8 +715,8 @@ engine at the ref you pinned, GitHub and Anthropic are trusted.
   can spend your subscription's usage, and send its login elsewhere, the same way it can
   the API key. `limits.daily_runs` caps what the pipeline itself starts.
 
-**Upgrading.** From `v0.1.0` up to `v0.5.1`: change the version in your three
-workflow files (twice in each: `uses: ...@` and `engine_ref`). That is all `v0.6.0` needs
+**Upgrading.** From `v0.1.0` up to `v0.6.0`: change the version in your three
+workflow files (twice in each: `uses: ...@` and `engine_ref`). That is all `v0.7.0` needs
 unless you use Codex (see [Use Codex](#use-codex-as-the-executor-or-the-reviewer)). From
 before `v0.3.0`, the first round then opens the status board (create the `pipeline:board` label first, or let the
 doctor's `--fix` do it; the tick creates it otherwise). To use a subscription token or a
@@ -731,6 +731,10 @@ the `v0.5.0` callers. `v0.6.0` adds optional keys that are all off by default:
 [Merge only what is up to date](#merge-only-what-is-up-to-date),
 [Keep issues open](#keep-issues-open-until-someone-has-checked-the-result) and
 [Releases](#releases)); for release tracking add the `release:` trigger of the new tick template.
+`v0.7.0` adds `answers.agent` (copy the new `pipeline-answer.yml` caller too; see
+[Answer decision items in your own words](#answer-decision-items-in-your-own-words)) and
+`stack.preview` (see [Screenshots of visible changes](#screenshots-of-visible-changes)),
+both off by default.
 
 **What to do with this:**
 

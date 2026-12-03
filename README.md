@@ -14,7 +14,7 @@ project see nothing of your code or credentials.
 
 ## Status
 
-**The current release is `v0.5.1`. It is young.**
+**The current release is `v0.6.0`. It is young.**
 
 The engine (`cli/`), the reusable workflows and the templates have run end to end on a
 small public demonstration repository, with the real Claude Code CLI and the real GitHub
@@ -51,6 +51,13 @@ another repository that reports back, when listed), risk rules can look at what 
 executor may add files where it may not edit, Codex can run through
 another endpoint, and each role's agent job can run somewhere else. None of it has run on a
 real repository yet.
+
+`v0.6.0` adds what happens around the merge, all off by default: a pull request behind the
+base branch is brought up to date and merged once CI is green again (its review carries
+over when the base touched none of its files); an issue can stay open after the merge
+until an owner has verified the result; the status board shows what is released, and the
+pipeline can tag and publish a release after each merge. None of it has run on a real
+repository yet.
 
 What has not been verified: a codebase of real size, or any stack but a small Node
 project; a repository owned by an organisation; answers by people who are not owners and

@@ -479,7 +479,8 @@ test("a self-hosted agent's job: the pinned CLI is installed on GitHub's machine
     assert.match(code(f.text), /^ {6}agent_runs_on:\n {8}description: .*\n {8}type: string\n {8}default: ""$/m, f.path)
   }
   for (const f of CALLER.filter((x) => x.reusable !== "tick")) {
-    assert.match(code(f.text), /^ {6}agent_runs_on: \$\{\{ vars\.PIPELINE_AGENT_RUNS_ON \}\}$/m, f.path)
+    const role = f.reusable === "fix" ? "EXECUTOR" : "REVIEWER"
+    assert.match(code(f.text), new RegExp(`^ {6}agent_runs_on: \\$\\{\\{ vars\\.PIPELINE_${role}_RUNS_ON \\|\\| vars\\.PIPELINE_AGENT_RUNS_ON \\}\\}$`, "m"), f.path)
     assert.match(code(f.text), /^ {6}CLAUDE_CODE_OAUTH_TOKEN: \$\{\{ secrets\.CLAUDE_CODE_OAUTH_TOKEN \}\}$/m, f.path)
     for (const n of ["OPENAI_API_KEY", "CODEX_AUTH_JSON", "CODEX_CONFIG_TOML", "OPENAI_BASE_URL"]) assert.match(code(f.text), new RegExp(`^ {6}${n}: \\$\\{\\{ secrets\\.${n} \\}\\}$`, "m"), `${f.path} ${n}`)
   }

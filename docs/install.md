@@ -100,6 +100,7 @@ gh variable set PIPELINE_BOT --repo ORG/REPO --body "acme-pipeline[bot]"   # opt
 | `CODEX_AUTH_JSON`, `CODEX_CONFIG_TOML`, `OPENAI_BASE_URL` | secrets, for Codex, optional | A ChatGPT sign-in in place of the API key, a Codex config of your own, another endpoint. See [Use Codex](#use-codex-as-the-executor-or-the-reviewer). |
 | `PIPELINE_APP_ID` | variable | The App ID from step 1. |
 | `PIPELINE_AGENT_RUNS_ON` | variable, optional | Where the agent's job runs. Empty or unset: GitHub's machines. See [Run the agent on your own machine](#run-the-agent-on-your-own-machine). |
+| `PIPELINE_EXECUTOR_RUNS_ON`, `PIPELINE_REVIEWER_RUNS_ON` | variables, optional | The same for one role only; each wins over `PIPELINE_AGENT_RUNS_ON`. |
 | `PIPELINE_BOT` | variable, optional | The login the App writes as: `<app-slug>[bot]`, where the slug is the last part of the App's public page, `github.com/apps/<app-slug>`. Used for one thing: `pipeline-tick.yml` skips the events caused by the bot's own comments and labels, which would otherwise each start a dispatcher round that finds nothing to do. |
 
 The pipeline keeps its state in hidden marks inside comments, and believes a mark only when
@@ -330,6 +331,13 @@ two each.
    One label without brackets (`self-hosted`) works as well. To go back to GitHub's
    machines, delete the variable.
 
+   To move one role only, set `PIPELINE_EXECUTOR_RUNS_ON` or `PIPELINE_REVIEWER_RUNS_ON`
+   instead (same values); each wins over `PIPELINE_AGENT_RUNS_ON` for its role. A common
+   split: the executor, which installs, builds and tests for minutes on end, on your machine;
+   the reviewer, which only reads, on GitHub's. The role that stays on GitHub's machines
+   still needs its CLI's secret; the doctor checks each role. Callers from before `v0.5.0`
+   pass only the shared variable: copy the `agent_runs_on:` line from the templates.
+
 The engine refuses to run the agent on a self-hosted runner for a **public** repository,
 because the agent runs the repository's code and a self-hosted machine keeps what a job
 leaves behind. The run ends as "the agent is unavailable (runner)", nothing is charged to
@@ -343,6 +351,14 @@ status board shows the executor runs as going.
 GitHub announced in December 2025 a charge of $0.002 per minute for self-hosted runners and
 then postponed it. Its billing documentation listed self-hosted runners as free when this
 was written (November 2026). Check the current terms.
+
+What it costs, for a **private** repository: every job on GitHub's machines counts against
+the account's included Actions minutes and is billed per minute past them (public
+repositories are not billed). The jobs that hold the bot's key are short. The agent's job is
+the long one: the executor runs for as long as the agent works and the setup, test and
+check commands take, which for a project with a slow build is most of an hour or more per
+run. Moving the executor to a machine of your own takes that out of the bill; leaving
+everything on GitHub's machines is simpler. Both are supported, per role.
 
 ## Use a Claude subscription instead of an API key
 

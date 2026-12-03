@@ -355,6 +355,29 @@ test("the agent's credential: an API key or a subscription token, or the login o
   assert.equal(one(await run({}, fake({ over: { ...secrets("ANTHROPIC_API_KEY"), ...vars("[self-hosted") } }).io), "runs_on").state, "FAIL")
 })
 
+test("one role's agent job on a machine of the team's own, the other's on GitHub's: each needs what it runs on", async () => {
+  const secrets = (...names) => ({ "actions/secrets?per_page=100": { secrets: [{ name: "PIPELINE_APP_KEY" }, ...names.map((name) => ({ name }))] } })
+  const vars = (o) => ({ "actions/variables?per_page=100": { variables: [{ name: "PIPELINE_APP_ID", value: "1" }, ...Object.entries(o).map(([name, value]) => ({ name, value }))] } })
+  const split = config({ agents: { executor: "claude", reviewer: "codex" } })
+  // the executor on the team's machine with its own Claude login; Codex reviews on GitHub's machines and needs its secret
+  const res = await run({}, fake({ cfg: split, over: { ...secrets(), ...vars({ PIPELINE_EXECUTOR_RUNS_ON: "self-hosted" }) } }).io)
+  assert.equal(one(res, "secrets.model").state, "info")
+  assert.equal(one(res, "secrets.model.codex").state, "FAIL")
+  assert.equal(one(res, "runs_on.executor").text, "the executor's agent job runs on self-hosted (the two jobs that hold the bot's key stay on GitHub's machines)")
+  assert.deepEqual([of(res, "runs_on").length, of(res, "runs_on.reviewer").length, of(res, "workflow.fix.runs_on").length], [0, 0, 0])
+  // Claude on both sides, one of them on GitHub's machines: the login of the team's machine is not enough
+  const claude = await run({}, fake({ over: { ...secrets(), ...vars({ PIPELINE_EXECUTOR_RUNS_ON: "self-hosted" }) } }).io)
+  assert.equal(one(claude, "secrets.model").state, "FAIL")
+  // the shared variable for both, the reviewer's own wins for the reviewer
+  const both = await run({}, fake({ cfg: split, over: { ...secrets(), ...vars({ PIPELINE_AGENT_RUNS_ON: "self-hosted", PIPELINE_REVIEWER_RUNS_ON: "[bad" }) } }).io)
+  assert.deepEqual([one(both, "runs_on").state, one(both, "runs_on.reviewer").state, one(both, "secrets.model.codex").state], ["info", "FAIL", "info"])
+  assert.match(one(both, "runs_on.reviewer").text, /the variable PIPELINE_REVIEWER_RUNS_ON is "\[bad"/)
+  // a caller from before v0.5.0 passes only the shared variable
+  const old = { [wf("pipeline-fix.yml")]: content(caller("pipeline-fix.yml", (t) => t.replace(/vars\.PIPELINE_EXECUTOR_RUNS_ON \|\| /, ""))) }
+  const stale = await run({}, fake({ cfg: split, over: { ...secrets("OPENAI_API_KEY"), ...vars({ PIPELINE_EXECUTOR_RUNS_ON: "self-hosted" }), ...old } }).io)
+  assert.match(one(stale, "workflow.fix.runs_on").text, /PIPELINE_EXECUTOR_RUNS_ON is set but pipeline-fix\.yml does not pass it \(a caller from before v0\.5\.0\): that role's agent job follows PIPELINE_AGENT_RUNS_ON/)
+})
+
 test("Codex as the reviewer: its own credential, the choice said, a missing run limit warned about", async () => {
   const secrets = (...names) => ({ "actions/secrets?per_page=100": { secrets: [{ name: "PIPELINE_APP_KEY" }, ...names.map((name) => ({ name }))] } })
   const split = config({ agents: { executor: "claude", reviewer: "codex" } })

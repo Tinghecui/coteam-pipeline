@@ -39,6 +39,9 @@ const SINCE = { OPENAI_API_KEY: "v0.4.0", CODEX_AUTH_JSON: "v0.5.0", CODEX_CONFI
 export const VARIABLES = ["PIPELINE_APP_ID"]
 export const BOT_VARIABLE = "PIPELINE_BOT"
 export const RUNS_ON_VARIABLE = "PIPELINE_AGENT_RUNS_ON"
+// One role's agent job somewhere else than the other's (v0.5.0): each wins over PIPELINE_AGENT_RUNS_ON.
+export const ROLE_RUNS_ON = { executor: "PIPELINE_EXECUTOR_RUNS_ON", reviewer: "PIPELINE_REVIEWER_RUNS_ON" }
+const ROLE_OF = { fix: "executor", review: "reviewer" }
 // The ceilings of the CI jobs (.github/workflows/fix.yml, review.yml) less room for setup and checks.
 export const MAX_EXECUTOR_MINUTES = 240
 export const MAX_REVIEWER_MINUTES = 45
@@ -143,13 +146,14 @@ export const TEXT = {
     codexNoCostHint: "Set limits.daily_runs (agent runs a day) in .coteam/pipeline.yml; limits.issue_max_runs still counts per issue.",
   },
   runsOn: {
-    badJson: (value) => `the variable PIPELINE_AGENT_RUNS_ON is "${value}": a value that starts with "[" must be a JSON list of labels, e.g. ["self-hosted", "pipeline"]`,
+    badJson: (value, name = RUNS_ON_VARIABLE) => `the variable ${name} is "${value}": a value that starts with "[" must be a JSON list of labels, e.g. ["self-hosted", "pipeline"]`,
     badJsonHint: "Fix the value, or set one label without brackets (self-hosted).",
-    public: (where) => `the agent's job is set to run on ${where}, but the repository is public: the engine refuses a self-hosted runner for a public repository`,
-    publicHint: "Leave PIPELINE_AGENT_RUNS_ON empty (GitHub's machines), make the repository private, or, accepting the risk, set self_hosted.allow_public: true.",
-    on: (where) => `the agent's job runs on ${where} (the two jobs that hold the bot's key stay on GitHub's machines)`,
+    public: (where, who = "the agent's job") => `${who} is set to run on ${where}, but the repository is public: the engine refuses a self-hosted runner for a public repository`,
+    publicHint: "Leave the variable empty (GitHub's machines), make the repository private, or, accepting the risk, set self_hosted.allow_public: true.",
+    on: (where, who = "the agent's job") => `${who} runs on ${where} (the two jobs that hold the bot's key stay on GitHub's machines)`,
+    who: (role) => `the ${role}'s agent job`,
     onHint: "Run the doctor's --runner mode on that machine as the runner's user. Give the runner a label of its own and use it for nothing else.",
-    notPassed: (file) => `the variable PIPELINE_AGENT_RUNS_ON is set but ${file} does not pass it (a caller from before v0.3.0): the agent still runs on GitHub's machines`,
+    notPassed: (file, name = RUNS_ON_VARIABLE) => `the variable ${name} is set but ${file} does not pass it (a caller from before ${name === RUNS_ON_VARIABLE ? "v0.3.0" : "v0.5.0"}): ${name === RUNS_ON_VARIABLE ? "the agent still runs on GitHub's machines" : "that role's agent job follows PIPELINE_AGENT_RUNS_ON"}`,
     notPassedHint: (file) => `Copy the agent_runs_on: line from templates/workflows/${file}.`,
   },
   bot: {
@@ -218,7 +222,7 @@ export const labelCommand = (repo, l) => `gh label create ${shq(l.name)} --repo 
 
 // What a caller workflow says about the engine it runs.
 // -> { uses: { repo, reusable, ref } | null, engineRef, inherit, runName, dispatch, triggers: [name],
-//      secrets: [the secrets it passes], runsOn: does it pass agent_runs_on }
+//      secrets: [the secrets it passes], runsOn: does it pass agent_runs_on, runsOnVars: [the variables it passes there] }
 export function parseCaller(text) {
   const t = uncommented(text)
   const u = /^\s*uses:\s*["']?([\w.-]+\/[\w.-]+)\/\.github\/workflows\/([\w-]+)\.ya?ml@([^\s"'#]+)/m.exec(t)
@@ -245,6 +249,7 @@ export function parseCaller(text) {
   return {
     secrets: [...new Set([...t.matchAll(/\$\{\{\s*secrets\.(\w+)\s*\}\}/g)].map((m) => m[1]))],
     runsOn: /^\s*agent_runs_on:/m.test(t),
+    runsOnVars: [...(/^\s*agent_runs_on:(.*)$/m.exec(t)?.[1] || "").matchAll(/vars\.(\w+)/g)].map((m) => m[1]),
     uses: u ? { repo: u[1], reusable: u[2], ref: u[3] } : null,
     engineRef: ref ? ref[1] : "",
     inherit: /^\s*secrets:\s*["']?inherit\b/m.test(t),
@@ -368,7 +373,7 @@ export async function run(opts, io) {
 
   // ---- secrets and variables: names only ----
   let botValue = null
-  let runsOnValue = null
+  const varValues = {}
   const listNames = async (paths, key) => {
     const names = new Set()
     let readable = false
@@ -380,7 +385,7 @@ export async function run(opts, io) {
         names.add(x.name)
         // A variable's value comes with the list (a secret's never does).
         if (key === "variables" && x.name === BOT_VARIABLE && typeof x.value === "string") botValue ??= x.value
-        if (key === "variables" && x.name === RUNS_ON_VARIABLE && typeof x.value === "string") runsOnValue ??= x.value
+        if (key === "variables" && typeof x.value === "string") varValues[x.name] ??= x.value
       }
     }
     return readable ? names : null
@@ -397,9 +402,16 @@ export async function run(opts, io) {
   presence("variables", "variables", VARIABLES, variables, TEXT.settings.variableHint)
 
   // ---- which CLI writes and which reviews, and each one's credential ----
-  const where = String(runsOnValue || "").trim()
+  // Where each role's agent job runs: its own variable, else the shared one ("" = GitHub's machines).
+  const shared = String(varValues[RUNS_ON_VARIABLE] || "").trim()
+  const whereOf = { executor: String(varValues[ROLE_RUNS_ON.executor] || "").trim() || shared, reviewer: String(varValues[ROLE_RUNS_ON.reviewer] || "").trim() || shared }
   const agents = parsed.filter((c) => c.reusable !== "tick")
   const cliOf = { executor: config.agents?.executor || "claude", reviewer: config.agents?.reviewer || "claude" }
+  // A CLI's login on a machine of the team's own serves only when every role that runs it is on such a machine.
+  const machineOf = (cli) => {
+    const roles = ["executor", "reviewer"].filter((r) => cliOf[r] === cli)
+    return roles.every((r) => whereOf[r]) ? [...new Set(roles.map((r) => whereOf[r]))].join(" and ") : ""
+  }
   const uses = (cli) => Object.values(cliOf).includes(cli)
   add("agents", "info", TEXT.agents.which(cliOf.executor, cliOf.reviewer))
   if (cliOf.executor === cliOf.reviewer) add("agents.same", "info", TEXT.agents.same(cliOf.executor), TEXT.agents.sameHint)
@@ -412,7 +424,7 @@ export async function run(opts, io) {
     if (uses("claude")) {
       const have = MODEL_SECRETS.filter((n) => secrets.has(n))
       if (have.length) add("secrets.model", "ok", TEXT.model.ok(have))
-      else if (where) add("secrets.model", "info", TEXT.model.machine(where), TEXT.model.machineHint)
+      else if (machineOf("claude")) add("secrets.model", "info", TEXT.model.machine(machineOf("claude")), TEXT.model.machineHint)
       else add("secrets.model", "FAIL", TEXT.model.missing, TEXT.model.missingHint(repo))
       notPassed(have)
     }
@@ -420,7 +432,7 @@ export async function run(opts, io) {
       const roles = ["executor", "reviewer"].filter((r) => cliOf[r] === "codex").join(" and ")
       const have = CODEX_SECRETS.filter((n) => secrets.has(n))
       if (have.length) add("secrets.model.codex", "ok", TEXT.model.codexOk(have))
-      else if (where) add("secrets.model.codex", "info", TEXT.model.codexMachine(where), TEXT.model.codexMachineHint)
+      else if (machineOf("codex")) add("secrets.model.codex", "info", TEXT.model.codexMachine(machineOf("codex")), TEXT.model.codexMachineHint)
       else add("secrets.model.codex", "FAIL", TEXT.model.codexMissing(roles), TEXT.model.codexMissingHint(repo))
       notPassed([...have, ...CODEX_SETTINGS.filter((n) => secrets.has(n))])
     }
@@ -470,20 +482,26 @@ export async function run(opts, io) {
     if (info.value.permissions.push) add("write", "ok", A.userPush)
     else add("write", "FAIL", A.userNoPush)
   } else add("write", "skip", A.cannotWrite, A.cannotWriteHint)
-  if (where) {
+  // The shared variable (id runs_on), then a role's own (runs_on.executor, runs_on.reviewer).
+  const runsOnChecks = [
+    { id: "runs_on", name: RUNS_ON_VARIABLE, where: shared, who: undefined, callers: agents },
+    ...Object.entries(ROLE_RUNS_ON).map(([role, name]) => ({ id: `runs_on.${role}`, name, where: String(varValues[name] || "").trim(), who: TEXT.runsOn.who(role), callers: agents.filter((c) => ROLE_OF[c.reusable] === role) })),
+  ]
+  for (const r of runsOnChecks) {
+    if (!r.where) continue
     let ok = true
-    if (where.startsWith("[")) {
+    if (r.where.startsWith("[")) {
       try {
-        const v = JSON.parse(where)
+        const v = JSON.parse(r.where)
         ok = Array.isArray(v) && v.length > 0 && v.every((x) => typeof x === "string" && x.trim())
       } catch {
         ok = false
       }
     }
-    if (!ok) add("runs_on", "FAIL", TEXT.runsOn.badJson(where), TEXT.runsOn.badJsonHint)
-    else if (info.ok && info.value?.private === false && !config.self_hosted?.allow_public) add("runs_on", "FAIL", TEXT.runsOn.public(where), TEXT.runsOn.publicHint)
-    else add("runs_on", "info", TEXT.runsOn.on(where), TEXT.runsOn.onHint)
-    for (const c of agents) if (!c.runsOn) add(`workflow.${c.reusable}.runs_on`, "warn", TEXT.runsOn.notPassed(c.file), TEXT.runsOn.notPassedHint(c.file))
+    if (!ok) add(r.id, "FAIL", TEXT.runsOn.badJson(r.where, r.name), TEXT.runsOn.badJsonHint)
+    else if (info.ok && info.value?.private === false && !config.self_hosted?.allow_public) add(r.id, "FAIL", TEXT.runsOn.public(r.where, r.who), TEXT.runsOn.publicHint)
+    else add(r.id, "info", TEXT.runsOn.on(r.where, r.who), TEXT.runsOn.onHint)
+    for (const c of r.callers) if (!c.runsOn || (r.name !== RUNS_ON_VARIABLE && !c.runsOnVars.includes(r.name))) add(`workflow.${c.reusable}.runs_on`, "warn", TEXT.runsOn.notPassed(c.file, r.name), TEXT.runsOn.notPassedHint(c.file))
   }
   if (info.ok) {
     const allowed = { squash: info.value?.allow_squash_merge, merge: info.value?.allow_merge_commit, rebase: info.value?.allow_rebase_merge }[config.merge.method]

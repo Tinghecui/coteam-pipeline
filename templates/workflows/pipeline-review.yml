@@ -34,9 +34,9 @@ jobs:
       app_id: ${{ vars.PIPELINE_APP_ID }}
       # Optional: see the note on PIPELINE_BOT in pipeline-tick.yml.
       bot_login: ${{ vars.PIPELINE_BOT }}
-      # Optional: where the agent's job runs. Empty = GitHub's machines. See "Run the agent on
-      # your own machine" in docs/install.md.
-      agent_runs_on: ${{ vars.PIPELINE_AGENT_RUNS_ON }}
+      # Optional: where the agent's job runs. Empty = GitHub's machines. PIPELINE_REVIEWER_RUNS_ON moves
+      # this role alone. See "Run the agent on your own machine" in docs/install.md.
+      agent_runs_on: ${{ vars.PIPELINE_REVIEWER_RUNS_ON || vars.PIPELINE_AGENT_RUNS_ON }}
       pr: ${{ inputs.pr }}
       dry: ${{ inputs.dry }}
     secrets:

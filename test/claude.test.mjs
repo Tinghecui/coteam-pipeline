@@ -120,9 +120,15 @@ function fakeCli(dir, body) {
 const alive = (pid) => {
   try {
     process.kill(pid, 0)
-    return true
   } catch {
     return false
+  }
+  // Killed but not reaped yet: a zombie is dead. (A process that adopts orphans and does not
+  // wait for them, as some supervisors do, leaves the killed one a zombie for good.)
+  try {
+    return !/^\d+ \(.*\) Z/.test(readFileSync(`/proc/${pid}/stat`, "utf8"))
+  } catch {
+    return true
   }
 }
 const until = async (cond, ms = 3000) => {

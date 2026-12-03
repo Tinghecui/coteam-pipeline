@@ -466,6 +466,8 @@ function makeWorld({ cfg = config(), start = "2026-11-16T04:00:00Z", botLogin = 
       }
       // what a tree or a commit changes against the base
       if (a.startsWith("diff --name-only --no-renames -z")) return ok(z(trees.get(commits.get(args[5]) || args[5])?.files || []))
+      // the same with a status per file (every file counts as changed here: nothing in these stories turns on "added")
+      if (a.startsWith("diff --name-status --no-renames -z")) return ok(z((trees.get(commits.get(args[5]) || args[5])?.files || []).flatMap((f) => ["M", f])))
       if (args[0] === "push") {
         const [head, ref] = String(args[args.length - 1]).split(":refs/heads/")
         const t = trees.get(commits.get(head))

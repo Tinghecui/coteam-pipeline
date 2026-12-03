@@ -75,6 +75,14 @@ risk:
   # Level 1: visible but low-risk. Everything not listed anywhere is level 0.
   level1: []
 
+# How the pipeline reads the checks on a pull request.
+ci:
+  # Checks or commit statuses (exact names) that report on the base branch rather than on the
+  # pull request, such as a gate that turns red on every open pull request while the base is
+  # red. A merge still waits for them to be green, but their failing is not sent back to the
+  # executor as something to fix.
+  base_checks: []
+
 # How and when pull requests are merged (only in mode "on").
 merge:
   # How pull requests are merged: squash, merge or rebase. It must be allowed in the

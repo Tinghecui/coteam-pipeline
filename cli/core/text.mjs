@@ -177,6 +177,7 @@ export const DECIDE_TEXT = {
     noChecks: "no checks have reported on the head commit yet",
     checkPending: (name) => `check "${name}" has not finished`,
     checkFailed: (name, result) => `check "${name}" is ${result}`,
+    baseCheckFailed: (name, result) => `check "${name}" is ${result}; it follows the base branch (ci.base_checks), so the PR waits for the base to be fixed`,
   },
 }
 

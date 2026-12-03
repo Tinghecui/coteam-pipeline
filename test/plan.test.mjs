@@ -1059,6 +1059,24 @@ test("a failed, cancelled or running check of the pipeline's own jobs on the hea
   assert.deepEqual(plan({ prs: [alone(600)], repoHasChecks: true }).merge, [])
 })
 
+test("a check named in ci.base_checks that failed is not sent back: the merge waits for it, and the reason says why", () => {
+  const config = cfg({ ci: { base_checks: ["gate", "base / health"] } })
+  const gate = (state) => ({ context: "gate", state, created_at: ago(20), updated_at: ago(20) })
+  for (const o of [{ statuses: [gate("failure")] }, { statuses: [gate("error")] }, { checkRuns: [...green, { name: "base / health", status: "completed", conclusion: "failure" }] }]) {
+    const p = plan({ prs: [reviewed(41, "pipeline/1-x", "h1", "approve", 0, { checkRuns: green, ...o, statuses: o.statuses || [] })] }, config)
+    assert.deepEqual([p.dispatchRework, p.openItems, p.merge], [[], [], []], JSON.stringify(o))
+    assert.ok(noted(p, /follows the base branch/), JSON.stringify(p.notes))
+    // without the setting it is the change's failure
+    assert.deepEqual(reworksOf(plan({ prs: [reviewed(41, "pipeline/1-x", "h1", "approve", 0, { checkRuns: green, ...o, statuses: o.statuses || [] })] })), [[41, 1]], JSON.stringify(o))
+  }
+  // green again: merged
+  const ok = plan({ prs: [reviewed(41, "pipeline/1-x", "h1", "approve", 0, { checkRuns: green, statuses: [gate("success")] })] }, config)
+  assert.deepEqual(ok.merge.map((x) => x.pr), [41])
+  // a real failure next to it is still sent back, by its own name
+  const both = plan({ prs: [reviewed(41, "pipeline/1-x", "h1", "approve", 0, { checkRuns: [{ name: "unit", status: "completed", conclusion: "failure" }], statuses: [gate("failure")] })] }, config)
+  assert.equal(both.dispatchRework[0].why, 'check "unit" failed')
+})
+
 // ---------- a person's own pull request for a work issue ----------
 
 test("a person's open PR that says it closes a work issue: the issue is theirs, nothing is dispatched or asked, one note says so", () => {

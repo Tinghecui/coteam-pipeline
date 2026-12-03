@@ -20,7 +20,7 @@
 //   - refused before starting  -> a `skip` mark on the issue (or on the PR in rework mode)
 //   - started                  -> a ledger line with the outcome, the claim released, and a
 //                                 `result` mark on the issue (plus a `rework` mark on the PR)
-import { ciRuns } from "../core/decide.mjs"
+import { ciRuns, isBaseCheck } from "../core/decide.mjs"
 import { cleanResult, orderId } from "../core/handoff.mjs"
 import { agentCooldown, budget } from "../core/ledger.mjs"
 import { activeClaims, believedReviews, branchFor, countSince, findMarks, isAfter, issueOfBranch, lastDecision, latestReview, mark, markAuthors, releaseClaim, reworkObsolete, rowOfBranch, takesIssue, trustedComments } from "../core/marks.mjs"
@@ -264,8 +264,8 @@ function collectFeedback(c, pre, mergedBase) {
   const people = pre.prComments.filter((x) => /<!-- pipeline-decision /.test(String(x.body || ""))).slice(-3)
   if (people.length) parts.push(`${TEXT.fb.people}\n\n${people.map((x) => stripMarks(x.body)).join("\n\n-----\n\n")}`)
   try {
-    const runs = ciRuns(gh.get(`commits/${c.sha}/check-runs?per_page=100`)?.check_runs, config.status_context).filter((r) => ["failure", "timed_out"].includes(r.conclusion))
-    const statuses = (gh.get(`commits/${c.sha}/status`)?.statuses || []).filter((s) => ["failure", "error"].includes(s.state) && s.context !== config.status_context)
+    const runs = ciRuns(gh.get(`commits/${c.sha}/check-runs?per_page=100`)?.check_runs, config.status_context).filter((r) => ["failure", "timed_out"].includes(r.conclusion) && !isBaseCheck(config, r.name))
+    const statuses = (gh.get(`commits/${c.sha}/status`)?.statuses || []).filter((s) => ["failure", "error"].includes(s.state) && s.context !== config.status_context && !isBaseCheck(config, s.context))
     const lines = [
       ...runs.slice(0, 6).map((r) => `${TEXT.fb.check(r.name, r.conclusion)}\n\n${cut([r.output?.title, r.output?.summary, r.details_url].filter(Boolean).join("\n\n"), 3000)}`),
       ...statuses.slice(0, 6).map((s) => `${TEXT.fb.check(s.context, s.state)}\n\n${[s.description, s.target_url].filter(Boolean).join("\n\n")}`),

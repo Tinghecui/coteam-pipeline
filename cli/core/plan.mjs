@@ -90,7 +90,7 @@
 //   }
 // An entry that follows from an answer (`item` set on a merge or a rework) must be skipped by
 // the role when applying that answer failed.
-import { ciRuns, mergeable, REVIEW_RETRIES } from "./decide.mjs"
+import { ciRuns, isBaseCheck, mergeable, REVIEW_RETRIES } from "./decide.mjs"
 import { appliedWords, decisionComment, fmtTime, parseAnswer, parseItem, prAskItem, prReleaseItem, stuckItem, TEXT as ITEM_TEXT } from "./items.mjs"
 import { agentCooldown, budget, countedRuns, NOT_AN_ATTEMPT } from "./ledger.mjs"
 import { activeClaims, believedReviews, closedRows, countSince, findMarks, hasMark, isAfter, issueOfBranch, latestReview, mark, reworkObsolete, reworks, rowOfBranch, takesIssue, trustedComments } from "./marks.mjs"
@@ -177,13 +177,15 @@ const ownStatus = (pr, context) => String(ownStatusOf(pr, context)?.state || "")
 
 // The first check on the head that failed for good: { name, result } | null. A cancelled or
 // skipped run is not a failure of the change (mergeable() still waits for it to be green).
-// The pipeline's own jobs are not checks of the change at all (decide.mjs ciRuns).
-function failedCheck(pr, context) {
-  for (const r of ciRuns(pr.checkRuns, context)) if (r.status === "completed" && FAILED_CONCLUSIONS.includes(r.conclusion)) return { name: r.name, result: r.conclusion === "failure" ? "failed" : r.conclusion.replace(/_/g, " ") }
+// The pipeline's own jobs are not checks of the change at all (decide.mjs ciRuns), and neither
+// are the checks that follow the base branch (ci.base_checks).
+function failedCheck(pr, config) {
+  const context = config.status_context
+  for (const r of ciRuns(pr.checkRuns, context)) if (!isBaseCheck(config, r.name) && r.status === "completed" && FAILED_CONCLUSIONS.includes(r.conclusion)) return { name: r.name, result: r.conclusion === "failure" ? "failed" : r.conclusion.replace(/_/g, " ") }
   const newest = new Map()
   const t = (x) => String(x.updated_at || x.created_at || "")
   for (const s of pr.statuses || []) {
-    if (s.context === context) continue
+    if (s.context === context || isBaseCheck(config, s.context)) continue
     const cur = newest.get(s.context)
     if (!cur || t(s) > t(cur)) newest.set(s.context, s)
   }
@@ -490,7 +492,7 @@ export function planTick(state, config, now = new Date()) {
     // yet; once it has, the rework is waited for (or found failed) like any other.
     const ownerWants = Boolean(lastD) && lastD.payload.action === "rework" && (Boolean(lastD.virtual) || lastD.payload.sha === head)
     const asked = ownerWants && (Boolean(lastD.virtual) || !reworks(cs).some((r) => isAfter(r, lastD)))
-    const check = failedCheck(pr, context)
+    const check = failedCheck(pr, config)
     const why = ownerWants
       ? TEXT.why.owner(oneLine(lastD.virtual ? lastD.text : lastD.payload.text, 300) || ITEM_TEXT.decision.reworkAsReviewed)
       : reviewed?.verdict === "reject" && st !== "success"

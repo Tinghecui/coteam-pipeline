@@ -31,6 +31,10 @@ export const DEFAULTS = deepFreeze({
   // independent: true = refuse a configuration in which one CLI both writes and reviews.
   review: { independent: false },
   risk: { forbidden: [".github/**", ".coteam/**"], level3: [], level2: [], level1: [] },
+  // base_checks: checks and commit statuses that tell how the base branch is doing, not the
+  // pull request (a gate that goes red on every open PR when the base is red). A merge still
+  // waits for them to be green; their failing is never sent back to the executor.
+  ci: { base_checks: [] },
   merge: { method: "squash", auto_max_level: 0, default_after_hours: 0 },
   limits: {
     max_parallel: 2,
@@ -88,6 +92,7 @@ const SCHEMA = {
   models: { executor: text, reviewer: text },
   review: { independent: yesNo },
   risk: { forbidden: list, level3: list, level2: list, level1: list },
+  ci: { base_checks: list },
   merge: {
     method: oneOf("squash", "merge", "rebase"),
     // Level 3 is released by an owner and nobody else, so it can never be in the automatic range.

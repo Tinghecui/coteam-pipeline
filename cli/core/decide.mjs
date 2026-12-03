@@ -112,6 +112,9 @@ export const isOwnCheck = (name) => OWN_CHECK.test(String(name || ""))
 // The check runs that are the repository's CI: not the pipeline's own jobs, and not a check
 // that carries the name of the pipeline's own status (`context`).
 export const ciRuns = (runs, context = "") => (runs || []).filter((r) => r && !isOwnCheck(r.name) && (!context || r.name !== context))
+// A check or commit status that tells how the base branch is doing, not the change
+// (config.ci.base_checks, exact names). Its failing is not the executor's to fix.
+export const isBaseCheck = (config, name) => (config?.ci?.base_checks || []).includes(String(name || ""))
 
 // May the tick merge this PR now? -> { ok, why } (why = the first thing in the way, "" when ok).
 //   pr:     REST pull request ({ state, draft, head: { sha }, mergeable, mergeable_state })
@@ -152,11 +155,11 @@ export function mergeable({ config, pr, review, checks }) {
   if (!runs.length && !newest.size) return checks?.repoHasChecks === false ? { ok: true, why: "" } : no(TEXT.why.noChecks)
   for (const r of runs) {
     if (r.status !== "completed") return no(TEXT.why.checkPending(r.name))
-    if (!GREEN.includes(r.conclusion)) return no(TEXT.why.checkFailed(r.name, r.conclusion || "unknown"))
+    if (!GREEN.includes(r.conclusion)) return no((isBaseCheck(config, r.name) ? TEXT.why.baseCheckFailed : TEXT.why.checkFailed)(r.name, r.conclusion || "unknown"))
   }
   for (const s of newest.values()) {
     if (s.state === "pending") return no(TEXT.why.checkPending(s.context))
-    if (s.state !== "success") return no(TEXT.why.checkFailed(s.context, s.state || "unknown"))
+    if (s.state !== "success") return no((isBaseCheck(config, s.context) ? TEXT.why.baseCheckFailed : TEXT.why.checkFailed)(s.context, s.state || "unknown"))
   }
   return { ok: true, why: "" }
 }

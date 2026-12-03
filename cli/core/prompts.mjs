@@ -1,5 +1,6 @@
 // Prompts for the executor and the reviewer, and the PR body built from the executor's output.
 // Pure: templates (prompts/*.md) are passed in as text, config is an already-validated object.
+import { PREVIEW_DIR } from "./previews.mjs"
 import { ANSWERS_TEXT, T } from "./text.mjs"
 
 // ---------- templates ----------
@@ -141,7 +142,8 @@ export function buildExecutorPrompt({ template, config, issue, comments = [], sp
 // body }, or null when it could not be found); spec + row as for the executor (null for a single
 // task); diffStat: `git diff --stat` of the PR, text or lines.
 // The reviewer's checkout is the PR's merge ref, so the template tells it to read the diff itself.
-export function buildReviewPrompt({ template, config, pr, issue = null, spec = null, row = null, diffStat = "", nonce }) {
+// previews: the names of the screenshots the reviewer finds in PREVIEW_DIR (stack.preview).
+export function buildReviewPrompt({ template, config, pr, issue = null, spec = null, row = null, diffStat = "", previews = [], nonce }) {
   const sv = specVars(spec, row)
   const section = (name) => {
     const want = name.toLowerCase()
@@ -176,6 +178,9 @@ export function buildReviewPrompt({ template, config, pr, issue = null, spec = n
     title: oneLine(pr.title),
     labels: labels.length ? labels.join(", ") : T.prompt.none,
     body: cut(clean(pr.body) || T.prompt.emptyBody, BODY_CUT),
+    previews: previews.length > 0,
+    preview_dir: PREVIEW_DIR,
+    preview_files: previews.join(", "),
   })
 }
 

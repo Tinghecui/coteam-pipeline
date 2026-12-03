@@ -60,6 +60,9 @@
 //                or (labelled labels.released already) the tag its `released` mark names; tries:
 //                `release-try` marks per tag on the PRs no release contains (release.tag)
 //                null = no tracking, or the tags could not be read
+//     previews:  { branch, folders: [name] } | null
+//                with stack.preview: the folders at the top of the screenshots branch (core/previews.mjs);
+//                null = no screenshots, or the branch could not be read
 //   }
 //
 // ---------------------------------------------------------------------------------------
@@ -73,6 +76,7 @@
 //   { do: "openIssue", title, body, labels } { do: "dispatch", workflow, inputs }
 //   { do: "merge", pr, sha, method }        { do: "updateBranch", pr, sha }   (merge the base into the PR branch)
 //   { do: "release", tag, target, body }    (tag `target` and publish a GitHub Release)
+//   { do: "prunePreviews", branch, drop }   (write the screenshots branch anew without the folders `drop`)
 // A "status" step with `link: "comment"` points at the comment the step before it wrote.
 // Inside one entry the steps that make the entry idempotent (marks, labels, statuses) come
 // first and plain comments last; when a step fails the rest of that entry is skipped.
@@ -106,6 +110,8 @@
 //                     (answers.agent); its reading comes back as an `interpreted` mark on the item
 //     carry:          [{ pr, sha, from, actions }]                    the review of commit `from` carried over to the new
 //                     head, which only merged the base branch in (merge.require_up_to_date)
+//     prune:          [{ branch, folders, actions }]                  screenshots of PRs closed more than PRUNE_DAYS ago
+//                     (stack.preview); at most one entry
 //     update:         [{ pr, sha, behind, by, item?, actions }]       ready to merge but behind the base branch: brought up
 //                     to date first (merge.require_up_to_date; mode "on" only)
 //     waiting:        [{ item, kind, pr | issue, due }]                open items nobody has answered yet
@@ -122,6 +128,7 @@ import { ciRuns, isBaseCheck, mergeable, REVIEW_RETRIES } from "./decide.mjs"
 import { appliedWords, decisionComment, fmtTime, parseAnswer, parseItem, prAskItem, prReleaseItem, stuckItem, TEXT as ITEM_TEXT } from "./items.mjs"
 import { agentCooldown, budget, countedRuns, NOT_AN_ATTEMPT } from "./ledger.mjs"
 import { activeClaims, believedReviews, closedRows, countSince, findMarks, hasMark, isAfter, issueOfBranch, latestReview, mark, reworkObsolete, reworks, rowOfBranch, takesIssue, trustedComments } from "./marks.mjs"
+import { PRUNE_DAYS, staleFolders } from "./previews.mjs"
 import { parseSpec, specProgress } from "./spec.mjs"
 import { ANSWERS_TEXT, PLAN_TEXT as TEXT } from "./text.mjs"
 import { bumpOf, nextTag } from "./release.mjs"
@@ -191,6 +198,7 @@ export function emptyPlan(mode) {
     release: [],
     released: [],
     interpret: [],
+    prune: [],
     labels: [],
     waiting: [],
     notes: [],
@@ -1185,6 +1193,15 @@ export function planTick(state, config, now = new Date()) {
         for (const p of pending) line(p, "released", B.releasing(tag))
       } else note(TEXT.record.release(tag, pending.map((p) => p.number)))
     }
+  }
+
+  // ---- screenshots of pull requests closed a while ago (stack.preview) ----
+  const shots = state.previews
+  if (shots && typeof shots === "object" && Array.isArray(shots.folders)) {
+    const since = now.getTime() - PRUNE_DAYS * 86400000
+    const recent = (state.closedPrs || []).filter((p) => !(ms(p.closed_at) < since)).map((p) => p.number)
+    const drop = staleFolders(shots.folders, (state.prs || []).map((p) => p.number), recent)
+    if (drop.length) plan.prune.push({ branch: shots.branch, folders: drop, actions: [{ do: "prunePreviews", branch: shots.branch, drop }] })
   }
 
   // ---- hand out what may run ----

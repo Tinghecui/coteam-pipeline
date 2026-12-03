@@ -428,7 +428,9 @@ test("npm test runs every test file", () => {
   assert.equal(pkg.scripts.test, "node --test test/*.test.mjs")
   const files = readdirSync(join(ROOT, "test"))
   assert.ok(files.length >= 20)
-  assert.deepEqual(files.filter((f) => !f.endsWith(".test.mjs")), [], "a file in test/ that the glob does not match")
+  // a file the glob does not match is a helper that tests import, or it is a test that never runs
+  const imported = (f) => files.some((t) => t.endsWith(".test.mjs") && readFileSync(join(ROOT, "test", t), "utf8").includes(`from "./${f}"`))
+  assert.deepEqual(files.filter((f) => !f.endsWith(".test.mjs") && !(f.endsWith(".mjs") && imported(f))), [], "a file in test/ that the glob does not match")
   assert.equal(pkg.license, "MIT")
   assert.match(readFileSync(join(ROOT, "LICENSE"), "utf8"), /^MIT License/)
 })

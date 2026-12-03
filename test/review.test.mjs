@@ -5,7 +5,10 @@ import { fileURLToPath } from "node:url"
 import { DEFAULTS } from "../cli/core/config.mjs"
 import { orderId } from "../cli/core/handoff.mjs"
 import { findMarks, latestReview, mark, parseMark } from "../cli/core/marks.mjs"
+import { cleanPreviews } from "../cli/core/previews.mjs"
+import { save } from "../cli/roles/preview-store.mjs"
 import { agent, MAX_DIFF_BYTES, prepare, publish, run } from "../cli/roles/review.mjs"
+import { gitData, JPG, PNG } from "./fake-git-data.mjs"
 
 const HOME = fileURLToPath(new URL("..", import.meta.url)).replace(/\/$/, "")
 const HEAD = "a".repeat(40)
@@ -512,4 +515,58 @@ test("Codex as the reviewer: the agent part runs it, its machine check is for it
   assert.equal(f.calls.claude[0].cli, "codex")
   assert.equal(f.calls.claude[0].tools, "readonly")
   assert.deepEqual([f.calls.ledger[0].agent, f.calls.ledger[0].model, f.calls.ledger[0].usd], ["codex", "codex", 0])
+})
+
+// The screenshots branch in memory behind the fake's GitHub; fs.write recorded.
+const withStore = (f, fail = false) => {
+  const g = gitData()
+  const { get, list } = f.io.gh
+  f.io.gh.get = (path) => g.get(path) ?? get(path)
+  f.io.gh.list = (path) => {
+    if (fail && path.startsWith("git/")) throw new Error("HTTP 502: bad gateway")
+    return g.list(path) ?? list(path)
+  }
+  f.written = []
+  f.io.fs.write = (path, data) => f.written.push([path, data])
+  const store = { get: g.get, list: g.list, post: g.post, patch: g.patch, del: g.del }
+  return (folder, shots) => save(store, "pipeline/previews", folder, cleanPreviews(shots), "saved")
+}
+
+test("stack.preview: the reviewer gets the head's screenshots next to the code and is told where they are", async () => {
+  const f = fake({ cfg: config({ stack: { ...DEFAULTS.stack, ui_paths: ["src/**"], preview: "shoot" } }) })
+  const put = withStore(f)
+  put(`pr-7/${HEAD.slice(0, 12)}`, [{ name: "home", b64: PNG.toString("base64") }])
+  put("pr-7/000000000000", [{ name: "older", b64: JPG.toString("base64") }])
+  const first = prepare({ pr: 7 }, f.io)
+  const order = JSON.parse(JSON.stringify(first.order))
+  assert.deepEqual(order.previews.map((p) => p.name), ["1-home.png"])
+  assert.match(order.prompt, /# Screenshots/)
+  assert.match(order.prompt, /1-home\.png, in the folder `\.pipeline-previews`/)
+  await agent(order, f.io)
+  assert.deepEqual(f.written.map(([p]) => p), ["/tmp/pipeline-review-x1/.pipeline-previews/1-home.png"])
+  assert.deepEqual(Buffer.from(f.written[0][1]), PNG)
+})
+
+test("stack.preview: no screenshots of the head (the branch was brought up to date): the ones the description shows; none at all, no word of them", async () => {
+  const shown = "0123456789ab"
+  const f = fake({ cfg: config({ stack: { ...DEFAULTS.stack, ui_paths: ["src/**"], preview: "shoot" } }), pr: pull({ body: `Fixes #12\n\n## Screenshots\n\n![1-a.png](https://github.com/${REPO}/blob/pipeline/previews/pr-7/${shown}/1-a.png?raw=true)` }) })
+  withStore(f)(`pr-7/${shown}`, [{ name: "a", b64: PNG.toString("base64") }])
+  assert.deepEqual(prepare({ pr: 7 }, f.io).order.previews.map((p) => p.name), ["1-a.png"])
+
+  const none = fake({ cfg: config({ stack: { ...DEFAULTS.stack, ui_paths: ["src/**"], preview: "shoot" } }) })
+  withStore(none)
+  const order = prepare({ pr: 7 }, none.io).order
+  assert.deepEqual(order.previews, [])
+  assert.doesNotMatch(order.prompt, /# Screenshots/)
+
+  const off = fake()
+  withStore(off)
+  assert.equal(Object.hasOwn(prepare({ pr: 7 }, off.io).order, "previews"), false)
+
+  const broken = fake({ cfg: config({ stack: { ...DEFAULTS.stack, ui_paths: ["src/**"], preview: "shoot" } }) })
+  withStore(broken, true)
+  const first = prepare({ pr: 7 }, broken.io)
+  assert.equal(first.go, true)
+  assert.deepEqual(first.order.previews, [])
+  assert.ok(broken.calls.log.some((l) => /the screenshots were not read \(HTTP 502/.test(l)))
 })

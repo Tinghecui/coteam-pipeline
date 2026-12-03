@@ -21,7 +21,7 @@ test("the contract's example config loads, with and without the preset", () => {
   const c = loadConfig(example, startup)
   assert.equal(c.preset, "startup")
   assert.equal(c.mode, "record")
-  assert.deepEqual(c.stack, { setup: ["npm ci"], test: "npm test", check: ["npm run lint"], ui_paths: ["src/**/*.tsx", "src/**/*.css"] })
+  assert.deepEqual(c.stack, { setup: ["npm ci"], test: "npm test", check: ["npm run lint"], ui_paths: ["src/**/*.tsx", "src/**/*.css"], preview: "" })
   assert.deepEqual(c.risk.forbidden, [".github/**", ".coteam/**", "CLAUDE.md", "AGENTS.md"])
   assert.deepEqual(c.merge, { method: "squash", auto_max_level: 1, default_after_hours: 24, require_up_to_date: false })
   assert.equal(c.labels.decide, "pipeline:decide")
@@ -142,6 +142,9 @@ test("cross checks: runs must fit the reworks; labels must differ", () => {
   assert.deepEqual(problemsOf("release:\n  tag: true\n  prefix: v\n  track: \"v*\"\n"), [])
   assert.deepEqual(problemsOf("release:\n  tag: false\n  track: \"release-*\"\n"), [])
   assert.match(problemsOf("release:\n  prefix: \"../x\"\n")[0], /release\.prefix: must be a tag prefix/)
+  // screenshots are taken of changes to ui_paths: without any, the command would never run
+  assert.match(problemsOf('stack:\n  preview: "npm run shots"\n')[0], /stack\.preview: screenshots are taken of changes to stack\.ui_paths, and it is empty/)
+  assert.deepEqual(problemsOf('stack:\n  preview: "npm run shots"\n  ui_paths: ["src/**"]\n'), [])
   assert.deepEqual(problemsOf("limits:\n  max_rework: 0\n  issue_max_runs: 1\n"), [])
   assert.deepEqual(problemsOf('labels:\n  redo: "pipeline:decide"\n'), ['labels.redo: "pipeline:decide" is already used by labels.decide'])
 })

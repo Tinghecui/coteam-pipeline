@@ -512,6 +512,34 @@ says on the item how it read you; a choice is applied `apply_after_minutes` late
 15), so you can correct it by writing again before then. Each reading is an agent run and
 counts towards `limits.daily_runs` and `limits.daily_usd`.
 
+## Screenshots of visible changes
+
+Give the pipeline a command that starts your app and saves screenshots, and the pull
+requests that change what users see come with pictures:
+
+```yaml
+stack:
+  ui_paths: ["src/**/*.tsx", "src/**/*.css"]
+  preview: "npm run screenshots"
+```
+
+The command runs in the executor's agent job after `stack.check`, only when the change
+touches `stack.ui_paths`, with the environment variable `PIPELINE_PREVIEW_DIR` naming an
+empty folder: save PNG, JPEG, GIF or WebP files there (a Playwright script that opens the
+pages the change touches is typical). At most 6 images of up to 1 MB each, 2 MB in all, are
+kept; anything else in the folder is ignored, and a command that fails costs the screenshots,
+not the pull request. The images are saved on the branch `pipeline/previews` (your
+`branch_prefix` followed by `previews`), which shares no history with your code, and shown at
+the end of the pull request's description. The reviewer gets them with the code; a CLI that
+can open images (Claude Code can) looks at them. The tick removes the screenshots of pull
+requests closed more than 7 days ago by writing that branch anew.
+
+- If your CI runs on pushes to every branch, leave `pipeline/previews` out, or each saved
+  screenshot starts a CI run.
+- A branch rule that forbids force pushes or deleting branches under `pipeline/` also stops
+  the clean-up: exempt `pipeline/previews` or the App.
+- The screenshots are as visible as the repository: anyone who can read it can open them.
+
 ## What runs where and what it can access
 
 The executor and the reviewer each run as **three jobs on three separate runners**. The
@@ -523,7 +551,7 @@ still runs each of them as one job. See "Known gaps" below for what that means.)
 |---|---|---|
 | Dispatcher (`pipeline-tick`) | A GitHub-hosted runner in your repository's Actions | The App key. No model key. Never runs the agent and never checks out a pull request's code. |
 | Executor and reviewer, job 1: `prepare` | Its own runner | The App key. No model key. Reads the issue and the pull request, decides whether the run may start, writes the work order (the prompt, the commits to start from). Runs the engine and git; nothing from your repository is executed. |
-| Executor and reviewer, job 2: the agent | Its own runner: GitHub's, or one of yours (`PIPELINE_AGENT_RUNS_ON`) | The model credential of the CLI the role runs (the Anthropic key or subscription token, the OpenAI key, or the login of your machine's CLI), and the workflow's built-in token limited to reading this repository's contents (that is how it fetches the code). **No App key**: this job has nothing it could push, comment or merge with. Runs `stack.setup`, the agent and `stack.check`. |
+| Executor and reviewer, job 2: the agent | Its own runner: GitHub's, or one of yours (`PIPELINE_AGENT_RUNS_ON`) | The model credential of the CLI the role runs (the Anthropic key or subscription token, the OpenAI key, or the login of your machine's CLI), and the workflow's built-in token limited to reading this repository's contents (that is how it fetches the code). **No App key**: this job has nothing it could push, comment or merge with. Runs `stack.setup`, the agent, `stack.check` and `stack.preview`. |
 | Executor and reviewer, job 3: `publish` | Its own runner | The App key. No model key. Takes what job 2 left, checks it, and writes to GitHub. Runs the engine and git; never the agent, never your code. |
 | The engine's code | Checked out from the engine repository at the ref you pinned | Nothing of its own. No server, no telemetry. |
 
@@ -546,7 +574,8 @@ still runs each of them as one job. See "Known gaps" below for what that means.)
   with it. It cannot write anywhere.
 - **Inside the agent's job** the engine still removes every `GITHUB_*`, `ACTIONS_*`, `GH_*`
   and `PIPELINE_*` variable, and anything named like a secret, from the agent's
-  environment and from the shell commands of your config (`stack.setup`, `stack.check`).
+  environment and from the shell commands of your config (`stack.setup`, `stack.check`,
+  `stack.preview`).
   The job is **not a sandbox**: the agent can do there whatever your own test suite could.
   What that leaves open is in [Threat model and known gaps](#threat-model-and-known-gaps)
   below. Read it before you point the pipeline at a repository where strangers can write

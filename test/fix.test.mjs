@@ -3,7 +3,7 @@
 // commit and the push are the real thing.
 import assert from "node:assert/strict"
 import { execFileSync } from "node:child_process"
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { dirname, join, resolve } from "node:path"
 import { test } from "node:test"
@@ -13,6 +13,7 @@ import { findMarks, mark } from "../cli/core/marks.mjs"
 import { sealOrder } from "../cli/core/handoff.mjs"
 import { makeGit } from "../cli/io/git.mjs"
 import { agent, prepare, publish, run, schemaProblems, titleOf } from "../cli/roles/fix.mjs"
+import { GIF, gitData, PNG } from "./fake-git-data.mjs"
 
 const HOME = resolve(fileURLToPath(new URL("..", import.meta.url)))
 const NOW = new Date("2026-11-15T12:00:00Z")
@@ -70,6 +71,7 @@ function world(over = {}) {
     ...over,
   }
   const body = (p) => p.replace(/\?.*$/, "")
+  const store = (w.store = gitData())
   const gh = {
     repo: "o/r",
     text(path) {
@@ -81,6 +83,8 @@ function world(over = {}) {
     get(path) {
       const p = body(path)
       let m
+      const g = store.get(path)
+      if (g !== undefined) return g
       if ((m = /^issues\/(\d+)$/.exec(p))) return Number(m[1]) === w.issue.number ? w.issue : { number: Number(m[1]), pull_request: {}, state: "open" }
       if ((m = /^pulls\/(\d+)$/.exec(p))) return w.prs[m[1]]
       if (p === "pulls") return []
@@ -92,12 +96,17 @@ function world(over = {}) {
     list(path) {
       const p = body(path)
       let m
+      const g = store.list(path)
+      if (g !== undefined) return g
       if ((m = /^issues\/(\d+)\/comments$/.exec(p))) return [...(w.comments[m[1]] || [])]
       if (p === "pulls") return Object.values(w.prs).filter((x) => x.state === "open")
       throw new Error(`unexpected LIST ${path}`)
     },
     post(path, data) {
       let m
+      if (w.failStore && path.startsWith("git/")) throw new Error("HTTP 403: Resource not accessible by integration")
+      const g = store.post(path, data)
+      if (g !== undefined) return g
       if ((m = /^issues\/(\d+)\/comments$/.exec(path))) {
         const c = { id: w.nextId++, body: data.body, created_at: AT, updated_at: AT, user: { login: BOT } }
         ;(w.comments[m[1]] ||= []).push(c)
@@ -112,6 +121,8 @@ function world(over = {}) {
       throw new Error(`unexpected POST ${path}`)
     },
     patch(path, data) {
+      const g = store.patch(path, data)
+      if (g !== undefined) return g
       w.patched.push({ path, ...data })
       const m = /^issues\/comments\/(\d+)$/.exec(path)
       if (m) for (const list of Object.values(w.comments)) for (const c of list) if (c.id === Number(m[1])) Object.assign(c, { body: data.body, updated_at: w.io.now().toISOString().replace(/\.\d{3}Z$/, "Z") })
@@ -127,17 +138,27 @@ function world(over = {}) {
     proc: {
       run: (cmd, args) => {
         assert.equal(cmd, "rm")
-        assert.match(args[1], /pipeline-publish-/)
+        assert.match(args[1], /pipeline-(publish|preview)-/)
         rmSync(args[1], { recursive: true, force: true })
         return { rc: 0, stdout: "", stderr: "" }
       },
       shell: (line, opts) => {
         w.shellLines.push(line)
         assert.equal(opts.cwd, work)
-        return w.shell(line)
+        return w.shell(line, opts)
       },
     },
-    fs: { read: (p) => readFileSync(p, "utf8"), write: (p, t) => writeFileSync(p, t), exists: (p) => existsSync(p), mkdtemp: (prefix) => mkdtempSync(join(root, prefix)) },
+    fs: {
+      read: (p) => readFileSync(p, "utf8"),
+      write: (p, t) => writeFileSync(p, t),
+      exists: (p) => existsSync(p),
+      mkdtemp: (prefix) => mkdtempSync(join(root, prefix)),
+      files: (dir, max) =>
+        readdirSync(dir)
+          .sort()
+          .filter((n) => lstatSync(join(dir, n)).isFile() && lstatSync(join(dir, n)).size <= max)
+          .map((name) => ({ name, b64: readFileSync(join(dir, name)).toString("base64") })),
+    },
     agent: Object.assign(
       async (opts) => {
         w.prompts.push(opts)
@@ -1010,4 +1031,82 @@ test("issues.on_merge verify: the commit and the pull request refer to the issue
   assert.match(body, /Refs #5 by keeping the last entry\. Closes #7\./)
   assert.doesNotMatch(w.created[0].title, /Fix #5/)
   assert.doesNotMatch(sh(w.root, "--git-dir", w.remote, "log", "-1", "--format=%s", "pipeline/5-list-loses-its-last-entry"), /Fix #5/)
+})
+
+test("stack.preview: a change to ui_paths gets screenshots, kept on the previews branch and shown in the PR; only images go", async () => {
+  const w = world()
+  w.config.stack.preview = "take screenshots"
+  w.config.stack.ui_paths = ["src/**"]
+  let dir = ""
+  w.shell = (line, opts) => {
+    if (line !== "take screenshots") return { rc: 0, stdout: "", stderr: "" }
+    dir = opts.env.PIPELINE_PREVIEW_DIR
+    assert.ok(dir && !dir.startsWith(w.work))
+    writeFileSync(join(dir, "home.png"), PNG)
+    writeFileSync(join(dir, "list.gif"), GIF)
+    writeFileSync(join(dir, "page.svg"), "<svg onload=alert(1)>")
+    mkdirSync(join(dir, "sub"))
+    return { rc: 0, stdout: "", stderr: "" }
+  }
+  const res = await run({ issue: 5 }, w.io)
+  assert.equal(res.outcome, "pr")
+  assert.deepEqual(w.shellLines, ["install deps", "lint", "take screenshots"])
+  assert.equal(existsSync(dir), false)
+  const head = sh(w.root, "--git-dir", w.remote, "rev-parse", "pipeline/5-list-loses-its-last-entry")
+  const folder = `pr-50/${head.slice(0, 12)}`
+  assert.deepEqual(Object.keys(w.store.files("pipeline/previews")).sort(), [`${folder}/1-home.png`, `${folder}/2-list.gif`])
+  // nothing of it is in the change itself
+  assert.equal(sh(w.root, "--git-dir", w.remote, "ls-tree", "-r", "--name-only", head).includes("png"), false)
+  const edit = w.patched.find((p) => p.path === "pulls/50")
+  assert.match(edit.body, /## Screenshots/)
+  assert.ok(edit.body.includes(`![1-home.png](https://github.com/o/r/blob/pipeline/previews/${folder}/1-home.png?raw=true)`))
+  assert.ok(edit.body.startsWith(w.created[0].body))
+})
+
+test("stack.preview: not run for a change outside ui_paths; a failing command or an unwritable branch costs the screenshots, not the PR", async () => {
+  const outside = world()
+  outside.config.stack.preview = "take screenshots"
+  outside.config.stack.ui_paths = ["web/**"]
+  assert.equal((await run({ issue: 5 }, outside.io)).outcome, "pr")
+  assert.deepEqual(outside.shellLines, ["install deps", "lint"])
+  assert.equal(outside.store.files("pipeline/previews"), null)
+
+  const failing = world()
+  failing.config.stack.preview = "take screenshots"
+  failing.config.stack.ui_paths = ["src/**"]
+  failing.shell = (line) => (line === "take screenshots" ? { rc: 3, stdout: "", stderr: "no display" } : { rc: 0, stdout: "", stderr: "" })
+  assert.equal((await run({ issue: 5 }, failing.io)).outcome, "pr")
+  assert.ok(failing.logs.some((l) => /preview: failed \(rc 3\)/.test(l)))
+  assert.equal(failing.patched.some((p) => p.path === "pulls/50"), false)
+
+  const refused = world({ failStore: true })
+  refused.config.stack.preview = "take screenshots"
+  refused.config.stack.ui_paths = ["src/**"]
+  refused.shell = (line, opts) => {
+    if (line === "take screenshots") writeFileSync(join(opts.env.PIPELINE_PREVIEW_DIR, "home.png"), PNG)
+    return { rc: 0, stdout: "", stderr: "" }
+  }
+  const res = await run({ issue: 5 }, refused.io)
+  assert.equal(res.outcome, "pr")
+  assert.ok(refused.logs.some((l) => /the screenshots were not saved: HTTP 403/.test(l)))
+  assert.equal(refused.patched.some((p) => p.path === "pulls/50"), false)
+})
+
+test("stack.preview on a rework: the new head's screenshots, in the one description update", async () => {
+  const w = world()
+  w.config.stack.preview = "take screenshots"
+  w.config.stack.ui_paths = ["src/**"]
+  withPr(w)
+  w.agent = (cwd) => put(cwd, "src/list.js", "export const list = [1, 2, 3, 4]\n")
+  w.shell = (line, opts) => {
+    if (line === "take screenshots") writeFileSync(join(opts.env.PIPELINE_PREVIEW_DIR, "after.png"), PNG)
+    return { rc: 0, stdout: "", stderr: "" }
+  }
+  const res = await run({ pr: 50 }, w.io)
+  assert.equal(res.outcome, "rework")
+  const folder = `pr-50/${res.head.slice(0, 12)}`
+  assert.deepEqual(Object.keys(w.store.files("pipeline/previews")), [`${folder}/1-after.png`])
+  const edits = w.patched.filter((p) => p.path === "pulls/50")
+  assert.equal(edits.length, 1)
+  assert.ok(edits[0].body.includes(`${folder}/1-after.png?raw=true`))
 })

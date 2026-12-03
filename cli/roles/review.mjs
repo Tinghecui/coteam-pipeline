@@ -23,9 +23,11 @@ import { cleanResult, orderId } from "../core/handoff.mjs"
 import { budget } from "../core/ledger.mjs"
 import { believedReviews, findMarks, issueOfBranch, latestReview, markAuthors, rowOfBranch, trustedComments } from "../core/marks.mjs"
 import { classifyPaths, pathLevel, withPatches } from "../core/policy.mjs"
+import { cleanPreviews, PREVIEW_DIR, previewBranch, previewFolder } from "../core/previews.mjs"
 import { buildReviewPrompt } from "../core/prompts.mjs"
 import { reviewComment, TEXT } from "../core/review-comment.mjs"
 import { parseSpec } from "../core/spec.mjs"
+import { load as loadShots } from "./preview-store.mjs"
 
 // A diff larger than this is not given to the reviewer: it could not read all of it, and a
 // verdict on half a diff is worse than none. An owner looks instead.
@@ -325,6 +327,19 @@ export function prepare(opts, io) {
         io.log(`review #${number}: issue #${issue} not readable (${firstLine(e)}), reviewing without it`)
       }
     }
+    // ---- the screenshots of this head (stack.preview), or the ones its description shows ----
+    if (String(config.stack?.preview || "").trim()) {
+      try {
+        const at = previewBranch(config)
+        order.previews = loadShots(gh, at, previewFolder(number, sha))
+        const shown = new RegExp(`/pr-${number}/([0-9a-f]{12})/`).exec(String(pr.body || ""))?.[1]
+        if (!order.previews.length && shown) order.previews = loadShots(gh, at, previewFolder(number, shown))
+        if (order.previews.length) io.log(`review #${number}: ${order.previews.length} screenshot(s)`)
+      } catch (e) {
+        io.log(`review #${number}: the screenshots were not read (${firstLine(e)}), reviewing without them`)
+        order.previews = []
+      }
+    }
     order.prompt = buildReviewPrompt({
       template: io.fs.read(`${io.home}/prompts/reviewer.md`),
       config,
@@ -333,6 +348,7 @@ export function prepare(opts, io) {
       spec,
       row: specRow,
       diffStat,
+      previews: (order.previews || []).map((p) => p.name),
       nonce: io.nonce(),
     })
     return { go: true, order }
@@ -363,6 +379,8 @@ export async function agent(order, io) {
       git.git(["init", "-q"])
       git.remote(["fetch", "-q", "--no-tags", `--depth=${FETCH_DEPTH}`, git.url, `+${order.mergeSha}:${MERGE_REF}`])
       git.git(["checkout", "-q", "--detach", MERGE_REF])
+      // The screenshots go next to the code, where the prompt says they are.
+      for (const p of cleanPreviews(order.previews)) io.fs.write(`${dir}/${PREVIEW_DIR}/${p.name}`, Buffer.from(p.b64, "base64"))
     } catch (e) {
       return { v: 1, order: orderId(order), error: "checkout", reason: firstLine(e) }
     }

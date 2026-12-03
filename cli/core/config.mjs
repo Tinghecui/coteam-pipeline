@@ -24,7 +24,8 @@ export const DEFAULTS = deepFreeze({
   mode: "record",
   base: "main",
   owners: [],
-  stack: { setup: [], test: "", check: [], ui_paths: [] },
+  // preview: a shell line that leaves screenshots in $PIPELINE_PREVIEW_DIR (core/previews.mjs); "" = none.
+  stack: { setup: [], test: "", check: [], ui_paths: [], preview: "" },
   // The agent CLI each role runs: "claude" (Claude Code) or "codex" (the Codex CLI).
   agents: { executor: "claude", reviewer: "claude" },
   // "" = let the agent CLI use its own default model.
@@ -136,7 +137,7 @@ const SCHEMA = {
   mode: oneOf("off", "record", "on"),
   base: str,
   owners: list,
-  stack: { setup: list, test: text, check: list, ui_paths: list },
+  stack: { setup: list, test: text, check: list, ui_paths: list, preview: text },
   agents: { executor: oneOf(...AGENT_CLIS), reviewer: oneOf(...AGENT_CLIS) },
   models: { executor: text, reviewer: text },
   review: { independent: yesNo },
@@ -214,7 +215,10 @@ function parseDoc(text, source, problems) {
 }
 
 function crossChecks(c, problems) {
-  const { limits, labels, agents, models, review, release } = c
+  const { limits, labels, agents, models, review, release, stack } = c
+  // Screenshots are taken only of changes to ui_paths; without them the command would never run.
+  if (isMap(stack) && typeof stack.preview === "string" && stack.preview.trim() && Array.isArray(stack.ui_paths) && !stack.ui_paths.length)
+    problems.push(`stack.preview: screenshots are taken of changes to stack.ui_paths, and it is empty; name the files that change what users see`)
   // The tags the pipeline makes must be among the ones it reads back, or it would make the same one every round.
   if (isMap(release) && release.tag === true && typeof release.track === "string" && release.track && typeof release.prefix === "string" && !globMatch(release.track, `${release.prefix}1.2.3`))
     problems.push(`release.track: "${release.track}" does not match the tags the pipeline makes ("${release.prefix}1.2.3"); change it, or leave it "" to follow release.prefix`)

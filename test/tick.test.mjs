@@ -7,7 +7,10 @@ import { fileURLToPath, pathToFileURL } from "node:url"
 import { DEFAULTS } from "../cli/core/config.mjs"
 import { prReleaseItem } from "../cli/core/items.mjs"
 import { mark, parseMark } from "../cli/core/marks.mjs"
+import { cleanPreviews } from "../cli/core/previews.mjs"
+import { save } from "../cli/roles/preview-store.mjs"
 import { ORDER, execute, gather, run } from "../cli/roles/tick.mjs"
+import { gitData, PNG } from "./fake-git-data.mjs"
 
 // ---------- a fake GitHub ----------
 
@@ -129,7 +132,7 @@ test("one round, end to end: reads the state, carries the plan out in a safe ord
   const res = await run({ dry: false }, io)
   assert.equal(res.ok, true, JSON.stringify(res.failures))
   assert.deepEqual(res.failures, [])
-  assert.deepEqual(res.counts, { markRows: 1, applyAnswers: 1, applyDefaults: 0, carry: 0, merge: 2, update: 0, closeItems: 0, refreshItems: 0, labels: 0, closeIssues: 1, release: 0, released: 0, openItems: 1, nudges: 0, notices: 0, interpret: 0, dispatchReview: 1, dispatchRework: 1, dispatchFix: 1 })
+  assert.deepEqual(res.counts, { markRows: 1, applyAnswers: 1, applyDefaults: 0, carry: 0, merge: 2, update: 0, closeItems: 0, refreshItems: 0, labels: 0, closeIssues: 1, release: 0, released: 0, openItems: 1, nudges: 0, notices: 0, prune: 0, interpret: 0, dispatchReview: 1, dispatchRework: 1, dispatchFix: 1 })
   assert.deepEqual(short(calls), [
     // bookkeeping first: the merged PR is recorded on its issue
     "POST issues/6/comments",
@@ -409,7 +412,7 @@ test("gather: what cannot be read. Runs unreadable = nothing dispatched; the cor
 })
 
 test("the lists are carried out in the documented order and every list has its wording", async () => {
-  assert.deepEqual(ORDER, ["markRows", "applyAnswers", "applyDefaults", "carry", "merge", "update", "closeItems", "refreshItems", "labels", "closeIssues", "release", "released", "openItems", "nudges", "notices", "interpret", "dispatchReview", "dispatchRework", "dispatchFix"])
+  assert.deepEqual(ORDER, ["markRows", "applyAnswers", "applyDefaults", "carry", "merge", "update", "closeItems", "refreshItems", "labels", "closeIssues", "release", "released", "openItems", "nudges", "notices", "prune", "interpret", "dispatchReview", "dispatchRework", "dispatchFix"])
   const { TEXT } = await import("../cli/roles/tick.mjs")
   const { emptyPlan } = await import("../cli/core/plan.mjs")
   for (const list of ORDER) {
@@ -616,4 +619,34 @@ test("issues.on_merge verify: a finished issue without the label is labelled, un
   f = fakeIo({ ...w, events: { 1: [{ event: "unlabeled", label: { name: "pipeline:verify" }, created_at: ago(5), actor: { login: "ann" } }] } }, { config })
   await run({ dry: false }, f.io)
   assert.deepEqual(short(f.calls), ["DISPATCH pipeline-fix.yml"])
+})
+
+test("stack.preview: the round reads the folders on the screenshots branch and prunes the ones of PRs closed long ago", async () => {
+  const w = world()
+  const config = cfg({ stack: { ...DEFAULTS.stack, ui_paths: ["src/**"], preview: "shoot" } })
+  const { io, lines } = fakeIo(w, { config })
+  const g = gitData()
+  const { get, list, patch, del, post } = io.gh
+  Object.assign(io.gh, {
+    get: (path) => g.get(path) ?? get(path),
+    list: (path) => g.list(path) ?? list(path),
+    post: (path, body) => g.post(path, body) ?? post(path, body),
+    patch: (path, body) => g.patch(path, body) ?? patch(path, body),
+    del: (path) => g.del(path) ?? del(path),
+  })
+  const shot = cleanPreviews([{ name: "home", b64: PNG.toString("base64") }])
+  for (const n of [30, 40, 12]) save(io.gh, "pipeline/previews", `pr-${n}/abcdef012345`, shot, "saved")
+
+  const { state } = await gather(io)
+  assert.deepEqual(state.previews, { branch: "pipeline/previews", folders: ["pr-12", "pr-30", "pr-40"] })
+  const res = await run({}, io)
+  assert.equal(res.counts.prune, 1)
+  assert.deepEqual(Object.keys(g.files("pipeline/previews")).sort(), ["pr-30/abcdef012345/1-home.png", "pr-40/abcdef012345/1-home.png"])
+  assert.ok(lines.some((l) => /drop the screenshots of 1 closed pull request\(s\) from pipeline\/previews/.test(l)))
+
+  // not readable: said, and nothing is pruned
+  const broken = fakeIo(w, { config })
+  const { state: s2, problems } = await gather(broken.io)
+  assert.equal(s2.previews, null)
+  assert.ok(problems.some((p) => /the screenshots branch pipeline\/previews could not be read/.test(p)))
 })

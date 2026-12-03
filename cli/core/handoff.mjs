@@ -12,6 +12,7 @@
 // the job's outputs, which the agent's machine cannot change. The result is written on the
 // agent's machine and is believed in nothing: everything here that reads one cleans it first.
 import { createHash } from "node:crypto"
+import { cleanPreviews } from "./previews.mjs"
 
 export const ORDER_FILE = "order.json"
 export const RESULT_FILE = "result.json"
@@ -78,5 +79,7 @@ export function cleanResult(raw) {
     rc: Number.isInteger(r.rc) ? r.rc : null,
     output: r.output && typeof r.output === "object" && !Array.isArray(r.output) ? r.output : null,
     usage: cleanUsage(r.usage),
+    // screenshots (stack.preview): only what really is an image, within the limits
+    previews: cleanPreviews(r.previews),
   }
 }

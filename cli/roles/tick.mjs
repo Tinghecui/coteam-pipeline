@@ -14,8 +14,10 @@ import { findMarks, issueOfBranch, latestReview, markAuthors as authorsOf, parse
 import { GHOST_RUN_MS, FIX_WORKFLOW, REVIEW_WORKFLOW, emptyPlan, planTick } from "../core/plan.mjs"
 import { parseSpec } from "../core/spec.mjs"
 import { TICK_TEXT as TEXT } from "../core/text.mjs"
+import { previewBranch } from "../core/previews.mjs"
 import { globMatch, newestTag, trackOf } from "../core/release.mjs"
 import { carryOver } from "../core/uptodate.mjs"
+import { folders as previewFolders, prune as prunePreviews } from "./preview-store.mjs"
 
 const MERGEABLE_TRIES = 3
 const MERGEABLE_WAIT_S = 4
@@ -30,7 +32,7 @@ export { TEXT }
 // The order the lists are carried out in. Bookkeeping first, decisions next, then what
 // follows from them; dispatches last, so a round that breaks half-way starts nothing it has
 // not recorded.
-export const ORDER = ["markRows", "applyAnswers", "applyDefaults", "carry", "merge", "update", "closeItems", "refreshItems", "labels", "closeIssues", "release", "released", "openItems", "nudges", "notices", "interpret", "dispatchReview", "dispatchRework", "dispatchFix"]
+export const ORDER = ["markRows", "applyAnswers", "applyDefaults", "carry", "merge", "update", "closeItems", "refreshItems", "labels", "closeIssues", "release", "released", "openItems", "nudges", "notices", "prune", "interpret", "dispatchReview", "dispatchRework", "dispatchFix"]
 
 const names = (labels) => (labels || []).map((l) => (typeof l === "string" ? l : l?.name)).filter(Boolean)
 const firstLine = (e) => String(e?.message || e).split("\n")[0].slice(0, 300)
@@ -283,6 +285,17 @@ export async function gather(io) {
     }
   }
 
+  // ---- the folders on the screenshots branch (stack.preview) ----
+  let previews = null
+  if (String(config.stack?.preview || "").trim()) {
+    const branch = previewBranch(config)
+    try {
+      previews = { branch, folders: await previewFolders(gh, branch) }
+    } catch (e) {
+      problems.push(TEXT.previewsUnreadable(branch, firstLine(e)))
+    }
+  }
+
   // ---- the status board: the oldest open one the pipeline itself opened ----
   let board = null
   if (config.board) {
@@ -298,7 +311,7 @@ export async function gather(io) {
 
   const fromEnv = String(io.env?.PIPELINE_HAS_CHECKS || "").toLowerCase()
   const repoHasChecks = ["true", "1", "yes"].includes(fromEnv) ? true : ["false", "0", "no"].includes(fromEnv) ? false : null
-  return { state: { issues, prs, otherPrs, closedPrs, items, ledger, runs, maintainers, markAuthors, repoHasChecks, refsDone, release }, problems, board }
+  return { state: { issues, prs, otherPrs, closedPrs, items, ledger, runs, maintainers, markAuthors, repoHasChecks, refsDone, release, previews }, problems, board }
 }
 
 // ---------- execute ----------
@@ -337,6 +350,8 @@ async function step(a, { gh, config }, before) {
       return gh.post("releases", { tag_name: a.tag, target_commitish: a.target, name: a.tag, body: a.body })
     case "updateBranch":
       return gh.put(`pulls/${a.pr}/update-branch`, { expected_head_sha: a.sha })
+    case "prunePreviews":
+      return prunePreviews(gh, a.branch, a.drop)
     default:
       throw new Error(`unknown plan step "${a.do}"`)
   }

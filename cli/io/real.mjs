@@ -5,7 +5,7 @@
 // front, no module uses a dynamic import(), and the one child process that runs engine code
 // (the token renewal below) is given that code as text read here, at load time.
 import { randomBytes } from "node:crypto"
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs"
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { dirname, join, resolve, parse as parsePath } from "node:path"
 import { fileURLToPath } from "node:url"
@@ -235,8 +235,9 @@ export function makeIo({ env = process.env, cwd = process.cwd(), log = (line) =>
   // What any of the CLIs creates in the checkout for itself: never part of a change.
   agent.scratch = [...new Set(Object.values(AGENTS).flatMap((a) => a.scratch || []))]
 
-  // Shell lines from the config (stack.setup, stack.check) run code from the checkout, which
-  // the agent may have written: they get the agent's environment, without any token.
+  // Shell lines from the config (stack.setup, stack.check, stack.preview) run code from the
+  // checkout, which the agent may have written: they get the agent's environment, without any
+  // token, plus whatever the caller adds (opts.env).
   const shellEnv = agentEnv(env, {})
 
   let config = null
@@ -254,7 +255,7 @@ export function makeIo({ env = process.env, cwd = process.cwd(), log = (line) =>
     log,
     gh,
     makeGit: git,
-    proc: { run, must, shell: (line, opts = {}) => shell(line, { env: shellEnv, ...opts }) },
+    proc: { run, must, shell: (line, { env: more, ...opts } = {}) => shell(line, { ...opts, env: { ...shellEnv, ...(more || {}) } }) },
     fs: {
       read: (path) => readFileSync(path, "utf8"),
       write: (path, text) => {
@@ -263,6 +264,16 @@ export function makeIo({ env = process.env, cwd = process.cwd(), log = (line) =>
       },
       exists: (path) => existsSync(path),
       mkdtemp: (prefix) => mkdtempSync(join(tmp, prefix)),
+      // The plain files directly in `dir` of at most maxBytes, by name: [{ name, b64 }].
+      // Links and folders are passed over (stack.preview leaves its images there).
+      files: (dir, maxBytes) =>
+        readdirSync(dir)
+          .sort()
+          .filter((name) => {
+            const st = lstatSync(join(dir, name))
+            return st.isFile() && st.size <= maxBytes
+          })
+          .map((name) => ({ name, b64: readFileSync(join(dir, name)).toString("base64") })),
     },
     agent,
     // "" when the agent CLI `cli` may run on this machine, otherwise why not (cli/io/machine.mjs).

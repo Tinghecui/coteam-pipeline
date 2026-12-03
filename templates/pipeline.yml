@@ -42,6 +42,11 @@ stack:
   check: ["npm run lint"]
   # Files that change what users see. A change that touches them is treated as visible.
   ui_paths: ["src/**/*.tsx", "src/**/*.css"]
+  # Screenshots of a visible change: a command that starts the app and saves PNG, JPEG, GIF or
+  # WebP files into the folder $PIPELINE_PREVIEW_DIR (at most 6 images of 1 MB). It runs after
+  # the checks, only when a change touches ui_paths. The images are kept on the branch
+  # pipeline/previews, shown in the pull request and given to the reviewer. "" = no screenshots.
+  preview: ""
 
 # Which agent CLI writes the code and which reviews it: claude (Claude Code) or codex (the
 # Codex CLI). Each needs its own credential (docs/install.md). Leave out for Claude Code.

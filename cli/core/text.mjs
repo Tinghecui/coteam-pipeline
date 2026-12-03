@@ -670,6 +670,7 @@ export const TICK_TEXT = {
     release: (e) => `release ${e.tag} (${e.prs.map((n) => `PR #${n}`).join(", ")})`,
     released: (e) => `mark PR #${e.pr} released in ${e.tag}`,
     interpret: (e) => `have the answer in comment ${e.comment} on item #${e.item} read`,
+    prune: (e) => `drop the screenshots of ${e.folders.length} closed pull request(s) from ${e.branch}`,
     closeIssues: (e) => (e.verify ? `label #${e.issue} for verification: everything is merged` : `close #${e.issue}: everything is merged`),
     openItems: (e) => `open a decision item (${e.kind}, ${e.cause}) for ${e.pr ? `PR #${e.pr}` : `#${e.issue}`}`,
     merge: (e) => `merge PR #${e.pr} (${e.by})`,
@@ -685,6 +686,7 @@ export const TICK_TEXT = {
   board: (what) => `tick: status board ${what}`,
   boardFailed: (error) => `could not be written: ${error}`,
   boardUnreadable: (error) => `the status board could not be looked up (${error}); it is not written this round`,
+  previewsUnreadable: (branch, error) => `the screenshots branch ${branch} could not be read (${error}); nothing is pruned this round`,
 }
 
 // ---- cli/roles/fix.mjs ----
@@ -764,6 +766,9 @@ export const FIX_TEXT = {
   reworkTitle: (attempt, textOnly) => (textOnly ? `Rewrite the description and evidence after review (rework ${attempt}, no code change)` : `Address review feedback (rework ${attempt})`),
   mergeTitle: (base, branch) => `Merge ${base} into ${branch}`,
   commitNote: "Written by the pipeline executor; the evidence is in the pull request description.",
+  // stack.preview
+  screenshots: "Screenshots",
+  screenshotsCommit: (pr, head) => `Screenshots of #${pr} at ${String(head).slice(0, 12)}`,
   // feedback for a rework prompt
   fb: {
     review: (verdict) => `## Reviewer verdict on this head: ${verdict}`,

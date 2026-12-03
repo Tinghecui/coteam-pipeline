@@ -25,11 +25,13 @@ import { ciRuns, isBaseCheck } from "../core/decide.mjs"
 import { cleanResult, orderId } from "../core/handoff.mjs"
 import { agentCooldown, budget } from "../core/ledger.mjs"
 import { activeClaims, believedReviews, branchFor, countSince, findMarks, isAfter, issueOfBranch, lastDecision, latestReview, mark, markAuthors, noClosing, releaseClaim, reworkObsolete, rowOfBranch, takesIssue, trustedComments } from "../core/marks.mjs"
-import { forbiddenHits, pathLevel, withPatches } from "../core/policy.mjs"
+import { forbiddenHits, globRe, pathLevel, withPatches } from "../core/policy.mjs"
+import { MAX_IMAGE_BYTES, cleanPreviews, previewBranch, previewFolder, previewSection } from "../core/previews.mjs"
 import { BODY_CUT, buildExecutorPrompt, cut, fence, prBody } from "../core/prompts.mjs"
 import { parseSpec, specProgress } from "../core/spec.mjs"
 import { T as CORE } from "../core/text.mjs"
 import { FIX_TEXT as TEXT, taskName as item } from "../core/text.mjs"
+import { save as saveShots } from "./preview-store.mjs"
 
 // The agent's turn limit. The time limit (limits.executor_minutes) is the one that normally ends a run.
 export const MAX_TURNS = 400
@@ -605,7 +607,36 @@ export async function agent(order, io, { bundle }) {
     const carrier = G(["commit-tree", tree, "-p", order.baseSha, "-m", "the tree handed to the publishing job"]).trim()
     G(["update-ref", OUT_REF, carrier])
     G(["bundle", "create", "-q", bundle, OUT_REF, `^${order.baseSha}`])
-    return { outcome: "staged", output: out }
+    const previews = shoot(tree)
+    return { outcome: "staged", output: out, ...(previews.length ? { previews } : {}) }
+  }
+
+  // Screenshots (stack.preview) of a change that touches stack.ui_paths, taken once the tree
+  // is handed over. Whatever goes wrong here costs the screenshots, never the change.
+  const shoot = (tree) => {
+    const line = String(config.stack.preview || "").trim()
+    if (!line || !io.fs.files) return []
+    try {
+      const changed = names(G(["diff", "--name-only", "-z", order.baseSha, tree]))
+      if (!changed.some((p) => (config.stack.ui_paths || []).some((g) => globRe(g).test(p)))) return []
+      const dir = io.fs.mkdtemp("pipeline-preview-")
+      try {
+        io.log(`preview: ${line}`)
+        const r = io.proc.shell(line, { cwd: io.repoDir, timeoutMs: CHECK_MS, env: { PIPELINE_PREVIEW_DIR: dir } })
+        if (r.rc !== 0) {
+          io.log(`preview: failed (rc ${r.rc}), no screenshots\n${tail(r, 1000)}`)
+          return []
+        }
+        const shots = cleanPreviews(io.fs.files(dir, MAX_IMAGE_BYTES))
+        io.log(`preview: ${shots.length} image(s)`)
+        return shots
+      } finally {
+        if (String(dir).includes("pipeline-preview-")) io.proc.run("rm", ["-rf", dir])
+      }
+    } catch (e) {
+      io.log(`preview: ${String(e?.message || e).split("\n")[0]}, no screenshots`)
+      return []
+    }
   }
 
   let res
@@ -714,9 +745,26 @@ function land(c, order, out, bundle, dir) {
   }))
   const done = { level, draft, branch, head, files }
 
+  // Screenshots (stack.preview): saved for this head, shown at the end of the description.
+  // Without them the change goes on all the same.
+  const shots = (pr) => {
+    if (!c.previews?.length || !String(config.stack.preview || "").trim()) return ""
+    try {
+      const at = previewBranch(config)
+      const folder = previewFolder(pr, head)
+      saveShots(gh, at, folder, c.previews, TEXT.screenshotsCommit(pr, head))
+      io.log(`saved ${c.previews.length} screenshot(s) on ${at}`)
+      done.previews = c.previews.length
+      return `\n\n${previewSection({ repo: gh.repo || io.env.GITHUB_REPOSITORY, branch: at, folder, names: c.previews.map((p) => p.name), title: TEXT.screenshots })}`
+    } catch (e) {
+      io.log(`the screenshots were not saved: ${String(e?.message || e).split("\n")[0]}`)
+      return ""
+    }
+  }
+
   if (pull) {
     try {
-      gh.patch(`pulls/${c.prNo}`, { body })
+      gh.patch(`pulls/${c.prNo}`, { body: body + shots(c.prNo) })
     } catch (e) {
       io.log(`the PR description was not updated: ${e.message}`)
     }
@@ -742,6 +790,14 @@ function land(c, order, out, bundle, dir) {
   }
   if (!Number.isInteger(created?.number)) return failed(TEXT.prFailed(branch, "no number came back"))
   io.log(`opened PR #${created.number}${draft ? " (draft)" : ""}`)
+  const section = shots(created.number)
+  if (section) {
+    try {
+      gh.patch(`pulls/${created.number}`, { body: body + section })
+    } catch (e) {
+      io.log(`the screenshots were not added to the description: ${e.message}`)
+    }
+  }
   try {
     comment(gh, n, `${mark("result", { outcome: "pr", pr: created.number, row: c.row, run: c.run })}\n${TEXT.opened(created.number, item(n, c.row), draft)}`)
   } catch (e) {
@@ -757,6 +813,7 @@ function judge(c, order, result, bundle) {
   const r = cleanResult(result)
   if (!r || r.order !== orderId(order) || !AGENT_OUTCOMES.has(r.outcome)) return failed(TEXT.noResult)
   c.usage = r.usage
+  c.previews = r.previews
   if (r.usage.unavailable) return { outcome: "unavailable", reason: TEXT.unavailable(r.usage.unavailable) }
   if (r.outcome === "unavailable") return failed(TEXT.noResult)
   if (r.outcome === "skipped") return order.pull && r.why === "head_moved" ? headMoved(c) : failed(TEXT.noResult)

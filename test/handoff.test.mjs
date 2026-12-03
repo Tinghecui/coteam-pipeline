@@ -39,7 +39,7 @@ test("cleanUsage: numbers that are numbers, model names that look like names, an
 test("cleanResult: only the known fields, each of its type; anything else is no result", () => {
   for (const bad of [null, undefined, "", "not json", "[]", "7", [], 7, "x".repeat(MAX_RESULT_BYTES + 1)]) assert.equal(cleanResult(bad), null, String(bad).slice(0, 20))
   const r = cleanResult(JSON.stringify({ outcome: "staged", pr: 9, files: ["a"], reason: { toString: "x" }, detail: "d".repeat(9000), rc: "1", output: ["not", "an", "object"], usage: { turns: 3 } }))
-  assert.deepEqual(Object.keys(r).sort(), ["detail", "error", "order", "outcome", "output", "rc", "reason", "usage", "why"])
+  assert.deepEqual(Object.keys(r).sort(), ["detail", "error", "order", "outcome", "output", "previews", "rc", "reason", "usage", "why"])
   assert.deepEqual([r.outcome, r.reason, r.detail.length, r.rc, r.output, r.usage], ["staged", "", 4000, null, null, { turns: 3, usd: 0, models: [] }])
   assert.deepEqual(cleanResult({ outcome: "x", output: { a: 1 }, rc: 124 }).output, { a: 1 })
 })

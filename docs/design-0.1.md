@@ -445,6 +445,31 @@ Both off by default.
   comment (config.owners, else admin/maintain on the repository).
   Rejected: letting the agent apply its reading at once (a wrong reading would merge);
   free-form actions (anything beyond choosing among the item's options needs a person).
+- **`stack.preview`** (`cli/core/previews.mjs`, `cli/roles/preview-store.mjs`): a shell
+  line the executor's agent job runs after the checks, once the tree is in the bundle, only
+  when the change (the tree against the base commit) touches `stack.ui_paths`, with
+  `PIPELINE_PREVIEW_DIR` set to an empty directory outside the checkout and the same
+  environment as `stack.check`. The plain files it leaves there ride in the result as
+  `previews: [{ name, b64 }]`; `cleanResult` keeps only what `cleanPreviews` believes: PNG,
+  JPEG, GIF or WebP by their first bytes, at most 6, 1 MB each, 2 MB in all, renamed
+  `<n>-<plain stem>.<kind>`. A failing command, or nothing usable, costs the screenshots and
+  never the change. The publishing job writes them through the Git Data API (blobs, a tree on
+  top of the branch's, a commit, a ref update that is not forced and is tried once more) to
+  `pr-<n>/<head 12>/` on `<branch_prefix>previews`, a branch that shares no history with the
+  code, and adds a "Screenshots" section to the pull request's description (links to
+  `blob/<branch>/<path>?raw=true`, which GitHub shows to anyone who can read the
+  repository). The reviewer's prepare job loads the head's folder (or the folder the
+  description links, after the branch was brought up to date), checks the images again and
+  puts them in the sealed order; the agent job writes them into `.pipeline-previews/` of the
+  checkout and the prompt names them. The tick reads the branch's top folders and, list
+  `prune`, writes the branch anew as one commit without parents without the folders of pull
+  requests that are not open and were not closed in the last `PRUNE_DAYS` (7); nothing left,
+  the branch is deleted. A screenshot saved between that read and that write is lost (the
+  link in its description breaks until the next rework).
+  Rejected: committing the images to the pull request's branch (they would be merged);
+  uploading them as issue attachments (no API for it); Actions artifacts (they need a login
+  to see and expire on their own schedule); keeping the branch's history (every clone would
+  carry every screenshot ever taken).
 
 ## Roles and io (added after the core landed)
 

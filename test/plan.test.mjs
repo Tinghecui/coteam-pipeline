@@ -1481,3 +1481,16 @@ test("answers.agent: an owner's plain words are sent to be read (once); the read
   p = plan({ ...withComments(words), ledger: [entry(1, 10, { usd: 100 })] }, on)
   assert.deepEqual(p.interpret, [])
 })
+
+test("stack.preview: the screenshots of PRs closed more than 7 days ago are pruned in one entry; open and lately closed ones stay", () => {
+  const folders = ["pr-3", "pr-4", "pr-5", "pr-6", "notes"]
+  const p = plan({
+    prs: [pr(4, "pipeline/1-a", "s4")],
+    closedPrs: [closed(5, "pipeline/2-b", { closed_at: ago(6 * 24 * 60) }), closed(6, "pipeline/3-c", { closed_at: ago(8 * 24 * 60) })],
+    previews: { branch: "pipeline/previews", folders },
+  })
+  assert.deepEqual(p.prune, [{ branch: "pipeline/previews", folders: ["pr-3", "pr-6"], actions: [{ do: "prunePreviews", branch: "pipeline/previews", drop: ["pr-3", "pr-6"] }] }])
+  assert.deepEqual(plan({ previews: { branch: "pipeline/previews", folders: [] } }).prune, [])
+  assert.deepEqual(plan({ previews: null }).prune, [])
+  assert.deepEqual(plan({}).prune, [])
+})

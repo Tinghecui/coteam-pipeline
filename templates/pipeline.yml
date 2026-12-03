@@ -63,6 +63,15 @@ stack:
 # Risk by path. A pull request's level is the highest level of any file it touches, or the
 # level the reviewer gives it, whichever is higher. Patterns are globs (`*` within a
 # directory, `**` across directories).
+#
+# An entry of level1/2/3 may also be a rule that holds only part of a file: it counts when the
+# file's diff matches a regular expression (case-insensitive; the diff includes each hunk's @@
+# line, which names the function it is in). A diff that cannot be read counts as a match.
+#   level3:
+#     - "**/auth/**"
+#     - paths: ["src/server.rs"]
+#       diff_matches: "token|secret|password"
+#       why: the token handling in server.rs
 risk:
   # The executor may not touch these at all; a change that does is thrown away before it is
   # pushed. Keep the workflows and the pipeline's own config in this list.

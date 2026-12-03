@@ -1,4 +1,4 @@
-// Risk by path. Rules come from `config.risk`: `forbidden` (the executor may not touch
+// Risk by path (and, for a rule that says so, by what the diff of the file touches). Rules come from `config.risk`: `forbidden` (the executor may not touch
 // these at all) and `level3` / `level2` / `level1` (how much human attention a change
 // needs). The two are separate questions: "an agent must not edit this" is not the same as
 // "this is risky", and a path may be in both lists.
@@ -34,18 +34,37 @@ export const ALWAYS_FORBIDDEN = [".github/**", ".coteam/**"]
 const pathOf = (f) => String((f && typeof f === "object" ? f.path : f) ?? "").replace(/^\.\//, "")
 const firstMatch = (globs, path) => (globs || []).find((g) => globRe(g).test(path)) ?? null
 
+// An entry of risk.level1/2/3: a glob, or { paths, diff_matches, why } for a rule that holds
+// only part of a file. diff_matches is a regular expression (case-insensitive) tested against
+// the file's diff: every hunk, with its @@ line (which names the function or block it is in),
+// its context and the lines added and removed. A file whose diff is not known counts as a hit.
+const ruleOf = (e) => (typeof e === "string" ? { globs: [e], re: null, label: e } : { globs: e?.paths || [], re: new RegExp(String(e?.diff_matches || ""), "i"), label: e?.why || `${(e?.paths || []).join(", ")} ~ /${e?.diff_matches}/` })
+const ruleHits = (rule, path, patch) => rule.globs.some((g) => globRe(g).test(path)) && (!rule.re || typeof patch !== "string" || rule.re.test(patch))
+
+// Does any rule of the levels look at the diff of this path? The callers fetch the diff of
+// those files only (withPatches).
+export const needsDiff = (risk, path) =>
+  [3, 2, 1].some((n) => ((risk || {})[`level${n}`] || []).some((e) => typeof e !== "string" && ruleOf(e).globs.some((g) => globRe(g).test(pathOf(path)))))
+
+// files (paths) -> the same, with { path, patch } for the files a diff rule looks at.
+// diffOf(path) -> the diff text, or null when it cannot be had (the rule then counts as a hit).
+export const withPatches = (risk, files, diffOf) => (files || []).map((f) => (needsDiff(risk, f) ? { path: pathOf(f), patch: diffOf(pathOf(f)) } : f))
+
 // One entry per file: { path, level, forbidden, match }. `level` is the highest level whose
-// list matches (0 when none does); `match` is the glob that set it, for the review comment.
+// list matches (0 when none does); `match` is the rule that set it, for the review comment
+// (the glob, or a diff rule's `why`).
 export function classifyPaths(risk, files) {
   const r = risk || {}
   return (files || []).map((f) => {
     const path = pathOf(f)
+    const patch = f && typeof f === "object" ? f.patch : undefined
     let level = 0
     let match = null
     for (const n of [3, 2, 1]) {
-      match = firstMatch(r[`level${n}`], path)
-      if (match !== null) {
+      const hit = (r[`level${n}`] || []).map(ruleOf).find((rule) => ruleHits(rule, path, patch))
+      if (hit) {
         level = n
+        match = hit.label
         break
       }
     }

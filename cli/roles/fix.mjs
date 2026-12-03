@@ -25,7 +25,7 @@ import { ciRuns, isBaseCheck } from "../core/decide.mjs"
 import { cleanResult, orderId } from "../core/handoff.mjs"
 import { agentCooldown, budget } from "../core/ledger.mjs"
 import { activeClaims, believedReviews, branchFor, countSince, findMarks, isAfter, issueOfBranch, lastDecision, latestReview, mark, markAuthors, releaseClaim, reworkObsolete, rowOfBranch, takesIssue, trustedComments } from "../core/marks.mjs"
-import { forbiddenHits, pathLevel } from "../core/policy.mjs"
+import { forbiddenHits, pathLevel, withPatches } from "../core/policy.mjs"
 import { BODY_CUT, buildExecutorPrompt, cut, fence, prBody } from "../core/prompts.mjs"
 import { parseSpec, specProgress } from "../core/spec.mjs"
 import { T as CORE } from "../core/text.mjs"
@@ -677,7 +677,11 @@ function land(c, order, out, bundle, dir) {
   if (push.rc !== 0) return failed(TEXT.pushFailed(branch), tail(push, 600))
   io.log(`pushed ${branch} at ${head.slice(0, 9)}`)
 
-  const level = pathLevel(config.risk, files)
+  const diffOf = (path) => {
+    const d = git.try(["diff", "--no-color", "--no-renames", baseSha, head, "--", `:(literal)${path}`])
+    return d.rc === 0 ? d.stdout : null
+  }
+  const level = pathLevel(config.risk, withPatches(config.risk, files, diffOf))
   const draft = pull ? pull.draft : level === 3
   const body = prBody(out, {
     issue: n,

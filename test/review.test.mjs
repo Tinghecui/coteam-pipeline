@@ -442,6 +442,19 @@ test("the three parts: prepare measures the code, the agent part only reads and 
   assert.equal(f.calls.ledger.length, 1)
 })
 
+test("prepare: a risk rule with diff_matches is judged on that file's diff, read from the merge it measured", async () => {
+  const rule = { paths: ["src/core.rs"], diff_matches: "token", why: "tokens" }
+  const cfg = (c) => ({ ...c, risk: { ...c.risk, level3: [...c.risk.level3, rule] } })
+  const touches = fake({ files: ["src/core.rs", "src/page.js"], diff: "@@ -1 +1 @@ fn check_token()\n+x\n", cfg: cfg(config()) })
+  const { order } = prepare({ pr: 7 }, touches.io)
+  assert.equal(order.byPath, 3)
+  assert.deepEqual(order.paths.find((p) => p.path === "src/core.rs").match, "tokens")
+  // one diff read for the file the rule looks at, of the merge, by its literal path
+  assert.deepEqual(touches.calls.git.filter((a) => a.includes(":(literal)")), ["diff --no-color --no-renames refs/pipeline/merge^1 refs/pipeline/merge -- :(literal)src/core.rs"])
+  const elsewhere = fake({ files: ["src/core.rs"], diff: "@@ -90 +90 @@ fn layout()\n+x\n", cfg: cfg(config()) })
+  assert.equal(prepare({ pr: 7 }, elsewhere.io).order.byPath, 0)
+})
+
 test("publish takes the level and the base from prepare, not from the agent's machine", async () => {
   const f = fake({ files: ["src/auth/session.js"] })
   const { order } = prepare({ pr: 7 }, f.io)

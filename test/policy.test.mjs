@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
-import { classifyPaths, forbiddenHits, globRe, pathLevel } from "../cli/core/policy.mjs"
+import { classifyPaths, forbiddenHits, globRe, needsDiff, pathLevel, withPatches } from "../cli/core/policy.mjs"
 
 const risk = {
   forbidden: [".github/**", ".coteam/**", "CLAUDE.md", "**/AGENTS.md"],
@@ -78,4 +78,37 @@ test("workflow and pipeline config paths are forbidden even when the config list
     ".github/workflows/ci.yml",
     ".coteam/pipeline.yml",
   ])
+})
+
+test("a rule with diff_matches holds a file only when its diff touches what the rule names; an unknown diff is a hit", () => {
+  const r = {
+    forbidden: [],
+    level3: [{ paths: ["src/core.rs"], diff_matches: "token|secret", why: "tokens" }],
+    level2: [],
+    level1: ["src/**"],
+  }
+  const tokens = "@@ -10,3 +10,4 @@ fn check_token(t: &str) {\n   let a = 1;\n+  let b = 2;\n"
+  const plain = "@@ -90,3 +90,4 @@ fn layout() {\n+  let w = 3;\n"
+  assert.deepEqual(classifyPaths(r, [{ path: "src/core.rs", patch: tokens }]).map((f) => [f.level, f.match]), [[3, "tokens"]])
+  // the function named on the @@ line counts, in any case
+  assert.equal(pathLevel(r, [{ path: "src/core.rs", patch: "@@ -1 +1 @@ fn Redact_SECRET()\n+x\n" }]), 3)
+  // elsewhere in the file: the next rule decides
+  assert.deepEqual(classifyPaths(r, [{ path: "src/core.rs", patch: plain }]).map((f) => [f.level, f.match]), [[1, "src/**"]])
+  // diff not known (a string path, or a diff that could not be read): fail closed
+  assert.equal(pathLevel(r, ["src/core.rs"]), 3)
+  assert.equal(pathLevel(r, [{ path: "src/core.rs", patch: null }]), 3)
+  // another file under the same rule's globs is not looked at
+  assert.equal(pathLevel(r, [{ path: "src/other.rs", patch: tokens }]), 1)
+  // without why, the rule names itself
+  assert.equal(classifyPaths({ level3: [{ paths: ["a"], diff_matches: "x" }] }, [{ path: "a", patch: "x" }])[0].match, "a ~ /x/")
+})
+
+test("withPatches: the diff is fetched for the files a diff rule looks at, and only for those", () => {
+  const r = { level2: [{ paths: ["db/**"], diff_matches: "drop" }], level1: ["db/seed.sql"] }
+  const asked = []
+  const diffOf = (p) => (asked.push(p), p === "db/broken.sql" ? null : `+ ${p}`)
+  assert.deepEqual(withPatches(r, ["db/a.sql", "src/x.js", "./db/broken.sql"], diffOf), [{ path: "db/a.sql", patch: "+ db/a.sql" }, "src/x.js", { path: "db/broken.sql", patch: null }])
+  assert.deepEqual(asked, ["db/a.sql", "db/broken.sql"])
+  assert.equal(needsDiff(r, "db/seed.sql"), true)
+  assert.equal(needsDiff({ level3: ["db/**"] }, "db/a.sql"), false)
 })

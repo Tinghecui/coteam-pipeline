@@ -22,7 +22,7 @@ import { REVIEW_RETRIES, reviewDecision, validateReview } from "../core/decide.m
 import { cleanResult, orderId } from "../core/handoff.mjs"
 import { budget } from "../core/ledger.mjs"
 import { believedReviews, findMarks, issueOfBranch, latestReview, markAuthors, rowOfBranch, trustedComments } from "../core/marks.mjs"
-import { classifyPaths, pathLevel } from "../core/policy.mjs"
+import { classifyPaths, pathLevel, withPatches } from "../core/policy.mjs"
 import { buildReviewPrompt } from "../core/prompts.mjs"
 import { reviewComment, TEXT } from "../core/review-comment.mjs"
 import { parseSpec } from "../core/spec.mjs"
@@ -292,8 +292,17 @@ export function prepare(opts, io) {
     } catch (e) {
       return stop(x.fail(TEXT.failure.checkout(firstLine(e))))
     }
-    order.paths = classifyPaths(config.risk, files)
-    order.byPath = pathLevel(config.risk, files)
+    // A rule that looks at what a file's diff touches (risk.levelN with diff_matches) gets that diff.
+    const diffOf = (path) => {
+      try {
+        return git.git(["diff", "--no-color", "--no-renames", `${MERGE_REF}^1`, MERGE_REF, "--", `:(literal)${path}`])
+      } catch {
+        return null
+      }
+    }
+    const judged = withPatches(config.risk, files, diffOf)
+    order.paths = classifyPaths(config.risk, judged)
+    order.byPath = pathLevel(config.risk, judged)
     io.log(`review #${number}: head ${short(sha)} on ${config.base} ${short(order.baseSha)}, ${files.length} files, ${diffBytes} bytes of diff, level ${order.byPath} by path`)
 
     // ---- nothing for a reviewer to read: the verdict is made here ----

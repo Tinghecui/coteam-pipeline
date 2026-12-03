@@ -78,6 +78,33 @@ const positive = (v) => (typeof v === "number" && Number.isFinite(v) && v > 0 ? 
 const yesNo = (v) => (typeof v === "boolean" ? "" : "must be true or false")
 const nonNegative = (v) => (typeof v === "number" && Number.isFinite(v) && v >= 0 ? "" : "must be a number >= 0")
 
+// A list of risk.level1/2/3: globs, or rules { paths, diff_matches, why } (cli/core/policy.mjs).
+const RULE_KEYS = ["paths", "diff_matches", "why"]
+const regexProblem = (src) => {
+  try {
+    new RegExp(src, "i")
+    return ""
+  } catch (e) {
+    return e.message
+  }
+}
+const riskList = (v) => {
+  if (!Array.isArray(v)) return "must be a list of globs, or of rules with paths and diff_matches"
+  for (const [i, e] of v.entries()) {
+    if (filled(e)) continue
+    const at = `entry ${i + 1}`
+    if (!isMap(e)) return `${at} must be a glob (a non-empty string) or a rule with paths and diff_matches`
+    const extra = Object.keys(e).filter((k) => !RULE_KEYS.includes(k))
+    if (extra.length) return `${at} has an unknown key "${extra[0]}" (a rule takes ${RULE_KEYS.join(", ")})`
+    if (list(e.paths) || !e.paths.length) return `${at}: paths must be a list of globs`
+    if (!filled(e.diff_matches)) return `${at}: diff_matches must be a regular expression (a rule without one is just its globs: list them as they are)`
+    const bad = regexProblem(e.diff_matches)
+    if (bad) return `${at}: diff_matches is not a valid regular expression (${bad})`
+    if (e.why !== undefined && text(e.why)) return `${at}: why must be a string`
+  }
+  return ""
+}
+
 // The agent CLIs the engine has an adapter for (cli/io/agents.mjs).
 export const AGENT_CLIS = ["claude", "codex"]
 
@@ -91,7 +118,7 @@ const SCHEMA = {
   agents: { executor: oneOf(...AGENT_CLIS), reviewer: oneOf(...AGENT_CLIS) },
   models: { executor: text, reviewer: text },
   review: { independent: yesNo },
-  risk: { forbidden: list, level3: list, level2: list, level1: list },
+  risk: { forbidden: list, level3: riskList, level2: riskList, level1: riskList },
   ci: { base_checks: list },
   merge: {
     method: oneOf("squash", "merge", "rebase"),

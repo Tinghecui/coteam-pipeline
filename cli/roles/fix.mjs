@@ -672,7 +672,8 @@ function land(c, order, out, bundle, dir) {
   const row = order.spec ? c.row : 0
   const title = pull ? pull.title : titleOf(out, n)
   const subject = pull ? TEXT.reworkTitle(order.attempt, textOnly) : title
-  const ref = row ? CORE.pr.partOf(n, row, order.spec.rows) : CORE.pr.fixes(n)
+  const verify = config.issues?.on_merge === "verify"
+  const ref = row ? CORE.pr.partOf(n, row, order.spec.rows) : verify ? CORE.pr.refs(n) : CORE.pr.fixes(n)
   const message = [subject, "", pull ? `${ref} (PR #${c.prNo})` : ref, "", stripMarks(out.summary), "", TEXT.commitNote, ""].join("\n")
   // A resolved conflict is one commit with two parents (the PR head and the base), so the
   // pull request contains the base and GitHub sees no conflict any more.
@@ -694,6 +695,7 @@ function land(c, order, out, bundle, dir) {
   const level = pathLevel(config.risk, withPatches(config.risk, files, diffOf))
   const draft = pull ? pull.draft : level === 3
   const body = prBody(out, {
+    verify,
     issue: n,
     row,
     rows: row ? order.spec.rows : 0,

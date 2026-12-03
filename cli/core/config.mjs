@@ -42,6 +42,9 @@ export const DEFAULTS = deepFreeze({
   // it is merged (GitHub's update-branch); its review carries over unless the base changed
   // files the pull request changes too.
   merge: { method: "squash", auto_max_level: 0, default_after_hours: 0, require_up_to_date: false },
+  // on_merge: "close" = an issue is closed once all its work is merged; "verify" = it stays
+  // open with labels.verify until an owner has checked the result and closes it.
+  issues: { on_merge: "close" },
   limits: {
     max_parallel: 2,
     max_rework: 4,
@@ -61,6 +64,7 @@ export const DEFAULTS = deepFreeze({
     followup: "pipeline:followup",
     level_prefix: "level:",
     board: "pipeline:board",
+    verify: "pipeline:verify",
   },
   status_context: "pipeline/review",
   branch_prefix: "pipeline/",
@@ -133,6 +137,7 @@ const SCHEMA = {
     default_after_hours: nonNegative,
     require_up_to_date: yesNo,
   },
+  issues: { on_merge: oneOf("close", "verify") },
   limits: {
     max_parallel: int(1),
     max_rework: int(0),
@@ -143,7 +148,7 @@ const SCHEMA = {
     executor_minutes: int(1),
     reviewer_minutes: int(1),
   },
-  labels: { work: str, decide: str, approved: str, redo: str, followup: str, level_prefix: str, board: str },
+  labels: { work: str, decide: str, approved: str, redo: str, followup: str, level_prefix: str, board: str, verify: str },
   status_context: str,
   branch_prefix: (v) => (typeof v === "string" && /^[A-Za-z0-9][A-Za-z0-9._/-]*$/.test(v) ? "" : "must be a branch name prefix such as pipeline/"),
   board: yesNo,

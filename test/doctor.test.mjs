@@ -153,6 +153,9 @@ test("the label names follow the config", () => {
   const names = neededLabels(config({ labels: { ...DEFAULTS.labels, work: "bot", level_prefix: "risk-" } })).map((l) => l.name)
   assert.deepEqual(names, ["bot", "pipeline:decide", "pipeline:approved", "pipeline:redo", "pipeline:followup", "pipeline:board", "risk-0", "risk-1", "risk-2", "risk-3"])
   for (const l of neededLabels(config())) assert.match(l.color, /^[0-9a-f]{6}$/)
+  // the verification label only when it is used
+  assert.ok(neededLabels(config({ issues: { on_merge: "verify" } })).some((l) => l.name === "pipeline:verify"))
+  assert.ok(!neededLabels(config()).some((l) => l.name === "pipeline:verify"))
 })
 
 test("--fix creates the missing labels and only those", async () => {

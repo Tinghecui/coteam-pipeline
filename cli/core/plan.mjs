@@ -18,7 +18,7 @@
 //
 //   state = {
 //     issues:    [{ number, title, body, labels: [name], state_reason, created_at, comments: [comment] }]
-//                open issues carrying labels.work
+//                open issues carrying labels.work (with labels.verify too: merged, waiting for an owner to verify)
 //     prs:       [{ number, title, body, draft, node_id, labels: [name], head: { ref, sha },
 //                   mergeable: true | false | null, mergeable_state,
 //                   comments: [comment],
@@ -78,7 +78,8 @@
 //     refreshItems:   [{ item, kind, cause, pr, actions }]            an open item rewritten in place: the PR got new
 //                     commits and the question to ask about them is of the same kind
 //     notices:        [{ on, day, actions }]                          said once a day where work waits for the daily budget
-//     closeIssues:    [{ issue, rows: [{ row, pr }], actions }]        every row merged
+//     closeIssues:    [{ issue, rows: [{ row, pr }], verify, actions }] every row merged: closed, or with
+//                     issues.on_merge "verify" labelled labels.verify and left open (verify: true)
 //     openItems:      [{ kind, cause, pr | issue, row, title, actions }]
 //     dispatchReview: [{ pr, attempt, actions }]
 //     dispatchRework: [{ pr, issue, row, sha, attempt, why, send?, skipped?, item?, actions }]
@@ -98,7 +99,7 @@
 //     held:           why nothing new starts this round ("" = it may)
 //     board:          [{ pr?, issue, row, state, text, item? }]   where every piece of work is and what it waits for,
 //                     one entry per open pipeline PR and per work issue (core/board.mjs renders it)
-//                     state: working | queued | checks | owner | stuck | merging | idle
+//                     state: working | queued | checks | owner | stuck | merging | verify | idle
 //   }
 // An entry that follows from an answer (`item` set on a merge or a rework) must be skipped by
 // the role when applying that answer failed.
@@ -238,7 +239,13 @@ export function planTick(state, config, now = new Date()) {
   const ownerNames = (config.owners || []).length ? config.owners : []
   if (!ownerList.length) note(TEXT.note.noOwners)
 
-  const issues = (state.issues || []).map((i) => ({ ...i, labels: namesOf(i.labels), comments: trusted(i.comments) })).filter((i) => i.labels.includes(L.work) && !i.labels.includes(L.decide))
+  const verifyMode = config.issues?.on_merge === "verify"
+  const workIssues = (state.issues || []).map((i) => ({ ...i, labels: namesOf(i.labels), comments: trusted(i.comments) })).filter((i) => i.labels.includes(L.work) && !i.labels.includes(L.decide))
+  // Merged and labelled for an owner to verify: on the board, otherwise left alone until an
+  // owner closes the issue or takes the label off (then it is work again).
+  const verifying = workIssues.filter((i) => L.verify && i.labels.includes(L.verify))
+  const issues = workIssues.filter((i) => !verifying.includes(i))
+  for (const i of verifying) show(`issue:${i.number}`, { issue: i.number, row: 0, state: "verify", text: TEXT.board.verify(L.verify) })
   const prs = (state.prs || []).filter((p) => issueOfBranch(p.head?.ref, prefix) > 0).map((p) => ({ ...p, labels: namesOf(p.labels), comments: trusted(p.comments) }))
   // Open pull requests that are not the pipeline's: only looked at for "who has taken this issue".
   const otherPrs = (state.otherPrs || []).filter((p) => !prs.some((x) => x.number === p.number)).sort((a, b) => a.number - b.number)
@@ -840,6 +847,12 @@ export function planTick(state, config, now = new Date()) {
   }
 
   // ---- work issues ----
+  // Every row merged: the issue is closed, or (issues.on_merge "verify") labelled for an owner
+  // to check and left open. The label first: it is what keeps this from being done twice.
+  const finish = (n, rows, done) =>
+    verifyMode
+      ? { issue: n, rows, verify: true, actions: [{ do: "label", on: n, add: L.verify }, { do: "comment", on: n, body: `${mark("finished", { rows: rows.length, verify: true })}\n${TEXT.comment.toVerify(done, L.verify)}` }] }
+      : { issue: n, rows, actions: [{ do: "closeIssue", issue: n, reason: "completed" }, { do: "comment", on: n, body: `${mark("finished", { rows: rows.length })}\n${done} ${TEXT.comment.closing}` }] }
   const fixCands = []
   for (const issue of [...issues].sort((a, b) => a.number - b.number)) {
     const n = issue.number
@@ -898,8 +911,10 @@ export function planTick(state, config, now = new Date()) {
         prog = progress(cs)
       }
       if (prog.done) {
-        if (issue.state_reason === "reopened" && !prog.unmarked.length) note(TEXT.note.reopened(n))
-        else plan.closeIssues.push({ issue: n, rows: prog.merged, actions: [{ do: "closeIssue", issue: n, reason: "completed" }, { do: "comment", on: n, body: `${mark("finished", { rows: prog.merged.length })}\n${TEXT.comment.finished(prog.merged)}` }] })
+        // Verified before and handed back without a new row: nothing to do, as for a reopened issue.
+        const handedBack = verifyMode && findMarks("finished", cs).some((k) => k.verify === true)
+        if ((issue.state_reason === "reopened" || handedBack) && !prog.unmarked.length) note(TEXT.note.reopened(n))
+        else plan.closeIssues.push(finish(n, prog.merged, TEXT.comment.finished(prog.merged)))
         shownAs(plan.closeIssues.some((c) => c.issue === n) ? "merging" : "idle", plan.closeIssues.some((c) => c.issue === n) ? B.finished : B.reopened)
         if (it) closeStale(it, TEXT.stale.issueNotNeeded(n))
         continue
@@ -926,7 +941,7 @@ export function planTick(state, config, now = new Date()) {
       if (merged) {
         shownAs("merging", B.finished)
         plan.markRows.push({ issue: n, row: 0, pr: merged.number, kind: "done", redo: false, actions: [{ do: "comment", on: n, body: `${mark("row-done", { row: 0, pr: merged.number })}\n${TEXT.comment.taskDone(merged.number)}` }] })
-        plan.closeIssues.push({ issue: n, rows: [{ row: 0, pr: merged.number }], actions: [{ do: "closeIssue", issue: n, reason: "completed" }, { do: "comment", on: n, body: `${mark("finished", { rows: 1 })}\n${TEXT.comment.finishedTask(merged.number)}` }] })
+        plan.closeIssues.push(finish(n, [{ row: 0, pr: merged.number }], TEXT.comment.finishedTask(merged.number)))
         if (it) closeStale(it, TEXT.stale.issueNotNeeded(n))
         continue
       }

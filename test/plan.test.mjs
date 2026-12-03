@@ -1335,3 +1335,33 @@ test("require_up_to_date: the review of the commit before carries over when only
   p = plan({ issues: [issue(2)], prs: [updated] })
   assert.deepEqual([p.carry.length, p.dispatchReview.length], [0, 1])
 })
+
+// ---------- issues.on_merge: verify ----------
+
+test("on_merge verify: merged work labels the issue for an owner instead of closing it; handed back, it is work again", () => {
+  const vcfg = cfg({ issues: { on_merge: "verify" } })
+  // single task
+  let p = plan({ issues: [issue(1)], closedPrs: [closed(40, "pipeline/1-task", { merged_at: ago(3) })] }, vcfg)
+  assert.deepEqual(p.closeIssues.map((x) => [x.issue, x.verify]), [[1, true]])
+  assert.deepEqual(does(p.closeIssues[0]), ["label", "comment"])
+  assert.equal(p.closeIssues[0].actions[0].add, "pipeline:verify")
+  assert.deepEqual(parseMark("finished", p.closeIssues[0].actions[1].body), { rows: 1, verify: true })
+  assert.match(p.closeIssues[0].actions[1].body, /PR #40 was merged\. This issue stays open for an owner to verify/)
+  // labelled: on the board, nothing else
+  const waiting = issue(1, { labels: ["pipeline", "pipeline:verify"], comments: [m("row-done", { row: 0, pr: 40 }), m("finished", { rows: 1, verify: true })] })
+  p = plan({ issues: [waiting], closedPrs: [closed(40, "pipeline/1-task", { merged_at: ago(300) })] }, vcfg)
+  nothingPlanned(p)
+  assert.deepEqual(p.board.map((b) => [b.issue, b.state]), [[1, "verify"]])
+  // the owner took the label off: worked on again
+  p = plan({ issues: [{ ...waiting, labels: ["pipeline"] }], closedPrs: [closed(40, "pipeline/1-task", { merged_at: ago(300) })] }, vcfg)
+  assert.deepEqual(fixes(p), [[1, 0]])
+  // a spec issue: the same; handed back with every row merged, nothing to do until a row is added
+  const done = [m("row-done", { row: 1, pr: 40 }), m("row-done", { row: 2, pr: 41 })]
+  p = plan({ issues: [spec(1, { comments: done })] }, vcfg)
+  assert.deepEqual(does(p.closeIssues[0]), ["label", "comment"])
+  p = plan({ issues: [spec(1, { comments: [...done, m("finished", { rows: 2, verify: true })] })] }, vcfg)
+  assert.deepEqual([p.closeIssues, fixes(p)], [[], []])
+  // close (the default) closes, as before
+  p = plan({ issues: [spec(1, { comments: done })] })
+  assert.deepEqual(does(p.closeIssues[0]), ["closeIssue", "comment"])
+})

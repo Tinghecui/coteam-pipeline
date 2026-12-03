@@ -117,6 +117,14 @@ merge:
   # none of the files the pull request changes; otherwise it is reviewed again.
   require_up_to_date: false
 
+# What happens to an issue once all of its work is merged.
+issues:
+  # close: the pipeline closes it. verify: it stays open with the "pipeline:verify" label
+  # (labels.verify) and the pull requests say "Refs #N" instead of "Fixes #N", so GitHub
+  # does not close it either. An owner checks the result and closes the issue; if it is not
+  # right, say what is wrong on the issue and remove the label: the pipeline takes it up again.
+  on_merge: close
+
 # Brakes. The engine checks them before every run.
 limits:
   # Executor runs at the same time.
@@ -157,6 +165,8 @@ labels:
   # On the status board, the one issue the pipeline keeps up to date with where every
   # piece of work is and what it waits for.
   board: "pipeline:board"
+  # On an issue whose work is merged and waits for an owner to verify it (issues.on_merge: verify).
+  verify: "pipeline:verify"
   # The reviewer labels each pull request with its level: level:0 ... level:3.
   level_prefix: "level:"
 

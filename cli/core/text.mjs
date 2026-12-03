@@ -78,6 +78,8 @@ export const T = {
   // ---- pull request body ----
   pr: {
     fixes: (issue) => `Fixes #${issue}`,
+    // issues.on_merge "verify": no closing keyword, the issue stays open for an owner to check.
+    refs: (issue) => `Refs #${issue}`,
     partOf: (issue, row, rows) => `Part of #${issue} (row ${row} of ${rows} in the PR split)`,
     summaryTitle: "Summary",
     noBrief: (issue) => `(#${issue} has no "Summary" section; for the background and the reason, read #${issue}.)`,
@@ -445,8 +447,11 @@ export const PLAN_TEXT = {
     rowClosed: (row, pr, label) =>
       `PR #${pr}${row ? ` (row ${row})` : ""} was closed without merging, so this ${row ? "row" : "task"} is not done again on its own. To have it redone from the current base branch, put the "${label}" label on this issue.`,
     rowRedo: (row, pr) => `PR #${pr}${row ? ` (row ${row})` : ""} was closed without merging; a redo was asked for, so the ${row ? "row" : "task"} is dispatched again.`,
-    finished: (rows) => `Every row of the PR split is merged (${rows.map((r) => (r.pr ? `row ${r.row}: PR #${r.pr}` : `row ${r.row}: already in place`)).join(", ")}). Closing this issue. If something is not right, reopen it or open a new issue.`,
-    finishedTask: (pr) => `PR #${pr} was merged. Closing this issue. If something is not right, reopen it or open a new issue.`,
+    finished: (rows) => `Every row of the PR split is merged (${rows.map((r) => (r.pr ? `row ${r.row}: PR #${r.pr}` : `row ${r.row}: already in place`)).join(", ")}).`,
+    finishedTask: (pr) => `PR #${pr} was merged.`,
+    closing: "Closing this issue. If something is not right, reopen it or open a new issue.",
+    toVerify: (done, label) =>
+      `${done} This issue stays open for an owner to verify the result: if it is right, close the issue. If it is not, say on this issue what is wrong and remove the "${label}" label: the pipeline takes it up again (for a PR split, add a row for what is still to do).`,
     update: (behind, base, again) =>
       `Approved, but ${behind} commit${behind === 1 ? "" : "s"} behind \`${base}\`: bringing the branch up to date${again ? " (asked again: the last request left no new commit)" : ""}. It is merged once CI is green on the new commit.`,
     carried: (from, head, base) => `The review of ${from} carries over to ${head}: that commit only merges \`${base}\` in, and \`${base}\` changed none of the files this pull request changes.`,
@@ -494,6 +499,7 @@ export const PLAN_TEXT = {
     inProgress: (pr) => `in progress in PR #${pr}`,
     blocked: (why) => `waits: ${why}`,
     closedNotRedone: (pr, label) => `PR #${pr} was closed without merging; put the "${label}" label on the issue to have it redone`,
+    verify: (label) => `merged; an owner verifies it and closes the issue (or removes "${label}" to hand it back)`,
     taken: (pr) => `taken by PR #${pr}, which is not the pipeline's`,
     working: "the executor is working on it",
     started: "the executor is dispatched now",
@@ -565,7 +571,7 @@ export const BOARD_TEXT = {
   held: (why) => `Nothing new starts right now. ${why.charAt(0).toUpperCase()}${why.slice(1)}.`,
   failures: (n) => `${n} step${n === 1 ? "" : "s"} of the last round failed; the run's log says which.`,
   empty: (label) => `Nothing is in progress. Put the "${label}" label on an issue to hand it to the pipeline.`,
-  group: { person: "Needs a person", moving: "Moving", waiting: "Waiting", idle: "Nothing to do" },
+  group: { person: "Needs a person", moving: "Moving", waiting: "Waiting", verify: "Merged, waiting for verification", idle: "Nothing to do" },
   col: { what: "What", status: "Where it is" },
   pr: (pr, issue, row) => `PR #${pr}${issue ? ` (#${issue}${row ? ` row ${row}` : ""})` : ""}`,
   issue: (issue, row) => `#${issue}${row ? ` row ${row}` : ""}`,
@@ -603,7 +609,7 @@ export const TICK_TEXT = {
     refreshItems: (e) => `rewrite item #${e.item} for the new commits of PR #${e.pr}`,
     notices: (e) => `say on #${e.on} that it waits for the daily budget`,
     labels: (e) => `remove the label "${e.remove}" from #${e.on}`,
-    closeIssues: (e) => `close #${e.issue}: everything is merged`,
+    closeIssues: (e) => (e.verify ? `label #${e.issue} for verification: everything is merged` : `close #${e.issue}: everything is merged`),
     openItems: (e) => `open a decision item (${e.kind}, ${e.cause}) for ${e.pr ? `PR #${e.pr}` : `#${e.issue}`}`,
     merge: (e) => `merge PR #${e.pr} (${e.by})`,
     carry: (e) => `carry the review of ${e.from.slice(0, 7)} over to ${e.sha.slice(0, 7)} on PR #${e.pr}`,

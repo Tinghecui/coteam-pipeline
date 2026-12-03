@@ -994,3 +994,15 @@ test("Codex as the executor, out of quota: the next run of it waits", async () =
   assert.equal(res.why, "cooldown")
   assert.equal(w.prompts.length, 0)
 })
+
+test("issues.on_merge verify: the commit and the pull request refer to the issue without closing it", async () => {
+  const w = world()
+  w.config.issues = { on_merge: "verify" }
+  w.agent = (cwd) => put(cwd, "src/list.js", "export const list = [1, 2, 3]\n")
+  const res = await run({ issue: 5 }, w.io)
+  assert.equal(res.outcome, "pr")
+  const body = sh(w.root, "--git-dir", w.remote, "log", "-1", "--format=%b", "pipeline/5-list-loses-its-last-entry")
+  assert.match(body, /Refs #5/)
+  assert.doesNotMatch(body, /Fixes #5/)
+  assert.match(w.created[0].body, /^Refs #5\n/)
+})

@@ -220,13 +220,14 @@ export function plainOf(body) {
 }
 
 // out: the executor's structured output (prompts/executor.schema.json).
-// meta: { issue, row, rows, brief, files, model, turns, usd, runUrl, attempt, draft }
+// meta: { issue, row, rows, brief, files, model, turns, usd, runUrl, attempt, draft, verify }
 //   row / rows: the split-table row this PR does and how many rows there are (leave out for a
 //     single task); brief: the issue's "## Summary" (spec issues);
 //   files: paths that really changed (from git). The executor's list only supplies the reasons, so
 //     a file it forgot to mention still shows up, flagged.
 // First line: "Part of #N" for a spec row (the dispatcher closes the issue after the last row; a
-// closing keyword here would close it after the first), "Fixes #N" for a single task.
+// closing keyword here would close it after the first), "Fixes #N" for a single task
+// ("Refs #N" with verify: the issue stays open until an owner has checked the result).
 export function prBody(out, meta) {
   const specRow = Number(meta.row) > 0
   const why = new Map((out?.files || []).map((f) => [String(f?.path || "").replace(/^\.\//, ""), oneLine(f?.why)]))
@@ -235,7 +236,7 @@ export function prBody(out, meta) {
   const checks = Array.isArray(ev.checks) ? ev.checks : []
   const command = (c) => (oneLine(c) ? ` \`${oneLine(c)}\`` : "")
   return [
-    specRow ? P.partOf(meta.issue, meta.row, meta.rows || meta.row) : P.fixes(meta.issue),
+    specRow ? P.partOf(meta.issue, meta.row, meta.rows || meta.row) : meta.verify ? P.refs(meta.issue) : P.fixes(meta.issue),
     "",
     `## ${P.summaryTitle}`,
     "",

@@ -444,6 +444,22 @@ again. If GitHub refuses the update twice (it does when the base changed a file 
 `.github/workflows/`, which the App may not push), the status board says so: press
 "Update branch" yourself and the pipeline goes on from there.
 
+## Keep issues open until someone has checked the result
+
+By default the pipeline closes an issue once all of its work is merged. With
+
+```yaml
+issues:
+  on_merge: verify
+```
+
+pull requests say `Refs #N` instead of `Fixes #N`, and the merged issue stays open with
+the `pipeline:verify` label (create it first, or let the doctor's `--fix` do it). The status
+board lists such issues under "Merged, waiting for verification". When the result is right,
+close the issue. When it is not, write on the issue what is wrong and remove the
+`pipeline:verify` label: the pipeline works on it again (for a PR split, add a row for what
+is still to do).
+
 ## What runs where and what it can access
 
 The executor and the reviewer each run as **three jobs on three separate runners**. The

@@ -19,9 +19,10 @@ const GROUPS = [
   { key: "person", states: ["owner", "stuck"] },
   { key: "moving", states: ["working", "merging"] },
   { key: "waiting", states: ["queued", "checks"] },
+  { key: "verify", states: ["verify"] },
   { key: "idle", states: ["idle"] },
 ]
-const ICON = { owner: "🙋", stuck: "⛔", working: "🔧", merging: "✅", queued: "⏳", checks: "🔍", idle: "·" }
+const ICON = { owner: "🙋", stuck: "⛔", working: "🔧", merging: "✅", queued: "⏳", checks: "🔍", verify: "🧪", idle: "·" }
 
 const cell = (s) => String(s ?? "").replace(/\r?\n/g, " ").replace(/\|/g, "\\|")
 const money = (n) => `$${(Math.round(Number(n || 0) * 100) / 100).toFixed(2)}`

@@ -81,6 +81,7 @@ export const TEXT = {
       redo: "Do the closed pull request's work again",
       followup: "Noted in a review, not blocking",
       board: "The pipeline's status board",
+      verify: "Merged; waits for an owner to verify it and close the issue",
       level: (n) => `Risk level ${n}`,
     },
   },
@@ -214,6 +215,7 @@ export function neededLabels(config) {
     { name: L.redo, color: "5319e7", description: D.redo },
     { name: L.followup, color: "c5def5", description: D.followup },
     { name: L.board, color: "c2e0c6", description: D.board },
+    ...(config.issues?.on_merge === "verify" ? [{ name: L.verify, color: "fbca04", description: D.verify }] : []),
     ...[0, 1, 2, 3].map((n) => ({ name: `${L.level_prefix}${n}`, color: LEVEL_COLORS[n], description: D.level(n) })),
   ]
 }

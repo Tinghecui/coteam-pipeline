@@ -20,12 +20,13 @@
 //   - refused before starting  -> a `skip` mark on the issue (or on the PR in rework mode)
 //   - started                  -> a ledger line with the outcome, the claim released, and a
 //                                 `result` mark on the issue (plus a `rework` mark on the PR)
+import { actionsRef, logTail } from "../core/ci-log.mjs"
 import { ciRuns, isBaseCheck } from "../core/decide.mjs"
 import { cleanResult, orderId } from "../core/handoff.mjs"
 import { agentCooldown, budget } from "../core/ledger.mjs"
 import { activeClaims, believedReviews, branchFor, countSince, findMarks, isAfter, issueOfBranch, lastDecision, latestReview, mark, markAuthors, releaseClaim, reworkObsolete, rowOfBranch, takesIssue, trustedComments } from "../core/marks.mjs"
 import { forbiddenHits, pathLevel } from "../core/policy.mjs"
-import { BODY_CUT, buildExecutorPrompt, cut, prBody } from "../core/prompts.mjs"
+import { BODY_CUT, buildExecutorPrompt, cut, fence, prBody } from "../core/prompts.mjs"
 import { parseSpec, specProgress } from "../core/spec.mjs"
 import { T as CORE } from "../core/text.mjs"
 import { FIX_TEXT as TEXT, taskName as item } from "../core/text.mjs"
@@ -266,9 +267,10 @@ function collectFeedback(c, pre, mergedBase) {
   try {
     const runs = ciRuns(gh.get(`commits/${c.sha}/check-runs?per_page=100`)?.check_runs, config.status_context).filter((r) => ["failure", "timed_out"].includes(r.conclusion) && !isBaseCheck(config, r.name))
     const statuses = (gh.get(`commits/${c.sha}/status`)?.statuses || []).filter((s) => ["failure", "error"].includes(s.state) && s.context !== config.status_context && !isBaseCheck(config, s.context))
+    const logs = jobLogs(gh)
     const lines = [
-      ...runs.slice(0, 6).map((r) => `${TEXT.fb.check(r.name, r.conclusion)}\n\n${cut([r.output?.title, r.output?.summary, r.details_url].filter(Boolean).join("\n\n"), 3000)}`),
-      ...statuses.slice(0, 6).map((s) => `${TEXT.fb.check(s.context, s.state)}\n\n${[s.description, s.target_url].filter(Boolean).join("\n\n")}`),
+      ...runs.slice(0, 6).map((r) => `${TEXT.fb.check(r.name, r.conclusion)}\n\n${[cut([r.output?.title, r.output?.summary, r.details_url].filter(Boolean).join("\n\n"), 3000), logs(r.details_url)].filter(Boolean).join("\n\n")}`),
+      ...statuses.slice(0, 6).map((s) => `${TEXT.fb.check(s.context, s.state)}\n\n${[s.description, s.target_url, logs(s.target_url)].filter(Boolean).join("\n\n")}`),
     ]
     parts.push(lines.length ? `${TEXT.fb.checks}\n\n${lines.join("\n\n")}` : TEXT.fb.noFailed)
   } catch {
@@ -277,6 +279,34 @@ function collectFeedback(c, pre, mergedBase) {
   if (mergedBase) parts.push(TEXT.fb.merged(config.base))
   if (c.conflict) parts.unshift(TEXT.fb.conflict(config.base, c.conflict.files))
   return parts.join("\n\n")
+}
+
+// The end of the log of the failed GitHub Actions jobs a check links to, as a fenced block for
+// the feedback; "" when the link is not to an Actions run, and a line saying so when the log
+// cannot be read (another repository the bot's token does not reach, logs already expired).
+// At most LOG_JOBS logs in one feedback: each is a few thousand characters.
+const LOG_JOBS = 3
+function jobLogs(gh) {
+  const seen = new Set()
+  return (url) => {
+    const ref = actionsRef(url)
+    if (!ref) return ""
+    try {
+      const jobs = ref.job
+        ? [ref.job]
+        : (gh.get(`/repos/${ref.repo}/actions/runs/${ref.run}/jobs?filter=latest&per_page=100`)?.jobs || []).filter((j) => ["failure", "timed_out"].includes(j.conclusion)).map((j) => j.id)
+      const out = []
+      for (const id of jobs) {
+        if (seen.has(id) || seen.size >= LOG_JOBS) continue
+        seen.add(id)
+        const tail = logTail(gh.text(`/repos/${ref.repo}/actions/jobs/${id}/logs`))
+        if (tail) out.push(`${TEXT.fb.log(ref.repo === gh.repo ? "" : ref.repo)}\n\n${fence(tail)}`)
+      }
+      return out.join("\n\n")
+    } catch {
+      return TEXT.fb.noLog
+    }
+  }
 }
 
 // ---------- git, as every part uses it ----------

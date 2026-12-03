@@ -45,6 +45,8 @@ export function makeGh({ repo, token }) {
     // Every page of a list endpoint, concatenated. Without --slurp, which gh has only since
     // 2.48 (Ubuntu's own package is older): gh prints the pages one after the other.
     list: (path) => pages(gh(["api", "--paginate", r(path)])).flat(),
+    // The body as text, for what is not JSON (a job's log).
+    text: (path) => gh(["api", r(path)]),
     post: (path, body) => api("POST", r(path), body),
     patch: (path, body) => api("PATCH", r(path), body),
     put: (path, body) => api("PUT", r(path), body),

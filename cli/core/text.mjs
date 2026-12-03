@@ -679,6 +679,8 @@ export const FIX_TEXT = {
     people: "## Decisions by people",
     checks: "## Failed checks on this head",
     check: (name, result) => `### ${name}: ${result}`,
+    log: (repo) => `The end of its log${repo ? ` (it ran in ${repo})` : ""}:`,
+    noLog: "Its log could not be read; the link above is where it ran.",
     noFailed: "## Checks\n\nNo failed check on this head.",
     unreadable: "## Checks\n\nThe checks of this head could not be read.",
     merged: (base) => `## Base branch\n\n${base} was merged into this branch before you started, so the diff against ${base} is the whole pull request.`,

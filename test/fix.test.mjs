@@ -71,6 +71,13 @@ function world(over = {}) {
   }
   const body = (p) => p.replace(/\?.*$/, "")
   const gh = {
+    repo: "o/r",
+    text(path) {
+      const m = /^\/repos\/([^/]+\/[^/]+)\/actions\/jobs\/(\d+)\/logs$/.exec(path)
+      const log = m && (w.jobLogs || {})[`${m[1]}#${m[2]}`]
+      if (log === undefined) throw new Error(`HTTP 403: ${path}`)
+      return log
+    },
     get(path) {
       const p = body(path)
       let m
@@ -78,7 +85,8 @@ function world(over = {}) {
       if ((m = /^pulls\/(\d+)$/.exec(p))) return w.prs[m[1]]
       if (p === "pulls") return []
       if (/^commits\/[0-9a-f]+\/check-runs$/.test(p)) return { check_runs: w.checkRuns || [] }
-      if (/^commits\/[0-9a-f]+\/status$/.test(p)) return { statuses: [] }
+      if (/^commits\/[0-9a-f]+\/status$/.test(p)) return { statuses: w.statuses || [] }
+      if ((m = /^\/repos\/([^/]+\/[^/]+)\/actions\/runs\/(\d+)\/jobs$/.exec(p))) return { jobs: (w.jobs || {})[`${m[1]}#${m[2]}`] || [] }
       throw new Error(`unexpected GET ${path}`)
     },
     list(path) {
@@ -520,6 +528,41 @@ test("rework feedback: a failed run of the pipeline's own jobs on the head is no
   only.agent = w.agent
   await run({ issue: 5, pr: 50 }, only.io)
   assert.ok(!/TICK-OUTPUT|pipeline-tick/.test(only.prompts[0].prompt))
+})
+
+test("rework feedback: the end of the log of a failed Actions job, of this repository or of the one a status links to", async () => {
+  const w = world()
+  withPr(w)
+  const stamp = (l) => `2026-11-15T10:00:00.1234567Z ${l}`
+  w.checkRuns = [{ name: "unit", status: "completed", conclusion: "failure", details_url: "https://github.com/o/r/actions/runs/7/job/8", output: {} }]
+  w.statuses = [
+    { context: "mirror / Test", state: "failure", description: "Test failed", target_url: "https://github.com/acme/mirror/actions/runs/30" },
+    { context: "gate", state: "failure", target_url: "https://github.com/acme/mirror/actions/runs/31" },
+    { context: "elsewhere", state: "error", target_url: "https://ci.example.invalid/build/5" },
+  ]
+  w.config.ci = { base_checks: ["gate"] }
+  w.jobs = { "acme/mirror#30": [{ id: 40, conclusion: "success" }, { id: 41, conclusion: "failure" }], "acme/mirror#31": [{ id: 50, conclusion: "failure" }] }
+  w.jobLogs = {
+    "o/r#8": ["setup", "\x1b[31mFAIL\x1b[0m list.test.js: OWN-LOG", "##[error]Process completed with exit code 1.", "Post job cleanup.", "CLEANUP-NOISE"].map(stamp).join("\r\n"),
+    "acme/mirror#41": stamp("MIRROR-LOG: expected 3, got 2"),
+    "acme/mirror#50": stamp("GATE-LOG"),
+  }
+  w.agent = (cwd) => put(cwd, "src/list.js", "export const list = [1, 2, 3] // and empty is fine\n")
+  assert.equal((await run({ issue: 5, pr: 50 }, w.io)).outcome, "rework")
+  const p = w.prompts[0].prompt
+  assert.match(p, /The end of its log:\n\n```text\nsetup\nFAIL list\.test\.js: OWN-LOG\n##\[error\]Process completed with exit code 1\.\n```/)
+  assert.match(p, /\(it ran in acme\/mirror\):\n\n```text\nMIRROR-LOG: expected 3, got 2\n```/)
+  assert.ok(!/CLEANUP-NOISE|GATE-LOG|2026-11-15T10/.test(p))
+  assert.match(p, /### elsewhere: error\n\nhttps:\/\/ci\.example\.invalid\/build\/5\n/)
+
+  // a log that cannot be read: the link stays, and the feedback says so
+  const denied = world()
+  withPr(denied)
+  denied.statuses = [w.statuses[0]]
+  denied.jobs = w.jobs
+  denied.agent = w.agent
+  await run({ issue: 5, pr: 50 }, denied.io)
+  assert.match(denied.prompts[0].prompt, /actions\/runs\/30\n\nIts log could not be read/)
 })
 
 test("agent unavailable: recorded for the cooldown, not blamed on the issue", async () => {

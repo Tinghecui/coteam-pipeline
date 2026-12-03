@@ -4,6 +4,7 @@
 // scalars are replaced as a whole (a user who writes `risk.forbidden` owns the whole list).
 // Every problem is collected and reported in one Error, so the owner fixes the file in one
 // go instead of one failed CI run per typo.
+import { globMatch } from "./release.mjs"
 import { parseYaml } from "./yaml.mjs"
 
 const isMap = (v) => v !== null && typeof v === "object" && !Array.isArray(v)
@@ -208,7 +209,10 @@ function parseDoc(text, source, problems) {
 }
 
 function crossChecks(c, problems) {
-  const { limits, labels, agents, models, review } = c
+  const { limits, labels, agents, models, review, release } = c
+  // The tags the pipeline makes must be among the ones it reads back, or it would make the same one every round.
+  if (isMap(release) && release.tag === true && typeof release.track === "string" && release.track && typeof release.prefix === "string" && !globMatch(release.track, `${release.prefix}1.2.3`))
+    problems.push(`release.track: "${release.track}" does not match the tags the pipeline makes ("${release.prefix}1.2.3"); change it, or leave it "" to follow release.prefix`)
   if (isMap(agents) && isMap(models))
     for (const role of ["executor", "reviewer"])
       if (agents[role] !== "claude" && /^claude-/i.test(String(models[role] || "")))
@@ -221,7 +225,7 @@ function crossChecks(c, problems) {
   if (isMap(limits) && Number.isInteger(limits.max_rework) && Number.isInteger(limits.issue_max_runs) && limits.issue_max_runs < limits.max_rework + 1)
     problems.push(`limits.issue_max_runs: must be at least max_rework + 1 (${limits.max_rework + 1}), or the last reworks can never run`)
   if (isMap(labels)) {
-    const names = ["work", "decide", "approved", "redo", "followup", "board"]
+    const names = ["work", "decide", "approved", "redo", "followup", "board", "verify", "released", "release_minor", "release_major"]
     const seen = new Map()
     for (const k of names) {
       if (!filled(labels[k])) continue

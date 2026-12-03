@@ -456,6 +456,7 @@ export const PLAN_TEXT = {
     update: (behind, base, again) =>
       `Approved, but ${behind} commit${behind === 1 ? "" : "s"} behind \`${base}\`: bringing the branch up to date${again ? " (asked again: the last request left no new commit)" : ""}. It is merged once CI is green on the new commit.`,
     released: (tag) => `Released in ${tag}.`,
+    releaseTry: (tag) => `Releasing ${tag}, which contains this pull request.`,
     issueReleased: (pr, tag) => `PR #${pr} is released in ${tag}.`,
     carried: (from, head, base) => `The review of ${from} carries over to ${head}: that commit only merges \`${base}\` in, and \`${base}\` changed none of the files this pull request changes.`,
   },
@@ -508,6 +509,7 @@ export const PLAN_TEXT = {
     unreleased: (latest) => `merged; not in a release yet${latest ? ` (the newest is ${latest})` : ""}`,
     released: (tag) => `released${tag ? ` in ${tag}` : ""}`,
     releasing: (tag) => `merged; released now as ${tag}`,
+    releaseFailed: (tag) => `merged; releasing ${tag} failed twice: see the tick's log, then make the release by hand or fix what GitHub refused`,
     verify: (label) => `merged; an owner verifies it and closes the issue (or removes "${label}" to hand it back)`,
     taken: (pr) => `taken by PR #${pr}, which is not the pipeline's`,
     working: "the executor is working on it",
@@ -551,6 +553,7 @@ export const PLAN_TEXT = {
     reviewBlocked: (n) => `PR #${n} needs a review; not dispatched this round`,
     notMerged: (n, why) => `PR #${n} is approved but not merged yet: ${why}`,
     behindUnknown: (n) => `PR #${n} is approved, but whether it is behind the base branch could not be read; not merged this round`,
+    releaseFailed: (tag, n) => `${tag} was asked for ${n} times and no such release exists: not asked again (a tag rule, or no Contents: write for the App?); make it by hand, or delete the "release-try" comments to try again`,
     updatePending: (n) => `PR #${n}: bringing it up to date was asked for; waiting for the new commit`,
     updateFailed: (n, times) => `PR #${n}: bringing it up to date was asked for ${times} times and no new commit came; not asked again (GitHub refuses, for instance, when the base changed a workflow file and the App has no Workflows permission): update the branch by hand`,
     notCarried: (n, from, why) => `PR #${n}: the review of ${from} does not carry over (${why}); it is reviewed again`,

@@ -1361,6 +1361,9 @@ test("on_merge verify: merged work labels the issue for an owner instead of clos
   assert.deepEqual(does(p.closeIssues[0]), ["label", "comment"])
   p = plan({ issues: [spec(1, { comments: [...done, m("finished", { rows: 2, verify: true })] })] }, vcfg)
   assert.deepEqual([p.closeIssues, fixes(p)], [[], []])
+  // a row merged after that mark (a new row, or a label that did not get on): labelled again
+  p = plan({ issues: [spec(1, { comments: [m("row-done", { row: 1, pr: 40 }), m("finished", { rows: 1, verify: true }, { at: ago(50) }), m("row-done", { row: 2, pr: 41 }, { at: ago(20) })] })] }, vcfg)
+  assert.deepEqual(does(p.closeIssues[0]), ["label", "comment"])
   // close (the default) closes, as before
   p = plan({ issues: [spec(1, { comments: done })] })
   assert.deepEqual(does(p.closeIssues[0]), ["closeIssue", "comment"])
@@ -1392,8 +1395,9 @@ test("release.tag: one release for the merged PRs no release contains, bumped by
   let p = plan({ closedPrs: [merged(41, 5), merged(40, 10)], release: rel }, tagging)
   assert.deepEqual(p.release.map((r) => [r.tag, r.target, r.bump, r.prs]), [["v1.2.4", "m41", "patch", [40, 41]]])
   const steps = p.release[0].actions
-  assert.deepEqual(steps.map((a) => a.do), ["release", "label", "comment", "label", "comment"])
-  assert.match(steps[0].body, /Changes since v1\.2\.3:\n\n- Change 40 \(#40, for #40\)\n- Change 41 \(#41, for #41\)/)
+  assert.deepEqual(steps.map((a) => a.do), ["comment", "release", "label", "comment", "label", "comment"])
+  assert.deepEqual([steps[0].on, parseMark("release-try", steps[0].body)], [41, { tag: "v1.2.4" }])
+  assert.match(steps[1].body, /Changes since v1\.2\.3:\n\n- Change 40 \(#40, for #40\)\n- Change 41 \(#41, for #41\)/)
   assert.deepEqual(p.board.map((b) => [b.pr, b.state]), [[40, "released"], [41, "released"]])
   // a minor label on one of them; no release yet at all
   p = plan({ closedPrs: [merged(40, 10, { labels: ["release:minor"] })], release: { latest: null, contained: { 40: false }, releasedIn: {} } }, tagging)
@@ -1409,5 +1413,12 @@ test("release.tag: one release for the merged PRs no release contains, bumped by
   assert.ok(noted(p, /record mode: v1\.2\.4 would have been released now \(PR #40\)/))
   // verify mode: the issue hears about it too
   p = plan({ closedPrs: [merged(40, 10)], release: rel }, cfg({ issues: { on_merge: "verify" }, release: { tag: true, prefix: "v", track: "" } }))
-  assert.deepEqual(p.release[0].actions.map((a) => [a.do, a.on]), [["release", undefined], ["label", 40], ["comment", 40], ["comment", 40]])
+  assert.deepEqual(p.release[0].actions.map((a) => [a.do, a.on]), [["comment", 40], ["release", undefined], ["label", 40], ["comment", 40], ["comment", 40]])
+  // the issue's label counts while the issue is open
+  p = plan({ issues: [issue(40, { labels: ["pipeline", "release:minor"] })], closedPrs: [merged(40, 10)], release: rel }, tagging)
+  assert.equal(p.release[0].tag, "v1.3.0")
+  // asked twice already: a person is asked to look
+  p = plan({ closedPrs: [merged(40, 10)], release: { ...rel, tries: { "v1.2.4": 2 } } }, tagging)
+  assert.deepEqual(p.release, [])
+  assert.equal(p.board.find((b) => b.pr === 40).state, "stuck")
 })

@@ -373,13 +373,16 @@ Everything here is off by default; with the defaults a round plans what `v0.5.x`
   has to (GitHub refuses, for one, when the base changed a workflow file: the App has no
   Workflows permission). `behind_by` that cannot be read holds the merge.
 - **Carry-over.** When the newest believed review is of an earlier commit R, the gather
-  checks the head H: a merge commit with parents `[R, X]`, `compare/R...H` (what the base
+  checks the head H: a merge commit with parents `[R, X]` where X is in the base's history
+  (`compare/X...<base>` is `identical` or `ahead`; any other branch merged in is new code),
+  `compare/R...H` (what the base
   brought in) shares no file with `compare/X...R` (the PR as reviewed), and `compare/X...H`
   has the same files with the same blobs. Then the plan (list `carry`, before `merge`)
   writes a `review` mark for H copied from R's with `carried: R` and the state of R's
   status, and sets the status on H with `target_url` = that comment (step option
   `link: "comment"`), so it is believed with or without the bot's login. Otherwise the
-  head is reviewed again and a note says why. CI runs again on H anyway, and `mergeable`
+  head is reviewed again and a note says why. A carried mark whose status did not get set
+  has the status set again before anything merges. CI runs again on H anyway, and `mergeable`
   waits for it. Rejected: comparing only file names (a conflict resolved by hand changes
   content without changing names); re-reviewing every update (one model run per merge
   of anything into the base).
@@ -390,6 +393,10 @@ Everything here is off by default; with the defaults a round plans what `v0.5.x`
   group "Merged, waiting for verification". The owner closes the issue, or removes the
   label to hand it back: a single task is then dispatched again (the merged PR is on record,
   as for a reopened issue); a spec issue whose rows are all merged waits for a new row.
+  A row merged after the newest such mark (a new row, or a label that did not get on) is
+  labelled again. Merged PRs of spec rows and verified issues never carry a closing keyword:
+  the executor's own text has `Fixes #N` turned into `Refs #N` (`marks.noClosing`). A
+  `#N` dependency of a spec row waits until the owner closes `#N`.
   Rejected: removing the work label (a failed half-step would lose the issue from every list).
 - **Release tracking** (`cli/core/release.mjs`, gather in `tick.mjs`): `release.track`
   (default `""`; `<prefix>*` when `release.tag` is on) is a tag pattern. The gather lists
@@ -404,9 +411,12 @@ Everything here is off by default; with the defaults a round plans what `v0.5.x`
 - **`release.tag`** (list `release`, after `closeIssues`; mode `on` only): every merged PR
   no release contains goes into one release per round: `POST releases` with
   `<prefix><next>` on the newest of their merge commits, then each PR is labelled and
-  marked (in verify mode the issue is told the version). Patch by default;
-  `labels.release_minor` / `release_major` on a PR (copied from its issue while the PR is
-  open, since the issue may be closed by the time of the release) raise more. No release
+  marked (in verify mode the issue is told the version). A `release-try` mark on the newest
+  PR goes first; after `RELEASE_TRIES` (2) for the same tag with no such tag appearing, the
+  board asks a person. `release.tag` with a `track` that does not match `<prefix>1.2.3` is a
+  config error (it would make the same tag every round). Patch by default;
+  `labels.release_minor` / `release_major` on a PR or its open issue (copied to the PR while
+  it is open, since the issue may be closed by the time of the release) raise more. No release
   yet: `0.1.0`. Idempotent through the tag itself: next round the new tag contains them.
   One release per round, not per PR: the merges of a round land together. Rejected:
   commit-message conventions for the bump (the executor writes those messages).

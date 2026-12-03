@@ -10,7 +10,7 @@
 // role goes on, lists what failed and returns ok = false.
 import { renderBoard, sameBoard } from "../core/board.mjs"
 import { ciRuns } from "../core/decide.mjs"
-import { findMarks, issueOfBranch, latestReview, markAuthors as authorsOf, parseMark } from "../core/marks.mjs"
+import { findMarks, issueOfBranch, latestReview, markAuthors as authorsOf, parseMark, trustedComments } from "../core/marks.mjs"
 import { GHOST_RUN_MS, FIX_WORKFLOW, REVIEW_WORKFLOW, emptyPlan, planTick } from "../core/plan.mjs"
 import { parseSpec } from "../core/spec.mjs"
 import { TICK_TEXT as TEXT } from "../core/text.mjs"
@@ -39,10 +39,13 @@ const slimRun = (r) => ({ id: r.id, status: r.status, conclusion: r.conclusion |
 
 // ---------- gather ----------
 
+// A branch or tag name in a URL path: each part encoded, the slashes kept.
+const refPath = (name) => String(name).split("/").map(encodeURIComponent).join("/")
+
 // merge.require_up_to_date: the newest review is of an earlier commit. Did the head only merge
 // the base branch into that commit (then the review carries over)? null = not that case.
 async function carryFacts(gh, config, { comments, sha, authors }) {
-  const latest = latestReview(comments, { authors })
+  const latest = latestReview(trustedComments(comments, authors))
   if (!latest || !latest.sha || latest.sha === sha) return null
   const from = latest.sha
   const status = ((await gh.get(`commits/${from}/status?per_page=100`))?.statuses || []).find((s) => s.context === config.status_context)
@@ -58,7 +61,10 @@ async function carryFacts(gh, config, { comments, sha, authors }) {
   }
   try {
     const files = async (a, b) => (await gh.get(`compare/${a}...${b}`))?.files
-    return { ...facts, ...carryOver({ reviewed: from, head: sha, parents, before: await files(parents[1], from), after: await files(parents[1], sha), incoming: await files(from, sha) }) }
+    // The commit merged in is the base branch's own: the base is that commit or ahead of it.
+    const onBase = ["identical", "ahead"].includes((await gh.get(`compare/${parents[1]}...${refPath(config.base)}`))?.status)
+    if (!onBase) return { ...facts, ok: false, why: "not-update" }
+    return { ...facts, ...carryOver({ reviewed: from, head: sha, parents, onBase, before: await files(parents[1], from), after: await files(parents[1], sha), incoming: await files(from, sha) }) }
   } catch {
     return { ...facts, ok: false, why: "unreadable" }
   }
@@ -121,7 +127,7 @@ export async function gather(io) {
     const upToDate = {}
     if (config.merge?.require_up_to_date && sha) {
       try {
-        const behind = Number((await gh.get(`compare/${encodeURIComponent(config.base)}...${sha}`))?.behind_by)
+        const behind = Number((await gh.get(`compare/${refPath(config.base)}...${sha}`))?.behind_by)
         upToDate.behind = Number.isInteger(behind) ? behind : null
       } catch (e) {
         upToDate.behind = null
@@ -172,23 +178,26 @@ export async function gather(io) {
     try {
       // The tags under the pattern's fixed beginning, in one listing.
       const fixed = track.split("*")[0]
-      const tags = (await gh.list(`git/matching-refs/tags/${fixed.split("/").map(encodeURIComponent).join("/")}`)).map((r) => String(r.ref || "").replace(/^refs\/tags\//, "")).filter((t) => globMatch(track, t))
+      const tags = (await gh.list(fixed ? `git/matching-refs/tags/${refPath(fixed)}` : "git/matching-refs/tags")).map((r) => String(r.ref || "").replace(/^refs\/tags\//, "")).filter((t) => globMatch(track, t))
       const latest = newestTag(tags, track)
-      release = { latest, tags: tags.length, contained: {}, releasedIn: {} }
+      release = { latest, tags: tags.length, contained: {}, releasedIn: {}, tries: {} }
       // A tag made more than an hour before a merge cannot contain it: no comparison needed.
-      const latestAt = latest ? String((await gh.get(`commits/${encodeURIComponent(latest)}`))?.commit?.committer?.date || "") : ""
+      const latestAt = latest ? String((await gh.get(`commits/${refPath(latest)}`))?.commit?.committer?.date || "") : ""
       for (const p of closedPrs.filter((x) => x.merged_at && x.merge_commit_sha)) {
         if (p.labels.includes(L.released)) {
-          const said = findMarks("released", await comments(p.number), { authors: markAuthors }).pop()
+          const said = findMarks("released", trustedComments(await comments(p.number), markAuthors)).pop()
           release.releasedIn[p.number] = String(said?.tag || "")
           continue
         }
-        if (!latest || (latestAt && Date.parse(latestAt) < Date.parse(p.merged_at) - 3600000)) {
-          release.contained[p.number] = false
-          continue
+        if (!latest || (latestAt && Date.parse(latestAt) < Date.parse(p.merged_at) - 3600000)) release.contained[p.number] = false
+        else {
+          const c = await gh.get(`compare/${refPath(latest)}...${p.merge_commit_sha}`)
+          release.contained[p.number] = c?.status === "behind" || c?.status === "identical"
         }
-        const c = await gh.get(`compare/${encodeURIComponent(latest)}...${p.merge_commit_sha}`)
-        release.contained[p.number] = c?.status === "behind" || c?.status === "identical"
+        // Releases the pipeline tried to make with this PR in them (release.tag): a release
+        // that GitHub keeps refusing is not asked for again every round.
+        if (!release.contained[p.number] && config.release?.tag)
+          for (const k of findMarks("release-try", trustedComments(await comments(p.number), markAuthors))) release.tries[k.tag] = (release.tries[k.tag] || 0) + 1
       }
     } catch (e) {
       problems.push(TEXT.noTags(firstLine(e)))

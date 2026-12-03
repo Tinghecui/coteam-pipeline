@@ -137,6 +137,11 @@ branch_prefix: "bad prefix"
 test("cross checks: runs must fit the reworks; labels must differ", () => {
   // first run + 4 reworks = 5 runs; a lower run limit would refuse the last reworks at startup
   assert.match(problemsOf("limits:\n  max_rework: 4\n  issue_max_runs: 4\n")[0], /limits\.issue_max_runs: must be at least max_rework \+ 1 \(5\)/)
+  // the tags the pipeline makes must be the ones it reads back
+  assert.match(problemsOf("release:\n  tag: true\n  prefix: v\n  track: \"release-*\"\n")[0], /release\.track: "release-\*" does not match the tags the pipeline makes \("v1\.2\.3"\)/)
+  assert.deepEqual(problemsOf("release:\n  tag: true\n  prefix: v\n  track: \"v*\"\n"), [])
+  assert.deepEqual(problemsOf("release:\n  tag: false\n  track: \"release-*\"\n"), [])
+  assert.match(problemsOf("release:\n  prefix: \"../x\"\n")[0], /release\.prefix: must be a tag prefix/)
   assert.deepEqual(problemsOf("limits:\n  max_rework: 0\n  issue_max_runs: 1\n"), [])
   assert.deepEqual(problemsOf('labels:\n  redo: "pipeline:decide"\n'), ['labels.redo: "pipeline:decide" is already used by labels.decide'])
 })

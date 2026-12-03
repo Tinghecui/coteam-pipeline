@@ -999,10 +999,13 @@ test("issues.on_merge verify: the commit and the pull request refer to the issue
   const w = world()
   w.config.issues = { on_merge: "verify" }
   w.agent = (cwd) => put(cwd, "src/list.js", "export const list = [1, 2, 3]\n")
+  // the agent itself writes a closing keyword: it is turned into a reference
+  w.result = { ok: true, output: output({ summary: "Fixes #5 by keeping the last entry. Closes #7." }), usage, rc: 0 }
   const res = await run({ issue: 5 }, w.io)
   assert.equal(res.outcome, "pr")
   const body = sh(w.root, "--git-dir", w.remote, "log", "-1", "--format=%b", "pipeline/5-list-loses-its-last-entry")
   assert.match(body, /Refs #5/)
   assert.doesNotMatch(body, /Fixes #5/)
   assert.match(w.created[0].body, /^Refs #5\n/)
+  assert.match(body, /Refs #5 by keeping the last entry\. Closes #7\./)
 })

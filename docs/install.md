@@ -440,7 +440,9 @@ a pull request that is behind the base branch is first brought up to date (the p
 merges the base branch into it, like the "Update branch" button) and merged only once CI
 is green on that new commit. The review carries over to the new commit when the base
 changed none of the files the pull request changes; otherwise the pull request is reviewed
-again. If GitHub refuses the update twice (it does when the base changed a file under
+again (so is one into which anything but the base branch was merged). If an owner had
+released it with the `pipeline:approved` label and it is reviewed again, put the label on
+again after that review. If GitHub refuses the update twice (it does when the base changed a file under
 `.github/workflows/`, which the App may not push), the status board says so: press
 "Update branch" yourself and the pipeline goes on from there.
 
@@ -458,7 +460,8 @@ the `pipeline:verify` label (create it first, or let the doctor's `--fix` do it)
 board lists such issues under "Merged, waiting for verification". When the result is right,
 close the issue. When it is not, write on the issue what is wrong and remove the
 `pipeline:verify` label: the pipeline works on it again (for a PR split, add a row for what
-is still to do).
+is still to do). A row of another issue's PR split that depends on this issue waits until you
+close it.
 
 ## Releases
 
@@ -486,7 +489,9 @@ the pipeline tags the newest merge commit with the next version and publishes a 
 Release that lists them. The patch number goes up by one; put `release:minor` or
 `release:major` on the pull request or its issue for more. The first release is `v0.1.0`.
 A workflow of yours that runs `on: release` then deploys it. With `tag: true`, tracking is
-on by itself (`<prefix>*`). Create the labels first, or let the doctor's `--fix` do it.
+on by itself (`<prefix>*`); a `track` of your own must match the tags the pipeline makes.
+If GitHub refuses a release twice (a tag rule, say), the board asks you to look. Create the
+labels first, or let the doctor's `--fix` do it.
 
 ## What runs where and what it can access
 

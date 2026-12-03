@@ -536,7 +536,7 @@ test("require_up_to_date: behind the base it is updated, not merged; the update 
   w = {
     ...w,
     prs: [pull(40, "pipeline/2-ok", "h2")],
-    compare: { "main...h2": { behind_by: 0 }, "b2...h1": files("a.js"), "b2...h2": files("a.js"), "h1...h2": files("other.js") },
+    compare: { "main...h2": { behind_by: 0 }, "b2...main": { status: "ahead" }, "b2...h1": files("a.js"), "b2...h2": files("a.js"), "h1...h2": files("other.js") },
     commits: { h2: { sha: "h2", parents: [{ sha: "h1" }, { sha: "b2" }] } },
   }
   f = fakeIo(w, { config })
@@ -550,7 +550,18 @@ test("require_up_to_date: behind the base it is updated, not merged; the update 
   f = fakeIo({ ...w, compare: { ...w.compare, "h1...h2": files("a.js") } }, { config })
   res = await run({ dry: false }, f.io)
   assert.deepEqual(short(f.calls), ["DISPATCH pipeline-review.yml"])
-  assert.ok(res.notes.some((n) => /does not carry over/.test(n)))
+  assert.ok(res.notes.some((n) => /does not carry over \(the base branch changed files/.test(n)))
+  // a side branch merged in instead of the base: reviewed again, however disjoint its files
+  f = fakeIo({ ...w, compare: { ...w.compare, "b2...main": { status: "diverged" } } }, { config })
+  res = await run({ dry: false }, f.io)
+  assert.deepEqual(short(f.calls), ["DISPATCH pipeline-review.yml"])
+  assert.ok(res.notes.some((n) => /does not carry over \(the new commit does more than merge the base branch in\)/.test(n)))
+  // the carried mark is there but its status did not get set: set again, no new comment, not merged yet
+  const carriedMark = comment(`${mark("review", { sha: "h2", verdict: "approve", level: 0, state: "success", carried: "h1" })}\ncarried`, "bot", ago(10))
+  f = fakeIo({ ...w, comments: { 40: [review("h1", "approve", 0), carriedMark] } }, { config })
+  res = await run({ dry: false }, f.io)
+  assert.deepEqual(short(f.calls), ["POST statuses/h2"])
+  assert.equal(f.calls[0].body.state, "success")
   // the comparison cannot be read: not merged, said why
   f = fakeIo({ ...w, prs: [pull(40, "pipeline/2-ok", "h1")], compare: {}, failRead: (p) => p.startsWith("compare/") }, { config })
   res = await run({ dry: false }, f.io)
@@ -574,9 +585,16 @@ test("release.tag: the round after a merge tags the newest merge commit and mark
   assert.equal(res.ok, true, JSON.stringify(res.failures))
   // the tag is older than both merges: no comparison was needed
   assert.ok(!f.reads.some((r) => r.startsWith("compare/")))
-  assert.deepEqual(short(f.calls), ["POST releases", "POST issues/40/labels", "POST issues/40/comments", "POST issues/41/labels", "POST issues/41/comments"])
-  assert.deepEqual({ ...f.calls[0].body, body: "" }, { tag_name: "v1.2.4", target_commitish: "m41", name: "v1.2.4", body: "" })
-  assert.match(f.calls[0].body.body, /- PR 40 \(#40, for #40\)/)
+  assert.deepEqual(short(f.calls), ["POST issues/41/comments", "POST releases", "POST issues/40/labels", "POST issues/40/comments", "POST issues/41/labels", "POST issues/41/comments"])
+  assert.deepEqual(parseMark("release-try", f.calls[0].body.body), { tag: "v1.2.4" })
+  assert.deepEqual({ ...f.calls[1].body, body: "" }, { tag_name: "v1.2.4", target_commitish: "m41", name: "v1.2.4", body: "" })
+  assert.match(f.calls[1].body.body, /- PR 40 \(#40, for #40\)/)
+  // refused twice before: not asked again
+  const tried = comment(mark("release-try", { tag: "v1.2.4" }))
+  const t = fakeIo({ ...w, comments: { ...w.comments, 41: [tried, { ...tried, id: tried.id + 1 }] } }, { config })
+  const r2 = await run({ dry: false }, t.io)
+  assert.deepEqual(short(t.calls), [])
+  assert.ok(r2.notes.some((n) => /v1\.2\.4 was asked for 2 times/.test(n)))
   // tracking only, a newer tag that contains one of them: marked released, nothing tagged
   const g = fakeIo({ ...w, commits: { "v1.2.3": { commit: { committer: { date: ago(1) } } } }, compare: { "v1.2.3...m40": { status: "behind" }, "v1.2.3...m41": { status: "diverged" } } }, { config: cfg({ board: false, release: { tag: false, prefix: "v", track: "v*" } }) })
   await run({ dry: false }, g.io)

@@ -52,10 +52,11 @@
 //                                                comment counts only when the commit status names it
 //     repoHasChecks: true | false | null         does the repo run checks on PRs; null = work it out from timing
 //     refsDone:  { <number>: true }              "#123" dependencies of spec rows that are closed / merged
-//     release:   { latest, contained: { <pr>: bool }, releasedIn: { <pr>: tag } } | null
+//     release:   { latest, contained: { <pr>: bool }, releasedIn: { <pr>: tag }, tries: { <tag>: n } } | null
 //                with release.track (core/release.mjs trackOf): the newest release tag (null: none
 //                yet); for each merged PR in closedPrs, whether that tag contains its merge commit,
-//                or (labelled labels.released already) the tag its `released` mark names.
+//                or (labelled labels.released already) the tag its `released` mark names; tries:
+//                `release-try` marks per tag on the PRs no release contains (release.tag)
 //                null = no tracking, or the tags could not be read
 //   }
 //
@@ -143,6 +144,8 @@ export const GAVE_UP_OUTCOMES = ["cannot_fix"]
 // The executor refused to start for a reason that passes by itself (a `skip` mark that is not
 // permanent, e.g. another run held the claim): the same run is not dispatched again for this long.
 export const SKIP_BACKOFF_MS = 30 * 60000
+// A release (release.tag) is asked for this many times; then a person is asked to look.
+export const RELEASE_TRIES = 2
 const FAILED_CONCLUSIONS = ["failure", "timed_out", "startup_failure"]
 
 // User-visible wording: PLAN_TEXT in cli/core/text.mjs.
@@ -607,6 +610,13 @@ export function planTick(state, config, now = new Date()) {
       return out
     }
 
+    // -- a carried-over review whose status did not get set: set it, merge next round --
+    if (reviewMark?.carried && !ownStatusOf(pr, context)) {
+      out.carry = { pr: n, sha: head, from: String(reviewMark.carried), statusOnly: true, mark: reviewMark, status: { state: String(reviewMark.state || "pending"), description: "" } }
+      out.show = { state: "checks", text: B.carried(String(reviewMark.carried).slice(0, 7)) }
+      return out
+    }
+
     // -- the head only merged the base branch into the reviewed commit: the review carries over --
     const carry = config.merge.require_up_to_date ? pr.carry : null
     if (!reviewed && st !== "success" && carry?.from && carry.from !== head && !fixRunning) {
@@ -850,8 +860,8 @@ export function planTick(state, config, now = new Date()) {
         sha: c.sha,
         from: c.from,
         actions: [
-          { do: "comment", on: n, body: `${mark("review", { ...c.mark, sha: c.sha, state: c.status.state || c.mark.state, carried: c.from })}\n${TEXT.comment.carried(from7, c.sha.slice(0, 7), config.base)}` },
-          { do: "status", sha: c.sha, state: c.status.state || "pending", context, description: TEXT.status.carried(from7, c.status.description || "").slice(0, 140), link: "comment" },
+          ...(c.statusOnly ? [] : [{ do: "comment", on: n, body: `${mark("review", { ...c.mark, sha: c.sha, state: c.status.state || c.mark.state, carried: c.from })}\n${TEXT.comment.carried(from7, c.sha.slice(0, 7), config.base)}` }]),
+          { do: "status", sha: c.sha, state: c.status.state || "pending", context, description: TEXT.status.carried(from7, c.status.description || "").slice(0, 140), ...(c.statusOnly ? {} : { link: "comment" }) },
         ],
       })
     }
@@ -930,7 +940,9 @@ export function planTick(state, config, now = new Date()) {
       }
       if (prog.done) {
         // Verified before and handed back without a new row: nothing to do, as for a reopened issue.
-        const handedBack = verifyMode && findMarks("finished", cs).some((k) => k.verify === true)
+        // A row merged after the last such mark (a new row, or a label that did not get on) is verified again.
+        const lastFinished = verifyMode ? findMarks("finished", cs).filter((k) => k.verify === true).pop() : null
+        const handedBack = Boolean(lastFinished) && !findMarks("row-done", cs).some((k) => isAfter(k, lastFinished))
         if ((issue.state_reason === "reopened" || handedBack) && !prog.unmarked.length) note(TEXT.note.reopened(n))
         else plan.closeIssues.push(finish(n, prog.merged, TEXT.comment.finished(prog.merged)))
         shownAs(plan.closeIssues.some((c) => c.issue === n) ? "merging" : "idle", plan.closeIssues.some((c) => c.issue === n) ? B.finished : B.reopened)
@@ -1074,11 +1086,30 @@ export function planTick(state, config, now = new Date()) {
       }
     }
     if (config.release?.tag && pending.length) {
-      const tag = nextTag(rel.latest, bumpOf(pending, L), config.release.prefix)
-      if (config.mode === "on") {
-        const target = pending[pending.length - 1].merge_commit_sha
+      // A release label counts on the PR and on its issue, while the issue is still open.
+      const issueLabels = new Map((state.issues || []).map((i) => [i.number, namesOf(i.labels)]))
+      const bump = bumpOf(pending.map((p) => ({ labels: [...p.labels, ...(issueLabels.get(issueOf(p)) || [])] })), L)
+      const tag = nextTag(rel.latest, bump, config.release.prefix)
+      const newest = pending[pending.length - 1]
+      const tries = Number(rel.tries?.[tag] || 0)
+      if (tries >= RELEASE_TRIES) {
+        // GitHub refused it every time (a tag rule, a permission): a person has to look.
+        note(TEXT.note.releaseFailed(tag, tries))
+        for (const p of pending) line(p, "stuck", B.releaseFailed(tag))
+      } else if (config.mode === "on") {
         const notes = pending.map((p) => ({ pr: p.number, title: p.title, issue: issueOf(p), row: rowOf(p) }))
-        plan.release.push({ tag, target, bump: bumpOf(pending, L), prs: pending.map((p) => p.number), actions: [{ do: "release", tag, target, body: TEXT.releaseNotes(tag, rel.latest, notes) }, ...pending.flatMap((p) => markReleased(p, tag))] })
+        plan.release.push({
+          tag,
+          target: newest.merge_commit_sha,
+          bump,
+          prs: pending.map((p) => p.number),
+          actions: [
+            // The attempt first: a release GitHub keeps refusing is not asked for every round.
+            { do: "comment", on: newest.number, body: `${mark("release-try", { tag })}\n${TEXT.comment.releaseTry(tag)}` },
+            { do: "release", tag, target: newest.merge_commit_sha, body: TEXT.releaseNotes(tag, rel.latest, notes) },
+            ...pending.flatMap((p) => markReleased(p, tag)),
+          ],
+        })
         for (const p of pending) line(p, "released", B.releasing(tag))
       } else note(TEXT.record.release(tag, pending.map((p) => p.number)))
     }

@@ -24,7 +24,7 @@ import { actionsRef, logTail } from "../core/ci-log.mjs"
 import { ciRuns, isBaseCheck } from "../core/decide.mjs"
 import { cleanResult, orderId } from "../core/handoff.mjs"
 import { agentCooldown, budget } from "../core/ledger.mjs"
-import { activeClaims, believedReviews, branchFor, countSince, findMarks, isAfter, issueOfBranch, lastDecision, latestReview, mark, markAuthors, releaseClaim, reworkObsolete, rowOfBranch, takesIssue, trustedComments } from "../core/marks.mjs"
+import { activeClaims, believedReviews, branchFor, countSince, findMarks, isAfter, issueOfBranch, lastDecision, latestReview, mark, markAuthors, noClosing, releaseClaim, reworkObsolete, rowOfBranch, takesIssue, trustedComments } from "../core/marks.mjs"
 import { forbiddenHits, pathLevel, withPatches } from "../core/policy.mjs"
 import { BODY_CUT, buildExecutorPrompt, cut, fence, prBody } from "../core/prompts.mjs"
 import { parseSpec, specProgress } from "../core/spec.mjs"
@@ -674,7 +674,10 @@ function land(c, order, out, bundle, dir) {
   const subject = pull ? TEXT.reworkTitle(order.attempt, textOnly) : title
   const verify = config.issues?.on_merge === "verify"
   const ref = row ? CORE.pr.partOf(n, row, order.spec.rows) : verify ? CORE.pr.refs(n) : CORE.pr.fixes(n)
-  const message = [subject, "", pull ? `${ref} (PR #${c.prNo})` : ref, "", stripMarks(out.summary), "", TEXT.commitNote, ""].join("\n")
+  // Only the pipeline's own first line may close the issue, and only a single task's without verify.
+  const mayClose = !row && !verify
+  const own = (text) => (mayClose ? text : noClosing(text, n))
+  const message = [subject, "", pull ? `${ref} (PR #${c.prNo})` : ref, "", own(stripMarks(out.summary)), "", TEXT.commitNote, ""].join("\n")
   // A resolved conflict is one commit with two parents (the PR head and the base), so the
   // pull request contains the base and GitHub sees no conflict any more.
   const parents = order.shape === "conflict" ? [order.sha, baseSha] : [start]
@@ -694,7 +697,7 @@ function land(c, order, out, bundle, dir) {
   }
   const level = pathLevel(config.risk, withPatches(config.risk, files, diffOf))
   const draft = pull ? pull.draft : level === 3
-  const body = prBody(out, {
+  const body = own(prBody(out, {
     verify,
     issue: n,
     row,
@@ -707,7 +710,7 @@ function land(c, order, out, bundle, dir) {
     runUrl: c.runUrl,
     attempt: pull ? order.attempt : 0,
     draft,
-  })
+  }))
   const done = { level, draft, branch, head, files }
 
   if (pull) {

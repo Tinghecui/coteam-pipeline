@@ -208,7 +208,12 @@ export function issueOfBranch(ref, prefix) {
 
 // Does this text say that it closes issue n? ("Fixes #12", "closes #12", "Resolved #12": the
 // words GitHub itself acts on when the pull request is merged.)
-export const closesIssue = (text, n) => new RegExp(`\\b(?:fix(?:e[sd])?|close[sd]?|resolve[sd]?):?\\s+#${Number(n)}\\b`, "i").test(String(text || ""))
+const closingRe = (n, flags) => new RegExp(`\\b(?:fix(?:e[sd])?|close[sd]?|resolve[sd]?):?\\s+#${Number(n)}\\b`, flags)
+export const closesIssue = (text, n) => closingRe(n, "i").test(String(text || ""))
+// The same text, its closing keywords for issue n turned into "Refs #n": what the executor
+// wrote must not close an issue the pipeline keeps open (a spec issue's earlier rows, or one
+// that waits for an owner to verify it).
+export const noClosing = (text, n) => String(text ?? "").replace(closingRe(n, "gi"), `Refs #${Number(n)}`)
 
 // Is this open pull request ({ title, body, head: { ref } }) work on issue n? Either it sits on a
 // work branch named for the issue, or its title or body says it closes the issue: then

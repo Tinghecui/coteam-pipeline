@@ -605,3 +605,15 @@ test("release.tag: the round after a merge tags the newest merge commit and mark
   assert.deepEqual(short(h.calls), [])
   assert.ok(r3.notes.some((n) => /could not read the release tags/.test(n)))
 })
+
+test("issues.on_merge verify: a finished issue without the label is labelled, unless a person took the label off", async () => {
+  const config = cfg({ board: false, issues: { on_merge: "verify" } })
+  const finished = comment(`${mark("finished", { rows: 1, verify: true })}\nPR #40 was merged.`, "bot", ago(60))
+  const w = { issues: [issue(1)], comments: { 1: [comment(mark("row-done", { row: 0, pr: 40 }), "bot", ago(61)), finished] } }
+  let f = fakeIo(w, { config })
+  await run({ dry: false }, f.io)
+  assert.deepEqual(short(f.calls), ["POST issues/1/labels"])
+  f = fakeIo({ ...w, events: { 1: [{ event: "unlabeled", label: { name: "pipeline:verify" }, created_at: ago(5), actor: { login: "ann" } }] } }, { config })
+  await run({ dry: false }, f.io)
+  assert.deepEqual(short(f.calls), ["DISPATCH pipeline-fix.yml"])
+})

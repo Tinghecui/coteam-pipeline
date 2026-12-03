@@ -387,9 +387,10 @@ Everything here is off by default; with the defaults a round plans what `v0.5.x`
   content without changing names); re-reviewing every update (one model run per merge
   of anything into the base).
 - **`issues.on_merge: verify`**: single-task PRs say `Refs #N` (PR body and commit),
-  never a closing keyword. Where the plan would close the issue it adds `labels.verify`
-  (first, the idempotency step) and a `finished` mark with `verify: true`; the work label
-  stays. Issues carrying both labels are left out of the work list and shown in the board
+  never a closing keyword. Where the plan would close the issue it writes a `finished`
+  mark with `verify: true` and then adds `labels.verify`; the work label stays. A finished
+  issue without the label is labelled again unless the issue's events show a person took
+  the label off after the mark (then it is handed back). Issues carrying both labels are left out of the work list and shown in the board
   group "Merged, waiting for verification". The owner closes the issue, or removes the
   label to hand it back: a single task is then dispatched again (the merged PR is on record,
   as for a reopened issue); a spec issue whose rows are all merged waits for a new row.

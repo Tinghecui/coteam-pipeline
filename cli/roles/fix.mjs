@@ -670,13 +670,14 @@ function land(c, order, out, bundle, dir) {
   // the checks and the reviewer to look at the rewritten description.
   const textOnly = G(["rev-parse", `${start}^{tree}`]).trim() === tree
   const row = order.spec ? c.row : 0
-  const title = pull ? pull.title : titleOf(out, n)
-  const subject = pull ? TEXT.reworkTitle(order.attempt, textOnly) : title
   const verify = config.issues?.on_merge === "verify"
-  const ref = row ? CORE.pr.partOf(n, row, order.spec.rows) : verify ? CORE.pr.refs(n) : CORE.pr.fixes(n)
-  // Only the pipeline's own first line may close the issue, and only a single task's without verify.
+  // Only the pipeline's own first line may close the issue, and only a single task's without
+  // verify. The title too: a squash merge makes it the commit's subject on the base.
   const mayClose = !row && !verify
   const own = (text) => (mayClose ? text : noClosing(text, n))
+  const title = pull ? pull.title : own(titleOf(out, n))
+  const subject = pull ? TEXT.reworkTitle(order.attempt, textOnly) : title
+  const ref = row ? CORE.pr.partOf(n, row, order.spec.rows) : verify ? CORE.pr.refs(n) : CORE.pr.fixes(n)
   const message = [subject, "", pull ? `${ref} (PR #${c.prNo})` : ref, "", own(stripMarks(out.summary)), "", TEXT.commitNote, ""].join("\n")
   // A resolved conflict is one commit with two parents (the PR head and the base), so the
   // pull request contains the base and GitHub sees no conflict any more.

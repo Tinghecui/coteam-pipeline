@@ -1000,7 +1000,7 @@ test("issues.on_merge verify: the commit and the pull request refer to the issue
   w.config.issues = { on_merge: "verify" }
   w.agent = (cwd) => put(cwd, "src/list.js", "export const list = [1, 2, 3]\n")
   // the agent itself writes a closing keyword: it is turned into a reference
-  w.result = { ok: true, output: output({ summary: "Fixes #5 by keeping the last entry. Closes #7." }), usage, rc: 0 }
+  w.result = { ok: true, output: output({ summary: "Fix #5: keep the last entry\n\nFixes #5 by keeping the last entry. Closes #7." }), usage, rc: 0 }
   const res = await run({ issue: 5 }, w.io)
   assert.equal(res.outcome, "pr")
   const body = sh(w.root, "--git-dir", w.remote, "log", "-1", "--format=%b", "pipeline/5-list-loses-its-last-entry")
@@ -1008,4 +1008,6 @@ test("issues.on_merge verify: the commit and the pull request refer to the issue
   assert.doesNotMatch(body, /Fixes #5/)
   assert.match(w.created[0].body, /^Refs #5\n/)
   assert.match(body, /Refs #5 by keeping the last entry\. Closes #7\./)
+  assert.doesNotMatch(w.created[0].title, /Fix #5/)
+  assert.doesNotMatch(sh(w.root, "--git-dir", w.remote, "log", "-1", "--format=%s", "pipeline/5-list-loses-its-last-entry"), /Fix #5/)
 })

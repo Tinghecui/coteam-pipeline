@@ -554,6 +554,7 @@ export const PLAN_TEXT = {
     notMerged: (n, why) => `PR #${n} is approved but not merged yet: ${why}`,
     behindUnknown: (n) => `PR #${n} is approved, but whether it is behind the base branch could not be read; not merged this round`,
     releaseFailed: (tag, n) => `${tag} was asked for ${n} times and no such release exists: not asked again (a tag rule, or no Contents: write for the App?); make it by hand, or delete the "release-try" comments to try again`,
+    verifyUnknown: (n, label) => `#${n}: whether the "${label}" label was taken off by a person could not be read; left alone this round`,
     updatePending: (n) => `PR #${n}: bringing it up to date was asked for; waiting for the new commit`,
     updateFailed: (n, times) => `PR #${n}: bringing it up to date was asked for ${times} times and no new commit came; not asked again (GitHub refuses, for instance, when the base changed a workflow file and the App has no Workflows permission): update the branch by hand`,
     notCarried: (n, from, why) => `PR #${n}: the review of ${from} does not carry over (${why}); it is reviewed again`,

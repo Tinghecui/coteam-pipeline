@@ -18,7 +18,9 @@
 //
 //   state = {
 //     issues:    [{ number, title, body, labels: [name], state_reason, created_at, comments: [comment] }]
-//                open issues carrying labels.work (with labels.verify too: merged, waiting for an owner to verify)
+//                open issues carrying labels.work (with labels.verify too: merged, waiting for an owner to verify);
+//                verifyRemoved (issues.on_merge "verify", an issue with a `finished` verify mark but no
+//                labels.verify): when labels.verify was last taken off (ISO), null = never, false = unreadable
 //     prs:       [{ number, title, body, draft, node_id, labels: [name], head: { ref, sha },
 //                   mergeable: true | false | null, mergeable_state,
 //                   comments: [comment],
@@ -876,10 +878,11 @@ export function planTick(state, config, now = new Date()) {
 
   // ---- work issues ----
   // Every row merged: the issue is closed, or (issues.on_merge "verify") labelled for an owner
-  // to check and left open. The label first: it is what keeps this from being done twice.
+  // to check and left open. With verify the mark first: a label that then does not get on is
+  // put on next round (below), while a label an owner took off is never put back.
   const finish = (n, rows, done) =>
     verifyMode
-      ? { issue: n, rows, verify: true, actions: [{ do: "label", on: n, add: L.verify }, { do: "comment", on: n, body: `${mark("finished", { rows: rows.length, verify: true })}\n${TEXT.comment.toVerify(done, L.verify)}` }] }
+      ? { issue: n, rows, verify: true, actions: [{ do: "comment", on: n, body: `${mark("finished", { rows: rows.length, verify: true })}\n${TEXT.comment.toVerify(done, L.verify)}` }, { do: "label", on: n, add: L.verify }] }
       : { issue: n, rows, actions: [{ do: "closeIssue", issue: n, reason: "completed" }, { do: "comment", on: n, body: `${mark("finished", { rows: rows.length })}\n${done} ${TEXT.comment.closing}` }] }
   const fixCands = []
   for (const issue of [...issues].sort((a, b) => a.number - b.number)) {
@@ -898,6 +901,22 @@ export function planTick(state, config, now = new Date()) {
         shownAs("idle", B.dropped(entry.by))
         continue
       }
+    }
+    // issues.on_merge "verify": finished before and the label is not on. Taken off by an owner
+    // after the mark (handed back): work again. Otherwise it never got on: put it on.
+    const lastFinished = verifyMode ? findMarks("finished", cs).filter((k) => k.verify === true).pop() : null
+    const mergedSince = Boolean(lastFinished) && findMarks("row-done", cs).some((k) => isAfter(k, lastFinished))
+    const handedBack = Boolean(lastFinished) && !mergedSince && typeof issue.verifyRemoved === "string" && issue.verifyRemoved >= lastFinished.at
+    if (lastFinished && !mergedSince && !handedBack) {
+      if (issue.verifyRemoved === false) {
+        note(TEXT.note.verifyUnknown(n, L.verify))
+        shownAs("idle", B.verify(L.verify))
+      } else {
+        plan.labels.push({ on: n, add: L.verify, actions: [{ do: "label", on: n, add: L.verify }] })
+        shownAs("verify", B.verify(L.verify))
+      }
+      if (it) closeStale(it, TEXT.stale.issueNotNeeded(n))
+      continue
     }
     const spec = parseSpec(issue.body)
     if (spec.problems.length) {
@@ -940,9 +959,7 @@ export function planTick(state, config, now = new Date()) {
       }
       if (prog.done) {
         // Verified before and handed back without a new row: nothing to do, as for a reopened issue.
-        // A row merged after the last such mark (a new row, or a label that did not get on) is verified again.
-        const lastFinished = verifyMode ? findMarks("finished", cs).filter((k) => k.verify === true).pop() : null
-        const handedBack = Boolean(lastFinished) && !findMarks("row-done", cs).some((k) => isAfter(k, lastFinished))
+        // Handed back by an owner with nothing new merged: nothing to do until a row is added.
         if ((issue.state_reason === "reopened" || handedBack) && !prog.unmarked.length) note(TEXT.note.reopened(n))
         else plan.closeIssues.push(finish(n, prog.merged, TEXT.comment.finished(prog.merged)))
         shownAs(plan.closeIssues.some((c) => c.issue === n) ? "merging" : "idle", plan.closeIssues.some((c) => c.issue === n) ? B.finished : B.reopened)

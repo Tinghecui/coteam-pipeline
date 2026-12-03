@@ -88,7 +88,17 @@ export async function gather(io) {
   // ---- work issues ----
   const issues = []
   for (const i of (await gh.list(`issues?state=open&labels=${label(L.work)}&per_page=100`)).filter((x) => !x.pull_request)) {
-    issues.push({ number: i.number, title: i.title || "", body: i.body || "", labels: names(i.labels), state_reason: i.state_reason || null, created_at: i.created_at, comments: await comments(i.number) })
+    const issue = { number: i.number, title: i.title || "", body: i.body || "", labels: names(i.labels), state_reason: i.state_reason || null, created_at: i.created_at, comments: await comments(i.number) }
+    // issues.on_merge "verify": finished before, the label not on. Did a person take it off?
+    if (config.issues?.on_merge === "verify" && !issue.labels.includes(L.verify) && findMarks("finished", trustedComments(issue.comments, markAuthors)).some((k) => k.verify === true)) {
+      try {
+        const off = (await gh.list(`issues/${i.number}/events?per_page=100`)).filter((e) => e.event === "unlabeled" && e.label?.name === L.verify).pop()
+        issue.verifyRemoved = off?.created_at || null
+      } catch {
+        issue.verifyRemoved = false
+      }
+    }
+    issues.push(issue)
   }
 
   // ---- open PRs on the prefix, from this repository only ----

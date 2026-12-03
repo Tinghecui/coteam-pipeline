@@ -6,7 +6,9 @@
 // the run alone gives job null. Anything else (another CI, another host) -> null.
 export function actionsRef(url) {
   const m = /^https:\/\/github\.com\/([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+)\/actions\/runs\/(\d+)(?:\/attempts\/\d+)?(?:\/jobs?\/(\d+))?(?:[/?#]|$)/.exec(String(url || ""))
-  return m ? { repo: m[1], run: Number(m[2]), job: m[3] ? Number(m[3]) : null } : null
+  // The repository goes into an API path: no "." or ".." as an owner or a name.
+  if (!m || m[1].split("/").some((p) => /^\.+$/.test(p))) return null
+  return { repo: m[1], run: Number(m[2]), job: m[3] ? Number(m[3]) : null }
 }
 
 // The end of a job log, which is where a failure is reported: without the timestamps GitHub puts

@@ -14,7 +14,7 @@ project see nothing of your code or credentials.
 
 ## Status
 
-**The current release is `v0.4.0`. It is young.**
+**The current release is `v0.5.0`. It is young.**
 
 The engine (`cli/`), the reusable workflows and the templates have run end to end on a
 small public demonstration repository, with the real Claude Code CLI and the real GitHub
@@ -44,6 +44,13 @@ in the test suite so far.
 `v0.4.0` lets each role run the Codex CLI instead of Claude Code, for example Claude Code
 writing and Codex reviewing ([how](docs/install.md#use-codex-as-the-executor-or-the-reviewer)),
 with each CLI's quota tracked on its own and a switch that refuses one CLI on both sides.
+
+`v0.5.0` fits repositories with their own ways: checks that follow the base branch are
+waited for instead of sent back, the executor gets the log of a failed CI job (also from
+another repository that reports back), risk rules can look at what a diff touches, an
+executor may add files where it may not edit, Codex can run on a ChatGPT sign-in or through
+another endpoint, and each role's agent job can run somewhere else. None of it has run on a
+real repository yet.
 
 What has not been verified: a codebase of real size, or any stack but a small Node
 project; a repository owned by an organisation; answers by people who are not owners and

@@ -337,6 +337,33 @@ that `stack.check` passed, and the usage figures.
   the tick holds new work and reworks on the executor's CLI's cooldown, reviews on the
   reviewer's.
 
+## Fit for a repository with its own ways (added in `v0.5.0`)
+
+Found by putting the engine on a repository whose CI runs in a mirror and reports back as
+commit statuses, and whose risky code sits inside large files. All of it is configuration;
+nothing names that repository.
+
+- **`ci.base_checks`**: exact names of checks or statuses that follow the base branch (a
+  gate red on every PR while the base is red). `failedCheck` (plan) and the executor's
+  feedback skip them; `mergeable` still waits for them and says so (`baseCheckFailed`).
+- **Job logs in the rework feedback** (`cli/core/ci-log.mjs`): a check run's `details_url`
+  or a status's `target_url` that is a GitHub Actions run or job, of any repository, is read
+  with the bot's token (`gh.text`); the end of each failed job's log, cut at the last error,
+  at most three jobs. A log that cannot be read leaves the link and a line saying so.
+- **Diff rules** (`cli/core/policy.mjs`): an entry of `risk.levelN` may be
+  `{ paths, diff_matches, why }`. `withPatches` asks for the diff of the files such a rule
+  covers (review prepare: of the merge it measured; executor publish: base..head); a diff
+  that cannot be read is a hit. Forbidden paths stay globs only.
+- **`risk.forbidden_except_new`**: files with status `A` under it are not forbidden hits.
+  Never under `ALWAYS_FORBIDDEN`. `treeProblem` and `land` read `--name-status`.
+- **Codex credentials** (`cli/io/codex.mjs`): `CODEX_AUTH_JSON` / `CODEX_CONFIG_TOML` are
+  written by `prepare` to `files.home` (0600, under the work dir, removed by `runAgent` when
+  the CLI exits) and dropped from the CLI's environment (`dropEnv`); `CODEX_HOME` points
+  there. `OPENAI_BASE_URL` becomes `-c openai_base_url=...` (the CLI ignores the variable).
+- **Runners per role**: the callers pass `vars.PIPELINE_EXECUTOR_RUNS_ON ||
+  vars.PIPELINE_AGENT_RUNS_ON` (reviewer likewise). The doctor validates each and asks for a
+  CLI's secret unless every role that runs it is on a machine of the team's own.
+
 ## Roles and io (added after the core landed)
 
 Every role is `cli/roles/<name>.mjs` exporting `async function run(opts, io) -> {ok, ...}`

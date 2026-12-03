@@ -7,7 +7,7 @@ test("actionsRef: a link to an Actions run or job, of any repository; anything e
   assert.deepEqual(actionsRef("https://github.com/o/r.js/actions/runs/7/job/9"), { repo: "o/r.js", run: 7, job: 9 })
   assert.deepEqual(actionsRef("https://github.com/o/r/actions/runs/7/attempts/2"), { repo: "o/r", run: 7, job: null })
   assert.deepEqual(actionsRef("https://github.com/o/r/actions/runs/7/job/9?pr=3#step:4:1"), { repo: "o/r", run: 7, job: 9 })
-  for (const u of ["", null, "https://ci.example.invalid/o/r/actions/runs/7", "https://github.com/o/r/pull/3", "https://github.com/o/r/actions/runs/7x", "http://github.com/o/r/actions/runs/7"]) assert.equal(actionsRef(u), null, String(u))
+  for (const u of ["", null, "https://ci.example.invalid/o/r/actions/runs/7", "https://github.com/o/r/pull/3", "https://github.com/o/r/actions/runs/7x", "http://github.com/o/r/actions/runs/7", "https://github.com/../../actions/runs/7", "https://github.com/o/../actions/runs/7"]) assert.equal(actionsRef(u), null, String(u))
 })
 
 test("logTail: the lines up to the last error, without timestamps and colours, cut from the front", () => {

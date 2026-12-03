@@ -1,12 +1,12 @@
 import assert from "node:assert/strict"
-import { chmodSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs"
+import { chmodSync, existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { test } from "node:test"
 import { fileURLToPath } from "node:url"
 import { agentEnv, runAgent } from "../cli/io/agent.mjs"
 import { AGENT_NAMES, AGENTS } from "../cli/io/agents.mjs"
-import { CODEX, codexArgs, codexResetsAt, codexResult, SANDBOX_MARK, sandboxWorks, strictSchema, stripNulls } from "../cli/io/codex.mjs"
+import { CODEX, codexArgs, codexResetsAt, codexResult, hasCodexCredential, SANDBOX_MARK, sandboxWorks, strictSchema, stripNulls } from "../cli/io/codex.mjs"
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url))
 const schemaOf = (name) => JSON.parse(readFileSync(join(ROOT, "prompts", `${name}.schema.json`), "utf8"))
@@ -156,6 +156,45 @@ test("runAgent with Codex: schema written for it, prompt on stdin, its answer re
   const env = readFileSync(join(dir, "env"), "utf8")
   assert.match(env, /^CODEX_API_KEY=sk-o$/m)
   assert.doesNotMatch(env, /ANTHROPIC_API_KEY|GITHUB_TOKEN/)
+})
+
+test("runAgent with Codex: a login or a config given as secrets is a CODEX_HOME of the run's own, gone afterwards; a base URL is a setting", { skip: process.platform === "win32" }, async () => {
+  const dir = mkdtempSync(join(tmpdir(), "codex-test-"))
+  const bin = join(dir, "codex")
+  // records its arguments, environment, and what its CODEX_HOME holds while it runs
+  writeFileSync(
+    bin,
+    [
+      "#!/bin/sh",
+      `echo "$@" > "${dir}/args"`,
+      `env > "${dir}/env"`,
+      `ls -l "$CODEX_HOME" > "${dir}/home"`,
+      `cat "$CODEX_HOME/auth.json" "$CODEX_HOME/config.toml" > "${dir}/files"`,
+      "cat > /dev/null",
+      'while [ $# -gt 0 ]; do case "$1" in --output-last-message) shift; out="$1" ;; esac; shift; done',
+      `printf '{"verdict":"approve"}' > "$out"`,
+      `echo '{"type":"turn.completed","usage":{"input_tokens":1,"cached_input_tokens":0,"output_tokens":1}}'`,
+      "",
+    ].join("\n"),
+  )
+  chmodSync(bin, 0o755)
+  const work = join(dir, "work")
+  const env = { PATH: process.env.PATH, CODEX_AUTH_JSON: '{"tokens":"LOGIN"}', CODEX_CONFIG_TOML: 'model_provider = "mine"', OPENAI_BASE_URL: "https://relay.example.invalid/v1" }
+  const res = await runAgent(CODEX, { tag: "executor", prompt: "Do it.", cwd: dir, minutes: 1, tools: "all" }, { env, workDir: work, bin })
+  assert.equal(res.ok, true, res.note)
+  const seen = readFileSync(join(dir, "env"), "utf8")
+  assert.match(seen, new RegExp(`^CODEX_HOME=${join(work, "executor.home")}$`, "m"))
+  // the secrets themselves are not in the CLI's environment
+  assert.doesNotMatch(seen, /CODEX_AUTH_JSON|CODEX_CONFIG_TOML|LOGIN/)
+  assert.equal(readFileSync(join(dir, "files"), "utf8"), '{"tokens":"LOGIN"}model_provider = "mine"')
+  assert.match(readFileSync(join(dir, "home"), "utf8"), /^-rw------- .* auth\.json$/m)
+  assert.ok(!existsSync(join(work, "executor.home")), "removed when the run ends")
+  assert.match(readFileSync(join(dir, "args"), "utf8"), / -c openai_base_url="https:\/\/relay\.example\.invalid\/v1" /)
+  // without them: no CODEX_HOME of ours, no setting; something that is not a URL is ignored
+  assert.deepEqual(CODEX.credentialEnv({ OPENAI_API_KEY: "k" }, { home: "/x" }), { CODEX_API_KEY: "k" })
+  assert.ok(!codexArgs({ tools: "all", files, env: { OPENAI_BASE_URL: "relay; rm -rf" } }).includes("-c"))
+  assert.equal(hasCodexCredential({ CODEX_AUTH_JSON: "{}" }), true)
+  assert.equal(hasCodexCredential({ CODEX_AUTH_JSON: " " }), false)
 })
 
 test("the reviewer's sandbox: used where it starts; where it cannot (Linux without user namespaces), Codex runs without it", () => {

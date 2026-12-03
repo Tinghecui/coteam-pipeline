@@ -4,13 +4,26 @@
 //
 // Codex reports tokens, not money: its runs count with `usd: 0`. limits.daily_runs and
 // limits.issue_max_runs are what hold it back (the doctor says so when it is used).
+import { join } from "node:path"
 import { unavailableFromText } from "../core/ledger.mjs"
 import { parseLines } from "./agent.mjs"
 
 export const CODEX_BIN = "codex"
 // Its credential and settings: OPENAI_API_KEY / CODEX_API_KEY, CODEX_HOME (where a login is kept).
 const MODEL_ENV = /^(OPENAI_|CODEX_)/
-export const hasCodexCredential = (env) => Boolean(env?.OPENAI_API_KEY || env?.CODEX_API_KEY)
+// Given as secrets, used here and not passed on to the CLI (and so to the code it runs) as
+// variables: CODEX_AUTH_JSON, the auth.json of a `codex login` (a ChatGPT sign-in);
+// CODEX_CONFIG_TOML, a config.toml (a provider of your own: base URL, the variable of its key).
+// Either one is written to a CODEX_HOME of the run's own, outside the checkout, removed afterwards.
+export const HOME_FILES = { CODEX_AUTH_JSON: "auth.json", CODEX_CONFIG_TOML: "config.toml" }
+const homeFiles = (env) => Object.entries(HOME_FILES).filter(([k]) => String(env?.[k] || "").trim())
+export const hasCodexCredential = (env) => Boolean(env?.OPENAI_API_KEY || env?.CODEX_API_KEY || homeFiles(env).length)
+// OPENAI_BASE_URL: an endpoint that speaks OpenAI's API in place of api.openai.com (a gateway or
+// relay). The CLI does not read that variable; it is given as the openai_base_url setting.
+const baseUrlOf = (env) => {
+  const u = String(env?.OPENAI_BASE_URL || "").trim()
+  return /^https?:\/\/\S+$/i.test(u) ? u : ""
+}
 
 // ---------- command line ----------
 
@@ -31,10 +44,13 @@ const TOOLS = {
 // Arguments after the binary name; "-" = the prompt comes on stdin.
 // files.schema: where the schema has been written (prepare below); files.last: where Codex writes its final answer.
 // sandbox: false = Codex's sandbox cannot start on this machine (see sandboxWorks).
-export function codexArgs({ model = "", schema = null, tools, files, sandbox = true }) {
+// env: the caller's environment (OPENAI_BASE_URL).
+export function codexArgs({ model = "", schema = null, tools, files, sandbox = true, env = {} }) {
   const t = TOOLS[tools]?.(sandbox)
   if (!t) throw new Error(`run codex: tools must be "all" or "readonly", got ${JSON.stringify(tools ?? null)}`)
   const args = ["exec", "--json", "--ephemeral", "--skip-git-repo-check", "--color", "never", ...t]
+  // A TOML string: JSON's quoting of a URL is valid TOML.
+  if (baseUrlOf(env)) args.push("-c", `openai_base_url=${JSON.stringify(baseUrlOf(env))}`)
   if (model) args.push("--model", String(model))
   if (schema) args.push("--output-schema", files.schema)
   args.push("--output-last-message", files.last, "-")
@@ -185,10 +201,18 @@ export const CODEX = {
   keepEnv: MODEL_ENV,
   fixedEnv: {},
   // `codex exec` with an API key reads CODEX_API_KEY; the secret is called OPENAI_API_KEY.
-  credentialEnv: (env) => (!env?.CODEX_API_KEY && env?.OPENAI_API_KEY ? { CODEX_API_KEY: String(env.OPENAI_API_KEY) } : {}),
+  // With a login or a config of its own, CODEX_HOME points at the run's own directory.
+  credentialEnv: (env, files) => ({
+    ...(!env?.CODEX_API_KEY && env?.OPENAI_API_KEY ? { CODEX_API_KEY: String(env.OPENAI_API_KEY) } : {}),
+    ...(homeFiles(env).length ? { CODEX_HOME: files.home } : {}),
+  }),
+  dropEnv: Object.keys(HOME_FILES),
   scratch: [],
   hasCredential: hasCodexCredential,
-  prepare: ({ files, schema }) => (schema ? { [files.schema]: JSON.stringify(strictSchema(typeof schema === "string" ? JSON.parse(schema) : schema)) } : {}),
+  prepare: ({ files, schema, env }) => ({
+    ...(schema ? { [files.schema]: JSON.stringify(strictSchema(typeof schema === "string" ? JSON.parse(schema) : schema)) } : {}),
+    ...Object.fromEntries(homeFiles(env).map(([k, name]) => [join(files.home, name), String(env[k])])),
+  }),
   args: (o) => codexArgs(o),
   result: (raw, o) => codexResult(raw, o),
 }

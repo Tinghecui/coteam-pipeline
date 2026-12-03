@@ -88,10 +88,10 @@ test("the dispatcher never receives the model key", () => {
 test("the reusable workflows declare the secrets they use and nothing else", () => {
   for (const f of REUSABLE) {
     const used = [...new Set([...code(f.text).matchAll(/\$\{\{\s*secrets\.(\w+)\s*\}\}/g)].map((m) => m[1]))].sort()
-    assert.deepEqual(used, f.name === "tick" ? ["PIPELINE_APP_KEY"] : ["ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN", "CODEX_AUTH_JSON", "CODEX_CONFIG_TOML", "OPENAI_API_KEY", "OPENAI_BASE_URL", "PIPELINE_APP_KEY"], f.path)
+    assert.deepEqual(used, f.name === "tick" ? ["PIPELINE_APP_KEY"] : ["ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN", "CODEX_CONFIG_TOML", "OPENAI_API_KEY", "OPENAI_BASE_URL", "PIPELINE_APP_KEY"], f.path)
     // The bot's key is required; a model credential is not (a self-hosted runner can use its own CLI's login).
     for (const s of used) assert.match(code(f.text), new RegExp(`^      ${s}:\\n(?:        description: .*\\n)?        required: ${s === "PIPELINE_APP_KEY"}$`, "m"), `${f.path} ${s}`)
-    if (f.name !== "tick") for (const s of ["ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN", "OPENAI_API_KEY", "CODEX_AUTH_JSON", "CODEX_CONFIG_TOML", "OPENAI_BASE_URL"]) for (const j of jobsOf(f.text)) assert.equal(code(j.text).includes(`secrets.${s}`), j.id === "agent", `${f.path} ${j.id} ${s}`)
+    if (f.name !== "tick") for (const s of ["ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN", "OPENAI_API_KEY", "CODEX_CONFIG_TOML", "OPENAI_BASE_URL"]) for (const j of jobsOf(f.text)) assert.equal(code(j.text).includes(`secrets.${s}`), j.id === "agent", `${f.path} ${j.id} ${s}`)
     // The workflow's own token goes to one step only: the agent's, which fetches the code with it.
     assert.ok(!/GITHUB_TOKEN/.test(code(f.text)), f.path)
     assert.deepEqual(code(f.text).match(/.*github\.token.*/g) || [], f.name === "tick" ? [] : ["          PIPELINE_TOKEN: ${{ github.token }}"], f.path)
@@ -482,6 +482,6 @@ test("a self-hosted agent's job: the pinned CLI is installed on GitHub's machine
     const role = f.reusable === "fix" ? "EXECUTOR" : "REVIEWER"
     assert.match(code(f.text), new RegExp(`^ {6}agent_runs_on: \\$\\{\\{ vars\\.PIPELINE_${role}_RUNS_ON \\|\\| vars\\.PIPELINE_AGENT_RUNS_ON \\}\\}$`, "m"), f.path)
     assert.match(code(f.text), /^ {6}CLAUDE_CODE_OAUTH_TOKEN: \$\{\{ secrets\.CLAUDE_CODE_OAUTH_TOKEN \}\}$/m, f.path)
-    for (const n of ["OPENAI_API_KEY", "CODEX_AUTH_JSON", "CODEX_CONFIG_TOML", "OPENAI_BASE_URL"]) assert.match(code(f.text), new RegExp(`^ {6}${n}: \\$\\{\\{ secrets\\.${n} \\}\\}$`, "m"), `${f.path} ${n}`)
+    for (const n of ["OPENAI_API_KEY", "CODEX_CONFIG_TOML", "OPENAI_BASE_URL"]) assert.match(code(f.text), new RegExp(`^ {6}${n}: \\$\\{\\{ secrets\\.${n} \\}\\}$`, "m"), `${f.path} ${n}`)
   }
 })

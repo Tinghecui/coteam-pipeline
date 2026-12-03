@@ -274,7 +274,7 @@ function collectFeedback(c, pre, mergedBase) {
   try {
     const runs = ciRuns(gh.get(`commits/${c.sha}/check-runs?per_page=100`)?.check_runs, config.status_context).filter((r) => ["failure", "timed_out"].includes(r.conclusion) && !isBaseCheck(config, r.name))
     const statuses = (gh.get(`commits/${c.sha}/status`)?.statuses || []).filter((s) => ["failure", "error"].includes(s.state) && s.context !== config.status_context && !isBaseCheck(config, s.context))
-    const logs = jobLogs(gh)
+    const logs = jobLogs(gh, config)
     const lines = [
       ...runs.slice(0, 6).map((r) => `${TEXT.fb.check(r.name, r.conclusion)}\n\n${[cut([r.output?.title, r.output?.summary, r.details_url].filter(Boolean).join("\n\n"), 3000), logs(r.details_url)].filter(Boolean).join("\n\n")}`),
       ...statuses.slice(0, 6).map((s) => `${TEXT.fb.check(s.context, s.state)}\n\n${[s.description, s.target_url, logs(s.target_url)].filter(Boolean).join("\n\n")}`),
@@ -291,13 +291,16 @@ function collectFeedback(c, pre, mergedBase) {
 // The end of the log of the failed GitHub Actions jobs a check links to, as a fenced block for
 // the feedback; "" when the link is not to an Actions run, and a line saying so when the log
 // cannot be read (another repository the bot's token does not reach, logs already expired).
-// At most LOG_JOBS logs in one feedback: each is a few thousand characters.
+// At most LOG_JOBS logs in one feedback: each is a few thousand characters. Only this
+// repository's logs and those of ci.log_repos: whoever can set a commit status could otherwise
+// put any public log, with words of their choosing, in front of the agent.
 const LOG_JOBS = 3
-function jobLogs(gh) {
+function jobLogs(gh, config) {
   const seen = new Set()
+  const trusted = new Set([gh.repo, ...(config.ci?.log_repos || [])].map((r) => String(r || "").toLowerCase()))
   return (url) => {
     const ref = actionsRef(url)
-    if (!ref) return ""
+    if (!ref || !trusted.has(ref.repo.toLowerCase())) return ""
     try {
       const jobs = ref.job
         ? [ref.job]

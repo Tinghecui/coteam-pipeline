@@ -565,7 +565,7 @@ test("rework feedback: the end of the log of a failed Actions job, of this repos
     { context: "gate", state: "failure", target_url: "https://github.com/acme/mirror/actions/runs/31" },
     { context: "elsewhere", state: "error", target_url: "https://ci.example.invalid/build/5" },
   ]
-  w.config.ci = { base_checks: ["gate"] }
+  w.config.ci = { base_checks: ["gate"], log_repos: ["acme/mirror"] }
   w.jobs = { "acme/mirror#30": [{ id: 40, conclusion: "success" }, { id: 41, conclusion: "failure" }], "acme/mirror#31": [{ id: 50, conclusion: "failure" }] }
   w.jobLogs = {
     "o/r#8": ["setup", "\x1b[31mFAIL\x1b[0m list.test.js: OWN-LOG", "##[error]Process completed with exit code 1.", "Post job cleanup.", "CLEANUP-NOISE"].map(stamp).join("\r\n"),
@@ -580,9 +580,21 @@ test("rework feedback: the end of the log of a failed Actions job, of this repos
   assert.ok(!/CLEANUP-NOISE|GATE-LOG|2026-11-15T10/.test(p))
   assert.match(p, /### elsewhere: error\n\nhttps:\/\/ci\.example\.invalid\/build\/5\n/)
 
+  // a repository not in ci.log_repos: its log is not read, the link stays
+  const other = world()
+  withPr(other)
+  other.statuses = [w.statuses[0]]
+  other.jobs = w.jobs
+  other.jobLogs = w.jobLogs
+  other.agent = w.agent
+  await run({ issue: 5, pr: 50 }, other.io)
+  assert.ok(!/MIRROR-LOG|could not be read/.test(other.prompts[0].prompt))
+  assert.match(other.prompts[0].prompt, /actions\/runs\/30/)
+
   // a log that cannot be read: the link stays, and the feedback says so
   const denied = world()
   withPr(denied)
+  denied.config.ci = { base_checks: [], log_repos: ["ACME/mirror"] }
   denied.statuses = [w.statuses[0]]
   denied.jobs = w.jobs
   denied.agent = w.agent

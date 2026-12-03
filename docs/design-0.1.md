@@ -347,8 +347,8 @@ nothing names that repository.
   gate red on every PR while the base is red). `failedCheck` (plan) and the executor's
   feedback skip them; `mergeable` still waits for them and says so (`baseCheckFailed`).
 - **Job logs in the rework feedback** (`cli/core/ci-log.mjs`): a check run's `details_url`
-  or a status's `target_url` that is a GitHub Actions run or job, of any repository, is read
-  with the bot's token (`gh.text`); the end of each failed job's log, cut at the last error,
+  or a status's `target_url` that is a GitHub Actions run or job, of this repository or of one
+  in `ci.log_repos`, is read with the bot's token (`gh.text`); the end of each failed job's log, cut at the last error,
   at most three jobs. A log that cannot be read leaves the link and a line saying so.
 - **Diff rules** (`cli/core/policy.mjs`): an entry of `risk.levelN` may be
   `{ paths, diff_matches, why }`. `withPatches` asks for the diff of the files such a rule
@@ -356,10 +356,11 @@ nothing names that repository.
   that cannot be read is a hit. Forbidden paths stay globs only.
 - **`risk.forbidden_except_new`**: files with status `A` under it are not forbidden hits.
   Never under `ALWAYS_FORBIDDEN`. `treeProblem` and `land` read `--name-status`.
-- **Codex credentials** (`cli/io/codex.mjs`): `CODEX_AUTH_JSON` / `CODEX_CONFIG_TOML` are
-  written by `prepare` to `files.home` (0600, under the work dir, removed by `runAgent` when
-  the CLI exits) and dropped from the CLI's environment (`dropEnv`); `CODEX_HOME` points
-  there. `OPENAI_BASE_URL` becomes `-c openai_base_url=...` (the CLI ignores the variable).
+- **Codex settings** (`cli/io/codex.mjs`): `CODEX_CONFIG_TOML` is written by `prepare` to
+  `files.home` (0600, under the work dir, removed by `runAgent` when the CLI exits) and
+  dropped from the CLI's environment (`dropEnv`); `CODEX_HOME` points there. It is not a
+  credential. A ChatGPT login as a secret was tried and left out: its refresh token is
+  single-use, and every run would start from the same stored copy. `OPENAI_BASE_URL` becomes `-c openai_base_url=...` (the CLI ignores the variable).
 - **Runners per role**: the callers pass `vars.PIPELINE_EXECUTOR_RUNS_ON ||
   vars.PIPELINE_AGENT_RUNS_ON` (reviewer likewise). The doctor validates each and asks for a
   CLI's secret unless every role that runs it is on a machine of the team's own.

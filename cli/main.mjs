@@ -266,7 +266,8 @@ async function doctor({ fix, runner, tryAgent, cli = "" }, { env, cwd, out }) {
   return res?.ok ? 0 : 1
 }
 
-const forbiddenMatcher = (risk) => (path) => forbiddenHits(risk, [path]).length > 0
+// A row may name a file it creates: a path under risk.forbidden_except_new is taken as a new one.
+const forbiddenMatcher = (risk) => (path) => forbiddenHits(risk, [{ path, status: "A" }]).length > 0
 
 // The config in the working tree (not the base branch): good enough to check a draft against.
 function localConfig(cwd) {

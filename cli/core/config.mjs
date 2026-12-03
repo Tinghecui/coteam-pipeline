@@ -35,7 +35,9 @@ export const DEFAULTS = deepFreeze({
   // base_checks: checks and commit statuses that tell how the base branch is doing, not the
   // pull request (a gate that goes red on every open PR when the base is red). A merge still
   // waits for them to be green; their failing is never sent back to the executor.
-  ci: { base_checks: [] },
+  // log_repos: other repositories ("owner/name") whose GitHub Actions logs a failed check may
+  // link to and the executor is shown. This repository's own are always read.
+  ci: { base_checks: [], log_repos: [] },
   merge: { method: "squash", auto_max_level: 0, default_after_hours: 0 },
   limits: {
     max_parallel: 2,
@@ -120,7 +122,7 @@ const SCHEMA = {
   models: { executor: text, reviewer: text },
   review: { independent: yesNo },
   risk: { forbidden: list, forbidden_except_new: list, level3: riskList, level2: riskList, level1: riskList },
-  ci: { base_checks: list },
+  ci: { base_checks: list, log_repos: (v) => list(v) || (v.every((x) => /^[\w.-]+\/[\w.-]+$/.test(x)) ? "" : "must be a list of owner/name") },
   merge: {
     method: oneOf("squash", "merge", "rebase"),
     // Level 3 is released by an owner and nobody else, so it can never be in the automatic range.

@@ -30,12 +30,12 @@ export const SECRETS = ["PIPELINE_APP_KEY"]
 // The agent's credential: one of these, or (when the agent's job runs on a machine of the
 // team's own) that machine's own login.
 export const MODEL_SECRETS = ["ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN"]
-// The Codex CLI's (agents.executor or agents.reviewer: codex): an API key, a ChatGPT sign-in,
-// or a config of its own (cli/io/codex.mjs). CODEX_SETTINGS are not credentials, only passed on.
-export const CODEX_SECRETS = ["OPENAI_API_KEY", "CODEX_AUTH_JSON", "CODEX_CONFIG_TOML"]
-export const CODEX_SETTINGS = ["OPENAI_BASE_URL"]
+// The Codex CLI's (agents.executor or agents.reviewer: codex). CODEX_SETTINGS are not
+// credentials, only passed on (cli/io/codex.mjs).
+export const CODEX_SECRETS = ["OPENAI_API_KEY"]
+export const CODEX_SETTINGS = ["CODEX_CONFIG_TOML", "OPENAI_BASE_URL"]
 // The release whose callers first passed a secret: an older caller does not pass it.
-const SINCE = { OPENAI_API_KEY: "v0.4.0", CODEX_AUTH_JSON: "v0.5.0", CODEX_CONFIG_TOML: "v0.5.0", OPENAI_BASE_URL: "v0.5.0" }
+const SINCE = { OPENAI_API_KEY: "v0.4.0", CODEX_CONFIG_TOML: "v0.5.0", OPENAI_BASE_URL: "v0.5.0" }
 export const VARIABLES = ["PIPELINE_APP_ID"]
 export const BOT_VARIABLE = "PIPELINE_BOT"
 export const RUNS_ON_VARIABLE = "PIPELINE_AGENT_RUNS_ON"
@@ -133,10 +133,10 @@ export const TEXT = {
     notPassed: (file, name) => `the secret ${name} is set but ${file} does not pass it to the engine (a caller from before ${SINCE[name] || "v0.3.0"})`,
     notPassedHint: (file) => `Copy the secrets: block from templates/workflows/${file}.`,
     codexOk: (names) => `the Codex CLI's credential: ${names.join(" and ")}`,
-    codexMachine: (where) => `no Codex secret (OPENAI_API_KEY, CODEX_AUTH_JSON or CODEX_CONFIG_TOML): the agent's job runs on ${where} and uses the login of that machine's own Codex CLI`,
+    codexMachine: (where) => `no OPENAI_API_KEY: the agent's job runs on ${where} and uses the login of that machine's own Codex CLI`,
     codexMachineHint: "Check that machine with the doctor's --runner mode and --cli codex, run there as the runner's user.",
-    codexMissing: (roles) => `the ${roles} runs the Codex CLI, which has no credential: none of OPENAI_API_KEY, CODEX_AUTH_JSON, CODEX_CONFIG_TOML is set, and the agent's job runs on GitHub's machines`,
-    codexMissingHint: (repo) => [`An API key: gh secret set OPENAI_API_KEY --repo ${repo}`, `Or a ChatGPT sign-in made for the pipeline: gh secret set CODEX_AUTH_JSON --repo ${repo} < auth.json (docs/install.md, "Use Codex")`],
+    codexMissing: (roles) => `the ${roles} runs the Codex CLI, which has no credential: OPENAI_API_KEY is not set, and the agent's job runs on GitHub's machines`,
+    codexMissingHint: (repo) => [`gh secret set OPENAI_API_KEY --repo ${repo}`, "A ChatGPT plan works only on a machine of your own whose Codex is logged in (docs/install.md, \"Use Codex\")."],
   },
   agents: {
     which: (e, r) => (e === r ? `the executor and the reviewer both run ${e}` : `the executor runs ${e}, the reviewer ${r}`),

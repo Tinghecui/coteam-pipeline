@@ -97,7 +97,7 @@ gh variable set PIPELINE_BOT --repo ORG/REPO --body "acme-pipeline[bot]"   # opt
 | `ANTHROPIC_API_KEY` | secret | Your Anthropic API key. It is the only credential the agent is given. Set a spend limit on it in the Anthropic console as a second brake. |
 | `CLAUDE_CODE_OAUTH_TOKEN` | secret, instead of the key | A Claude subscription token, made with `claude setup-token`. Used when there is no `ANTHROPIC_API_KEY`. See [Use a Claude subscription](#use-a-claude-subscription-instead-of-an-api-key). |
 | `OPENAI_API_KEY` | secret, for Codex | Your OpenAI API key, when the config has the Codex CLI write or review (`agents:`). Given only to Codex. See [Use Codex](#use-codex-as-the-executor-or-the-reviewer). |
-| `CODEX_AUTH_JSON`, `CODEX_CONFIG_TOML`, `OPENAI_BASE_URL` | secrets, for Codex, optional | A ChatGPT sign-in in place of the API key, a Codex config of your own, another endpoint. See [Use Codex](#use-codex-as-the-executor-or-the-reviewer). |
+| `CODEX_CONFIG_TOML`, `OPENAI_BASE_URL` | secrets, for Codex, optional | A Codex config of your own, another endpoint. See [Use Codex](#use-codex-as-the-executor-or-the-reviewer). |
 | `PIPELINE_APP_ID` | variable | The App ID from step 1. |
 | `PIPELINE_AGENT_RUNS_ON` | variable, optional | Where the agent's job runs. Empty or unset: GitHub's machines. See [Run the agent on your own machine](#run-the-agent-on-your-own-machine). |
 | `PIPELINE_EXECUTOR_RUNS_ON`, `PIPELINE_REVIEWER_RUNS_ON` | variables, optional | The same for one role only; each wins over `PIPELINE_AGENT_RUNS_ON`. |
@@ -398,24 +398,19 @@ agents:
   one. On a machine of your own, log that machine's Codex in (`codex login`) instead, and
   check it with `doctor --runner --cli codex --try`; its own `~/.codex/config.toml` is used,
   so a provider set there keeps working.
-- **Other ways in** (all secrets, all optional, given to Codex only):
-  - `CODEX_AUTH_JSON`: the `auth.json` of a `codex login`, to run on a ChatGPT plan instead
-    of an API key. Make a login for the pipeline alone (`CODEX_HOME=$(mktemp -d) codex login`,
-    then `gh secret set CODEX_AUTH_JSON --repo ORG/REPO < "$CODEX_HOME/auth.json"`), not a
-    copy of the one you work with: the CLI renews its tokens as it runs, and runs that share
-    one login can sign each other, and you, out. Every run starts from the stored copy; when
-    it stops working, log in again and store the new one.
-  - `CODEX_CONFIG_TOML`: a whole `config.toml`, for a model provider of your own. The key
-    the provider reads must be in `OPENAI_API_KEY` or `CODEX_API_KEY`: no other variable
-    reaches the CLI.
+- **Other settings** (secrets, optional, given to Codex only; the key stays `OPENAI_API_KEY`):
   - `OPENAI_BASE_URL`: an endpoint that speaks OpenAI's API in place of `api.openai.com` (a
     gateway or relay), with `OPENAI_API_KEY` as its key. Codex itself does not read that
     variable; the engine gives it as the `openai_base_url` setting.
-
-  The two files are written to a directory of the run's own, outside the checkout, readable
-  by the runner's user only, and removed when the CLI exits. On a machine of your own they
-  take the place of that machine's `~/.codex` for the run. The CLI (and what the executor
-  runs) can read them while it runs, as it can read an API key.
+  - `CODEX_CONFIG_TOML`: a whole `config.toml`, for a model provider of your own. The key
+    the provider reads must be in `OPENAI_API_KEY` or `CODEX_API_KEY`: no other variable
+    reaches the CLI. It is written to a directory of the run's own, outside the checkout,
+    readable by the runner's user only, and removed when the CLI exits. On a machine of your
+    own it takes the place of that machine's `~/.codex` for the run, login included.
+- **A ChatGPT plan** instead of an API key works on a machine of your own only: log its Codex
+  in there. A login cannot be handed to GitHub's machines as a secret: its refresh token works
+  once, so the first run that renews it would leave every later run, which starts from the
+  same stored copy, signed out.
 - **Models**: `models.reviewer` (or `.executor`) names a Codex model, or `""` for its
   default. A preset's Claude model is not carried over to a role you move to Codex.
 - **Cost**: Codex reports tokens, not dollars. Its runs are recorded at $0, so
@@ -427,7 +422,7 @@ agents:
   reviews and not new work.
 - **Upgrading from `v0.3.0`**: copy the `OPENAI_API_KEY:` line of the `secrets:` block of
   `templates/workflows/pipeline-fix.yml` and `pipeline-review.yml` into yours (from
-  `v0.4.0`: the `CODEX_AUTH_JSON:`, `CODEX_CONFIG_TOML:` and `OPENAI_BASE_URL:` lines, if you
+  `v0.4.0`: the `CODEX_CONFIG_TOML:` and `OPENAI_BASE_URL:` lines, if you
   use them); the doctor says when one is missing. GitHub's machines install the Codex version given by the
   `codex_version` input.
 - **To keep the two sides apart**, set `review: { independent: true }`: the config is then

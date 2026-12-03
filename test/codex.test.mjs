@@ -158,7 +158,7 @@ test("runAgent with Codex: schema written for it, prompt on stdin, its answer re
   assert.doesNotMatch(env, /ANTHROPIC_API_KEY|GITHUB_TOKEN/)
 })
 
-test("runAgent with Codex: a login or a config given as secrets is a CODEX_HOME of the run's own, gone afterwards; a base URL is a setting", { skip: process.platform === "win32" }, async () => {
+test("runAgent with Codex: a config given as a secret is a CODEX_HOME of the run's own, gone afterwards; a base URL is a setting", { skip: process.platform === "win32" }, async () => {
   const dir = mkdtempSync(join(tmpdir(), "codex-test-"))
   const bin = join(dir, "codex")
   // records its arguments, environment, and what its CODEX_HOME holds while it runs
@@ -169,7 +169,7 @@ test("runAgent with Codex: a login or a config given as secrets is a CODEX_HOME 
       `echo "$@" > "${dir}/args"`,
       `env > "${dir}/env"`,
       `ls -l "$CODEX_HOME" > "${dir}/home"`,
-      `cat "$CODEX_HOME/auth.json" "$CODEX_HOME/config.toml" > "${dir}/files"`,
+      `cat "$CODEX_HOME/config.toml" > "${dir}/files"`,
       "cat > /dev/null",
       'while [ $# -gt 0 ]; do case "$1" in --output-last-message) shift; out="$1" ;; esac; shift; done',
       `printf '{"verdict":"approve"}' > "$out"`,
@@ -179,22 +179,24 @@ test("runAgent with Codex: a login or a config given as secrets is a CODEX_HOME 
   )
   chmodSync(bin, 0o755)
   const work = join(dir, "work")
-  const env = { PATH: process.env.PATH, CODEX_AUTH_JSON: '{"tokens":"LOGIN"}', CODEX_CONFIG_TOML: 'model_provider = "mine"', OPENAI_BASE_URL: "https://relay.example.invalid/v1" }
+  const env = { PATH: process.env.PATH, OPENAI_API_KEY: "sk-o", CODEX_CONFIG_TOML: 'model_provider = "mine" # MARK', OPENAI_BASE_URL: "https://relay.example.invalid/v1" }
   const res = await runAgent(CODEX, { tag: "executor", prompt: "Do it.", cwd: dir, minutes: 1, tools: "all" }, { env, workDir: work, bin })
   assert.equal(res.ok, true, res.note)
   const seen = readFileSync(join(dir, "env"), "utf8")
   assert.match(seen, new RegExp(`^CODEX_HOME=${join(work, "executor.home")}$`, "m"))
-  // the secrets themselves are not in the CLI's environment
-  assert.doesNotMatch(seen, /CODEX_AUTH_JSON|CODEX_CONFIG_TOML|LOGIN/)
-  assert.equal(readFileSync(join(dir, "files"), "utf8"), '{"tokens":"LOGIN"}model_provider = "mine"')
-  assert.match(readFileSync(join(dir, "home"), "utf8"), /^-rw------- .* auth\.json$/m)
+  // the secret itself is not in the CLI's environment; the key is
+  assert.doesNotMatch(seen, /CODEX_CONFIG_TOML|MARK/)
+  assert.match(seen, /^CODEX_API_KEY=sk-o$/m)
+  assert.equal(readFileSync(join(dir, "files"), "utf8"), 'model_provider = "mine" # MARK')
+  assert.match(readFileSync(join(dir, "home"), "utf8"), /^-rw------- .* config\.toml$/m)
   assert.ok(!existsSync(join(work, "executor.home")), "removed when the run ends")
   assert.match(readFileSync(join(dir, "args"), "utf8"), / -c openai_base_url="https:\/\/relay\.example\.invalid\/v1" /)
   // without them: no CODEX_HOME of ours, no setting; something that is not a URL is ignored
   assert.deepEqual(CODEX.credentialEnv({ OPENAI_API_KEY: "k" }, { home: "/x" }), { CODEX_API_KEY: "k" })
   assert.ok(!codexArgs({ tools: "all", files, env: { OPENAI_BASE_URL: "relay; rm -rf" } }).includes("-c"))
-  assert.equal(hasCodexCredential({ CODEX_AUTH_JSON: "{}" }), true)
-  assert.equal(hasCodexCredential({ CODEX_AUTH_JSON: " " }), false)
+  // a config is not a credential: the key is
+  assert.equal(hasCodexCredential({ CODEX_CONFIG_TOML: "x" }), false)
+  assert.equal(hasCodexCredential({ OPENAI_API_KEY: "k" }), true)
 })
 
 test("the reviewer's sandbox: used where it starts; where it cannot (Linux without user namespaces), Codex runs without it", () => {

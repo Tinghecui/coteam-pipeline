@@ -94,6 +94,11 @@ ci:
   # red. A merge still waits for them to be green, but their failing is not sent back to the
   # executor as something to fix.
   base_checks: []
+  # When a check fails, the executor is shown the end of the failed GitHub Actions job's log.
+  # This repository's logs are always read. A CI that runs in another repository and reports
+  # back here (a mirror, say) is read only when that repository ("owner/name") is listed,
+  # because whoever can set a commit status could otherwise point at any public log.
+  log_repos: []
 
 # How and when pull requests are merged (only in mode "on").
 merge:

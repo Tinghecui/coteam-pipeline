@@ -47,8 +47,8 @@ with each CLI's quota tracked on its own and a switch that refuses one CLI on bo
 
 `v0.5.0` fits repositories with their own ways: checks that follow the base branch are
 waited for instead of sent back, the executor gets the log of a failed CI job (also from
-another repository that reports back), risk rules can look at what a diff touches, an
-executor may add files where it may not edit, Codex can run on a ChatGPT sign-in or through
+another repository that reports back, when listed), risk rules can look at what a diff touches, an
+executor may add files where it may not edit, Codex can run with a config of its own or through
 another endpoint, and each role's agent job can run somewhere else. None of it has run on a
 real repository yet.
 

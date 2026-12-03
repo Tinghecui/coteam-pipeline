@@ -400,14 +400,14 @@ test("Codex as the reviewer: its own credential, the choice said, a missing run 
   const old = Object.fromEntries(["pipeline-fix.yml", "pipeline-review.yml"].map((n) => [wf(n), content(caller(n, (t) => t.replace(/^.*OPENAI_API_KEY.*\n/gm, "")))]))
   const oldKey = await run({}, fake({ cfg: split, over: { ...secrets("ANTHROPIC_API_KEY", "OPENAI_API_KEY"), ...old } }).io)
   assert.match(one(oldKey, "workflow.review.secret").text, /OPENAI_API_KEY is set but pipeline-review\.yml does not pass it to the engine \(a caller from before v0\.4\.0\)/)
-  // a ChatGPT sign-in, with an endpoint of its own; a caller from before v0.5.0 passes neither
-  const signIn = await run({}, fake({ cfg: split, over: secrets("ANTHROPIC_API_KEY", "CODEX_AUTH_JSON", "OPENAI_BASE_URL") }).io)
-  assert.deepEqual([one(signIn, "secrets.model.codex").state, one(signIn, "secrets.model.codex").text], ["ok", "the Codex CLI's credential: CODEX_AUTH_JSON"])
-  const before = Object.fromEntries(["pipeline-fix.yml", "pipeline-review.yml"].map((n) => [wf(n), content(caller(n, (t) => t.replace(/^.*(CODEX_AUTH_JSON|CODEX_CONFIG_TOML|OPENAI_BASE_URL).*\n/gm, "")))]))
-  const stale = await run({}, fake({ cfg: split, over: { ...secrets("ANTHROPIC_API_KEY", "CODEX_AUTH_JSON", "OPENAI_BASE_URL"), ...before } }).io)
+  // a config and an endpoint of its own are settings, not a credential; a caller from before v0.5.0 passes neither
+  const settingsOnly = await run({}, fake({ cfg: split, over: secrets("ANTHROPIC_API_KEY", "CODEX_CONFIG_TOML", "OPENAI_BASE_URL") }).io)
+  assert.equal(one(settingsOnly, "secrets.model.codex").state, "FAIL")
+  const before = Object.fromEntries(["pipeline-fix.yml", "pipeline-review.yml"].map((n) => [wf(n), content(caller(n, (t) => t.replace(/^.*(CODEX_CONFIG_TOML|OPENAI_BASE_URL).*\n/gm, "")))]))
+  const stale = await run({}, fake({ cfg: split, over: { ...secrets("ANTHROPIC_API_KEY", "OPENAI_API_KEY", "CODEX_CONFIG_TOML", "OPENAI_BASE_URL"), ...before } }).io)
   assert.deepEqual(
     of(stale, "workflow.review.secret").map((r) => r.text),
-    ["CODEX_AUTH_JSON", "OPENAI_BASE_URL"].map((n) => `the secret ${n} is set but pipeline-review.yml does not pass it to the engine (a caller from before v0.5.0)`),
+    ["CODEX_CONFIG_TOML", "OPENAI_BASE_URL"].map((n) => `the secret ${n} is set but pipeline-review.yml does not pass it to the engine (a caller from before v0.5.0)`),
   )
   // Codex on both sides: no Claude credential is asked for
   const codex = await run({}, fake({ cfg: config({ agents: { executor: "codex", reviewer: "codex" } }), over: secrets("OPENAI_API_KEY") }).io)

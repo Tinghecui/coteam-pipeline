@@ -128,3 +128,13 @@ test("answer: a crash reported by the agent's machine is posted without marks or
   assert.equal(body.match(/@ann\b/g).length, 1)
   assert.ok(body.includes("@\u200bann)"))
 })
+
+test("answer: a reading that comes back after the tick gave up on it is not posted", async () => {
+  const given = `${mark("interpreted", { comment: 5, action: "failed" })}\n@ann, your answer could not be read.`
+  const f = fake()
+  const order = JSON.parse(JSON.stringify(prepare({ item: 900, comment: 5 }, f.io).order))
+  f.io.gh.list = () => [words(5, "Looks good to me, ship it"), { ...words(6, given, "pipeline-bot") }]
+  const res = publish(order, JSON.stringify({ v: 1, order: orderId(order), rc: 0, output: { action: "choose", key: "A", text: "", issue_title: "", issue_body: "", question: "", reading: "ship it" }, usage: { turns: 2, usd: 0.02, models: ["m"] } }), f.io)
+  assert.deepEqual([res.outcome, f.calls.writes], ["skipped", []])
+  assert.equal(f.calls.ledger.length, 1)
+})

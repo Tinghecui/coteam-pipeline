@@ -667,7 +667,7 @@ export const TICK_TEXT = {
     nudges: (e) => `ask for a sentence on item #${e.item} (option ${e.key})`,
     closeItems: (e) => `close item #${e.item}: ${e.why}`,
     refreshItems: (e) => `rewrite item #${e.item} for the new commits of PR #${e.pr}`,
-    notices: (e) => `say on #${e.on} that it waits for the daily budget`,
+    notices: (e) => (e.kind === "readingLost" ? `say on item #${e.on} that the answer could not be read` : `say on #${e.on} that it waits for the daily budget`),
     labels: (e) => (e.add ? `put the label "${e.add}" on #${e.on}` : `remove the label "${e.remove}" from #${e.on}`),
     release: (e) => `release ${e.tag} (${e.prs.map((n) => `PR #${n}`).join(", ")})`,
     released: (e) => `mark PR #${e.pr} released in ${e.tag}`,

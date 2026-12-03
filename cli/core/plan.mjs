@@ -535,7 +535,7 @@ export function planTick(state, config, now = new Date()) {
       spoke.set(it.number, a.spoke)
       // The owner was told their words are being read: they hear that nothing came of it, once
       // (the failed reading's mark ends the wait).
-      if (a.lost) plan.notices.push({ on: it.number, day: nowIso.slice(0, 10), actions: [{ do: "comment", on: it.number, body: interpretedComment({}, { comment: a.lost, by: a.spoke, why: ANSWERS_TEXT.failure.lost }) }] })
+      if (a.lost) plan.notices.push({ on: it.number, day: nowIso.slice(0, 10), kind: "readingLost", actions: [{ do: "comment", on: it.number, body: interpretedComment({}, { comment: a.lost, by: a.spoke, why: ANSWERS_TEXT.failure.lost }) }] })
     } else if (a && !a.waits) answers.set(it.number, a)
   }
   // Was this already asked? (an item, open or closed, opened after the latest decision for the same thing)

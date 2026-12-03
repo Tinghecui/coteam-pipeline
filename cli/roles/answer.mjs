@@ -180,6 +180,18 @@ export function publish(order, result, io) {
   if (r.error) return x.fail(TEXT.failure.crashed(firstLine(r.reason)))
   const usage = r.usage
   if (usage.unavailable) return x.fail(TEXT.failure.unavailable(usage.unavailable), usage)
+  // The tick may have said meanwhile that no reading came back: the owner was told to answer
+  // with a letter, and a reading now must not be applied behind their back.
+  try {
+    const all = io.gh.list(`issues/${order.item}/comments?per_page=100`)
+    if (findMarks("interpreted", trustedComments(all, markAuthors(io.botLogin, io.env?.PIPELINE_BOT))).some((m) => Number(m.comment) === Number(order.comment))) {
+      io.log(`answer #${order.item}: comment ${order.comment} was given up on meanwhile; the reading is not posted`)
+      x.ledger("skipped", usage)
+      return { ok: true, item: order.item, comment: order.comment, outcome: "skipped", reason: TEXT.skip.done, errors: x.errors }
+    }
+  } catch (e) {
+    io.log(`answer #${order.item}: the item's comments were not read again (${firstLine(e)})`)
+  }
   const v = validateInterpretation(r.output, { options: order.options })
   if (v.invalid) return x.fail(r.output ? v.invalid : TEXT.failure.noOutput(r.rc ?? "?"), usage)
   let issue = 0

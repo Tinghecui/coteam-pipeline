@@ -332,7 +332,9 @@ export function prepare(opts, io) {
     // would point the writes elsewhere): then the reviewer goes without them.
     if (String(config.stack?.preview || "").trim()) {
       try {
-        if (git.git(["ls-tree", MERGE_REF, "--", PREVIEW_DIR]).trim()) throw new Error(`the change has a path ${PREVIEW_DIR}`)
+        // by name in any case: a self-hosted runner may have a file system that ignores it
+        const top = git.git(["ls-tree", "-z", MERGE_REF]).split("\0").map((e) => e.split("\t").slice(1).join("\t").toLowerCase())
+        if (top.includes(PREVIEW_DIR.toLowerCase())) throw new Error(`the change has a path ${PREVIEW_DIR}`)
         const at = previewBranch(config)
         order.previews = loadShots(gh, at, previewFolder(number, sha))
         const shown = new RegExp(`/pr-${number}/([0-9a-f]{12})/`).exec(String(pr.body || ""))?.[1]

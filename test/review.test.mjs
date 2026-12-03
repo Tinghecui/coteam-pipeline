@@ -570,7 +570,8 @@ test("stack.preview: no screenshots of the head (the branch was brought up to da
   taken.io.makeGit = (o) => {
     const g = makeGit(o)
     const git = g.git
-    return { ...g, git: (args) => (args[0] === "ls-tree" ? ".pipeline-previews\n" : git(args)) }
+    // a link named in other letters: the same path on a file system that ignores case
+    return { ...g, git: (args) => (args[0] === "ls-tree" ? "100644 blob abc\tsrc\u0000120000 blob def\t.Pipeline-Previews\u0000" : git(args)) }
   }
   const blocked = prepare({ pr: 7 }, taken.io)
   assert.deepEqual([blocked.go, blocked.order.previews], [true, []])

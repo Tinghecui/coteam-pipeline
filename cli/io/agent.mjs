@@ -11,19 +11,17 @@
 //   name, bin,                      the CLI's name and its default binary
 //   keepEnv,                        RegExp: the variables of its credential and settings
 //   fixedEnv,                       variables always set for it
-//   credentialEnv(env, files) -> object   variables derived from the environment (say, a second name for the key)
-//   dropEnv,                        optional: variables of keepEnv used by prepare and not given to the CLI
+//   credentialEnv(env) -> object    variables derived from the environment (say, a second name for the key)
 //   scratch,                        directories it creates in the checkout for itself
-//   prepare({ files, schema, env }) -> { path: text }   optional: files to write before it starts
-//                                   (readable by this user only; files.home is removed when it ends)
+//   prepare({ files, schema }) -> { path: text }   optional: files to write before it starts
 //   args({ model, schema, tools, maxTurns, files, env }) -> [arg]
-//                                   files: { schema, last, home }: paths it may write to or read from
+//                                   files: { schema, last }: paths it may write to or read from
 //   result(raw, { rc, stderr, maxTurns, last, now, model }) -> { ok, output, usage, note }
 //                                   raw: its stdout; last: the file `files.last`, as text ("" if none)
 // }
 import { spawn, spawnSync } from "node:child_process"
-import { closeSync, mkdirSync, openSync, readFileSync, rmSync, writeFileSync } from "node:fs"
-import { dirname, join } from "node:path"
+import { closeSync, mkdirSync, openSync, readFileSync, writeFileSync } from "node:fs"
+import { join } from "node:path"
 
 // ---------- environment ----------
 
@@ -99,18 +97,13 @@ export function runAgent(adapter, opts, deps = {}) {
   if (!workDir) throw new Error(`${who}: no workDir for the transcript`)
   if (!/^[a-z0-9][a-z0-9_-]*$/i.test(tag)) throw new Error(`${who}: bad tag ${JSON.stringify(tag)}`)
   mkdirSync(workDir, { recursive: true })
-  const files = { schema: join(workDir, `${tag}.schema.json`), last: join(workDir, `${tag}.last.txt`), home: join(workDir, `${tag}.home`) }
+  const files = { schema: join(workDir, `${tag}.schema.json`), last: join(workDir, `${tag}.last.txt`) }
   const args = adapter.args({ model, schema, tools, maxTurns, files, sandbox, env })
-  rmSync(files.home, { recursive: true, force: true })
-  for (const [path, text] of Object.entries(adapter.prepare ? adapter.prepare({ files, schema, env }) : {})) {
-    mkdirSync(dirname(path), { recursive: true, mode: 0o700 })
-    writeFileSync(path, text, { mode: 0o600 })
-  }
+  for (const [path, text] of Object.entries(adapter.prepare ? adapter.prepare({ files, schema }) : {})) writeFileSync(path, text)
   const rawPath = join(workDir, `${tag}.jsonl`)
   const errPath = join(workDir, `${tag}.err`)
   writeFileSync(files.last, "")
-  const childEnv = agentEnv(env, { ...adapter.fixedEnv, ...(adapter.credentialEnv ? adapter.credentialEnv(env, files) : {}) }, adapter.keepEnv)
-  for (const k of adapter.dropEnv || []) delete childEnv[k]
+  const childEnv = agentEnv(env, { ...adapter.fixedEnv, ...(adapter.credentialEnv ? adapter.credentialEnv(env) : {}) }, adapter.keepEnv)
 
   return new Promise((resolve) => {
     const out = openSync(rawPath, "w")
@@ -127,8 +120,6 @@ export function runAgent(adapter, opts, deps = {}) {
       clearTimeout(killTimer)
       closeSync(out)
       closeSync(err)
-      // a login or config written for this run only
-      rmSync(files.home, { recursive: true, force: true })
       if (startError) writeFileSync(errPath, `${startError}\n`, { flag: "a" })
       // an unreadable transcript is the same as an empty one
       const raw = readOr(rawPath)

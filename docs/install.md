@@ -1,6 +1,6 @@
 # Installing the pipeline by hand
 
-> **Status: `v0.5.0` is the current release, and it is young.** The engine has run end to
+> **Status: `v0.5.1` is the current release, and it is young.** The engine has run end to
 > end on a small demonstration repository, and the installer once from an empty start.
 > Expect corrections.
 
@@ -36,7 +36,7 @@ You need:
   [Use a Claude subscription](#use-a-claude-subscription-instead-of-an-api-key));
 - the `gh` command line tool, logged in (`gh auth status`), for the commands below.
 
-In the commands, `ORG/REPO` is your repository, and `Tinghecui/coteam-pipeline@v0.5.0` stands
+In the commands, `ORG/REPO` is your repository, and `Tinghecui/coteam-pipeline@v0.5.1` stands
 for the engine repository and the release you install.
 
 ## 1. Create the GitHub App (the bot's identity)
@@ -97,7 +97,7 @@ gh variable set PIPELINE_BOT --repo ORG/REPO --body "acme-pipeline[bot]"   # opt
 | `ANTHROPIC_API_KEY` | secret | Your Anthropic API key. It is the only credential the agent is given. Set a spend limit on it in the Anthropic console as a second brake. |
 | `CLAUDE_CODE_OAUTH_TOKEN` | secret, instead of the key | A Claude subscription token, made with `claude setup-token`. Used when there is no `ANTHROPIC_API_KEY`. See [Use a Claude subscription](#use-a-claude-subscription-instead-of-an-api-key). |
 | `OPENAI_API_KEY` | secret, for Codex | Your OpenAI API key, when the config has the Codex CLI write or review (`agents:`). Given only to Codex. See [Use Codex](#use-codex-as-the-executor-or-the-reviewer). |
-| `CODEX_CONFIG_TOML`, `OPENAI_BASE_URL` | secrets, for Codex, optional | A Codex config of your own, another endpoint. See [Use Codex](#use-codex-as-the-executor-or-the-reviewer). |
+| `OPENAI_BASE_URL` | secret, for Codex, optional | Another endpoint in place of `api.openai.com`. See [Use Codex](#use-codex-as-the-executor-or-the-reviewer). |
 | `PIPELINE_APP_ID` | variable | The App ID from step 1. |
 | `PIPELINE_AGENT_RUNS_ON` | variable, optional | Where the agent's job runs. Empty or unset: GitHub's machines. See [Run the agent on your own machine](#run-the-agent-on-your-own-machine). |
 | `PIPELINE_EXECUTOR_RUNS_ON`, `PIPELINE_REVIEWER_RUNS_ON` | variables, optional | The same for one role only; each wins over `PIPELINE_AGENT_RUNS_ON`. |
@@ -127,8 +127,8 @@ From the engine repository, at the release you install:
 
 Keep the file names: the engine starts the workflows by these names.
 
-In each workflow, replace `Tinghecui/coteam-pipeline` with the engine repository and `v0.5.0`
-with the release, in **both** places (`uses: ...@v0.5.0` and `engine_ref: v0.5.0`). The two
+In each workflow, replace `Tinghecui/coteam-pipeline` with the engine repository and `v0.5.1`
+with the release, in **both** places (`uses: ...@v0.5.1` and `engine_ref: v0.5.1`). The two
 must be equal: the first picks the workflow, the second the code it runs. Use a release tag
 or a full commit SHA, not a branch, so that the pipeline changes only when you change it.
 
@@ -182,7 +182,7 @@ The doctor checks the installation and prints one line per check with what to do
 Run it on your machine, in a checkout of your repository, with a checkout of the engine next to it:
 
 ```sh
-git clone --depth 1 --branch v0.5.0 https://github.com/Tinghecui/coteam-pipeline ../coteam-pipeline
+git clone --depth 1 --branch v0.5.1 https://github.com/Tinghecui/coteam-pipeline ../coteam-pipeline
 GITHUB_REPOSITORY=ORG/REPO PIPELINE_TOKEN="$(gh auth token)" node ../coteam-pipeline/cli/main.mjs doctor
 ```
 
@@ -312,7 +312,7 @@ two each.
 3. On that machine, as that user, run the machine check:
 
    ```sh
-   git clone --depth 1 --branch v0.5.0 https://github.com/Tinghecui/coteam-pipeline ~/coteam-pipeline
+   git clone --depth 1 --branch v0.5.1 https://github.com/Tinghecui/coteam-pipeline ~/coteam-pipeline
    node ~/coteam-pipeline/cli/main.mjs doctor --runner --try                 # add --cli codex (or --cli claude,codex) for Codex
    ```
 
@@ -398,19 +398,10 @@ agents:
   one. On a machine of your own, log that machine's Codex in (`codex login`) instead, and
   check it with `doctor --runner --cli codex --try`; its own `~/.codex/config.toml` is used,
   so a provider set there keeps working.
-- **Other settings** (secrets, optional, given to Codex only; the key stays `OPENAI_API_KEY`):
-  - `OPENAI_BASE_URL`: an endpoint that speaks OpenAI's API in place of `api.openai.com` (a
-    gateway or relay), with `OPENAI_API_KEY` as its key. Codex itself does not read that
-    variable; the engine gives it as the `openai_base_url` setting.
-  - `CODEX_CONFIG_TOML`: a whole `config.toml`, for a model provider of your own. The key
-    the provider reads must be in `OPENAI_API_KEY` or `CODEX_API_KEY`: no other variable
-    reaches the CLI. It is written to a directory of the run's own, outside the checkout,
-    readable by the runner's user only, and removed when the CLI exits. On a machine of your
-    own it takes the place of that machine's `~/.codex` for the run, login included.
-- **A ChatGPT plan** instead of an API key works on a machine of your own only: log its Codex
-  in there. A login cannot be handed to GitHub's machines as a secret: its refresh token works
-  once, so the first run that renews it would leave every later run, which starts from the
-  same stored copy, signed out.
+- **Another endpoint**: the secret `OPENAI_BASE_URL` points Codex at an endpoint that speaks
+  OpenAI's API in place of `api.openai.com` (a gateway, say), with `OPENAI_API_KEY` as its
+  key. Codex itself does not read that variable; the engine gives it as the
+  `openai_base_url` setting.
 - **Models**: `models.reviewer` (or `.executor`) names a Codex model, or `""` for its
   default. A preset's Claude model is not carried over to a role you move to Codex.
 - **Cost**: Codex reports tokens, not dollars. Its runs are recorded at $0, so
@@ -422,7 +413,7 @@ agents:
   reviews and not new work.
 - **Upgrading from `v0.3.0`**: copy the `OPENAI_API_KEY:` line of the `secrets:` block of
   `templates/workflows/pipeline-fix.yml` and `pipeline-review.yml` into yours (from
-  `v0.4.0`: the `CODEX_CONFIG_TOML:` and `OPENAI_BASE_URL:` lines, if you
+  `v0.4.0`: the `OPENAI_BASE_URL:` line, if you
   use them); the doctor says when one is missing. GitHub's machines install the Codex version given by the
   `codex_version` input.
 - **To keep the two sides apart**, set `review: { independent: true }`: the config is then
@@ -608,8 +599,8 @@ engine at the ref you pinned, GitHub and Anthropic are trusted.
   can spend your subscription's usage, and send its login elsewhere, the same way it can
   the API key. `limits.daily_runs` caps what the pipeline itself starts.
 
-**Upgrading.** From `v0.1.0`, `v0.2.0`, `v0.3.0` or `v0.4.0`: change the version in your three
-workflow files (twice in each: `uses: ...@` and `engine_ref`). That is all `v0.5.0` needs
+**Upgrading.** From `v0.1.0`, `v0.2.0`, `v0.3.0`, `v0.4.0` or `v0.5.0`: change the version in your three
+workflow files (twice in each: `uses: ...@` and `engine_ref`). That is all `v0.5.1` needs
 unless you use Codex (see [Use Codex](#use-codex-as-the-executor-or-the-reviewer)). From
 before `v0.3.0`, the first round then opens the status board (create the `pipeline:board` label first, or let the
 doctor's `--fix` do it; the tick creates it otherwise). To use a subscription token or a

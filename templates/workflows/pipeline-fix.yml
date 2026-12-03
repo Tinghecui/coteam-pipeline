@@ -36,9 +36,9 @@ permissions:
 jobs:
   pipeline:
     # Do not add deploy keys or cloud credentials to this workflow: one of its jobs runs the agent.
-    uses: Tinghecui/coteam-pipeline/.github/workflows/fix.yml@v0.5.0
+    uses: Tinghecui/coteam-pipeline/.github/workflows/fix.yml@v0.5.1
     with:
-      engine_ref: v0.5.0
+      engine_ref: v0.5.1
       app_id: ${{ vars.PIPELINE_APP_ID }}
       # Optional: see the note on PIPELINE_BOT in pipeline-tick.yml.
       bot_login: ${{ vars.PIPELINE_BOT }}
@@ -56,6 +56,5 @@ jobs:
       CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
       # For the Codex CLI (agents: codex in .coteam/pipeline.yml).
       OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
-      # Optional, for Codex: a config of its own, another endpoint (docs/install.md).
-      CODEX_CONFIG_TOML: ${{ secrets.CODEX_CONFIG_TOML }}
+      # Optional, for Codex: another endpoint in place of api.openai.com (docs/install.md).
       OPENAI_BASE_URL: ${{ secrets.OPENAI_BASE_URL }}

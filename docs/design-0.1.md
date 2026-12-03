@@ -356,11 +356,7 @@ nothing names that repository.
   that cannot be read is a hit. Forbidden paths stay globs only.
 - **`risk.forbidden_except_new`**: files with status `A` under it are not forbidden hits.
   Never under `ALWAYS_FORBIDDEN`. `treeProblem` and `land` read `--name-status`.
-- **Codex settings** (`cli/io/codex.mjs`): `CODEX_CONFIG_TOML` is written by `prepare` to
-  `files.home` (0600, under the work dir, removed by `runAgent` when the CLI exits) and
-  dropped from the CLI's environment (`dropEnv`); `CODEX_HOME` points there. It is not a
-  credential. A ChatGPT login as a secret was tried and left out: its refresh token is
-  single-use, and every run would start from the same stored copy. `OPENAI_BASE_URL` becomes `-c openai_base_url=...` (the CLI ignores the variable).
+- **Codex endpoint** (`cli/io/codex.mjs`): `OPENAI_BASE_URL` becomes `-c openai_base_url=...` (the CLI ignores the variable).
 - **Runners per role**: the callers pass `vars.PIPELINE_EXECUTOR_RUNS_ON ||
   vars.PIPELINE_AGENT_RUNS_ON` (reviewer likewise). The doctor validates each and asks for a
   CLI's secret unless every role that runs it is on a machine of the team's own.

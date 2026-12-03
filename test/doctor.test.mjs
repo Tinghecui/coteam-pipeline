@@ -81,7 +81,7 @@ test("a complete installation passes, with nothing written", async () => {
   assert.deepEqual(f.calls, [], "the doctor only reads")
   assert.equal(one(res, "config").state, "ok")
   assert.equal(one(res, "labels").state, "ok")
-  assert.equal(one(res, "workflow.engine").text, TEXT.callers.ok("main", "engine-org/coteam-pipeline", "v0.5.0"))
+  assert.equal(one(res, "workflow.engine").text, TEXT.callers.ok("main", "engine-org/coteam-pipeline", "v0.5.1"))
   assert.equal(one(res, "secrets").state, "ok")
   assert.equal(one(res, "variables").state, "ok")
   assert.equal(one(res, "write").state, "ok")
@@ -204,24 +204,24 @@ test("the workflows are read from the configured base branch", async () => {
 })
 
 test("engine_ref different from the ref in uses: fails", async () => {
-  const over = { [wf("pipeline-fix.yml")]: content(caller("pipeline-fix.yml", (t) => t.replace("engine_ref: v0.5.0", "engine_ref: v0.4.9"))) }
+  const over = { [wf("pipeline-fix.yml")]: content(caller("pipeline-fix.yml", (t) => t.replace("engine_ref: v0.5.1", "engine_ref: v0.4.9"))) }
   const res = await run({}, fake({ over }).io)
   const r = one(res, "workflow.fix")
   assert.equal(r.state, "FAIL")
-  assert.equal(r.text, TEXT.callers.refMismatch("pipeline-fix.yml", "v0.5.0", "v0.4.9"))
+  assert.equal(r.text, TEXT.callers.refMismatch("pipeline-fix.yml", "v0.5.1", "v0.4.9"))
   assert.equal(res.ok, false)
 })
 
 test("three callers on different engine refs fail, listing each", async () => {
-  const over = { [wf("pipeline-tick.yml")]: content(caller("pipeline-tick.yml", (t) => t.replaceAll("v0.5.0", "v0.2.1"))) }
+  const over = { [wf("pipeline-tick.yml")]: content(caller("pipeline-tick.yml", (t) => t.replaceAll("v0.5.1", "v0.2.1"))) }
   const res = await run({}, fake({ over }).io)
   const r = one(res, "workflow.engine")
   assert.equal(r.state, "FAIL")
-  assert.match(r.text, /pipeline-tick\.yml: engine-org\/coteam-pipeline@v0\.2\.1; pipeline-fix\.yml: engine-org\/coteam-pipeline@v0\.5\.0/)
+  assert.match(r.text, /pipeline-tick\.yml: engine-org\/coteam-pipeline@v0\.2\.1; pipeline-fix\.yml: engine-org\/coteam-pipeline@v0\.5\.1/)
 })
 
 test("a branch as the engine ref warns; a tag or a full sha does not", async () => {
-  const all = (ref) => Object.fromEntries(CALLERS.map((c) => [wf(c.file), content(caller(c.file, (t) => t.replaceAll("v0.5.0", ref)))]))
+  const all = (ref) => Object.fromEntries(CALLERS.map((c) => [wf(c.file), content(caller(c.file, (t) => t.replaceAll("v0.5.1", ref)))]))
   const onMain = await run({}, fake({ over: all("main") }).io)
   assert.equal(one(onMain, "workflow.ref").state, "warn")
   assert.equal(onMain.ok, true)
@@ -258,8 +258,8 @@ test("secrets: inherit warns; a lost run-name, a lost dispatch trigger and an ex
 test("parseCaller reads the templates and is not fooled by comments", () => {
   for (const c of CALLERS) {
     const p = parseCaller(file(`templates/workflows/${c.file}`))
-    assert.deepEqual(p.uses, { repo: "Tinghecui/coteam-pipeline", reusable: c.reusable, ref: "v0.5.0" })
-    assert.equal(p.engineRef, "v0.5.0")
+    assert.deepEqual(p.uses, { repo: "Tinghecui/coteam-pipeline", reusable: c.reusable, ref: "v0.5.1" })
+    assert.equal(p.engineRef, "v0.5.1")
     assert.equal(p.inherit, false)
   }
   const p = parseCaller('# uses: a/b/.github/workflows/tick.yml@old\non: [push, workflow_dispatch]\njobs:\n  j:\n    uses: "x/y/.github/workflows/tick.yml@abc" # note\n    with:\n      engine_ref: "abc"\n    # secrets: inherit\n')
@@ -400,14 +400,14 @@ test("Codex as the reviewer: its own credential, the choice said, a missing run 
   const old = Object.fromEntries(["pipeline-fix.yml", "pipeline-review.yml"].map((n) => [wf(n), content(caller(n, (t) => t.replace(/^.*OPENAI_API_KEY.*\n/gm, "")))]))
   const oldKey = await run({}, fake({ cfg: split, over: { ...secrets("ANTHROPIC_API_KEY", "OPENAI_API_KEY"), ...old } }).io)
   assert.match(one(oldKey, "workflow.review.secret").text, /OPENAI_API_KEY is set but pipeline-review\.yml does not pass it to the engine \(a caller from before v0\.4\.0\)/)
-  // a config and an endpoint of its own are settings, not a credential; a caller from before v0.5.0 passes neither
-  const settingsOnly = await run({}, fake({ cfg: split, over: secrets("ANTHROPIC_API_KEY", "CODEX_CONFIG_TOML", "OPENAI_BASE_URL") }).io)
+  // an endpoint of its own is a setting, not a credential; a caller from before v0.5.0 does not pass it
+  const settingsOnly = await run({}, fake({ cfg: split, over: secrets("ANTHROPIC_API_KEY", "OPENAI_BASE_URL") }).io)
   assert.equal(one(settingsOnly, "secrets.model.codex").state, "FAIL")
-  const before = Object.fromEntries(["pipeline-fix.yml", "pipeline-review.yml"].map((n) => [wf(n), content(caller(n, (t) => t.replace(/^.*(CODEX_CONFIG_TOML|OPENAI_BASE_URL).*\n/gm, "")))]))
-  const stale = await run({}, fake({ cfg: split, over: { ...secrets("ANTHROPIC_API_KEY", "OPENAI_API_KEY", "CODEX_CONFIG_TOML", "OPENAI_BASE_URL"), ...before } }).io)
+  const before = Object.fromEntries(["pipeline-fix.yml", "pipeline-review.yml"].map((n) => [wf(n), content(caller(n, (t) => t.replace(/^.*(OPENAI_BASE_URL).*\n/gm, "")))]))
+  const stale = await run({}, fake({ cfg: split, over: { ...secrets("ANTHROPIC_API_KEY", "OPENAI_API_KEY", "OPENAI_BASE_URL"), ...before } }).io)
   assert.deepEqual(
     of(stale, "workflow.review.secret").map((r) => r.text),
-    ["CODEX_CONFIG_TOML", "OPENAI_BASE_URL"].map((n) => `the secret ${n} is set but pipeline-review.yml does not pass it to the engine (a caller from before v0.5.0)`),
+    ["OPENAI_BASE_URL"].map((n) => `the secret ${n} is set but pipeline-review.yml does not pass it to the engine (a caller from before v0.5.0)`),
   )
   // Codex on both sides: no Claude credential is asked for
   const codex = await run({}, fake({ cfg: config({ agents: { executor: "codex", reviewer: "codex" } }), over: secrets("OPENAI_API_KEY") }).io)

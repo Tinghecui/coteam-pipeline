@@ -33,9 +33,9 @@ export const MODEL_SECRETS = ["ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN"]
 // The Codex CLI's (agents.executor or agents.reviewer: codex). CODEX_SETTINGS are not
 // credentials, only passed on (cli/io/codex.mjs).
 export const CODEX_SECRETS = ["OPENAI_API_KEY"]
-export const CODEX_SETTINGS = ["CODEX_CONFIG_TOML", "OPENAI_BASE_URL"]
+export const CODEX_SETTINGS = ["OPENAI_BASE_URL"]
 // The release whose callers first passed a secret: an older caller does not pass it.
-const SINCE = { OPENAI_API_KEY: "v0.4.0", CODEX_CONFIG_TOML: "v0.5.0", OPENAI_BASE_URL: "v0.5.0" }
+const SINCE = { OPENAI_API_KEY: "v0.4.0", OPENAI_BASE_URL: "v0.5.0" }
 export const VARIABLES = ["PIPELINE_APP_ID"]
 export const BOT_VARIABLE = "PIPELINE_BOT"
 export const RUNS_ON_VARIABLE = "PIPELINE_AGENT_RUNS_ON"
@@ -105,7 +105,7 @@ export const TEXT = {
     extraTrigger: (file, trigger) => `${file} is also started by "${trigger}": it must be started by workflow_dispatch only`,
     extraTriggerHint: "Remove the other triggers. Only the dispatcher (or a person, from the Actions tab) starts it, with the number of the issue or pull request as input; an event cannot supply that, and a pull request event from a fork would run it on a stranger's say-so.",
     floating: (ref) => `the engine ref "${ref}" is a branch, not a release tag or a commit: the pipeline changes whenever that branch does`,
-    floatingHint: "Use a release tag (v0.5.0) or a full commit SHA.",
+    floatingHint: "Use a release tag (v0.5.1) or a full commit SHA.",
   },
   settings: {
     ok: (kind, names) => `${kind} present: ${names.join(", ")}`,
@@ -136,7 +136,7 @@ export const TEXT = {
     codexMachine: (where) => `no OPENAI_API_KEY: the agent's job runs on ${where} and uses the login of that machine's own Codex CLI`,
     codexMachineHint: "Check that machine with the doctor's --runner mode and --cli codex, run there as the runner's user.",
     codexMissing: (roles) => `the ${roles} runs the Codex CLI, which has no credential: OPENAI_API_KEY is not set, and the agent's job runs on GitHub's machines`,
-    codexMissingHint: (repo) => [`gh secret set OPENAI_API_KEY --repo ${repo}`, "A ChatGPT plan works only on a machine of your own whose Codex is logged in (docs/install.md, \"Use Codex\")."],
+    codexMissingHint: (repo) => `gh secret set OPENAI_API_KEY --repo ${repo}`,
   },
   agents: {
     which: (e, r) => (e === r ? `the executor and the reviewer both run ${e}` : `the executor runs ${e}, the reviewer ${r}`),

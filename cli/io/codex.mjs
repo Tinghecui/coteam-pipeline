@@ -4,21 +4,12 @@
 //
 // Codex reports tokens, not money: its runs count with `usd: 0`. limits.daily_runs and
 // limits.issue_max_runs are what hold it back (the doctor says so when it is used).
-import { join } from "node:path"
 import { unavailableFromText } from "../core/ledger.mjs"
 import { parseLines } from "./agent.mjs"
 
 export const CODEX_BIN = "codex"
 // Its credential and settings: OPENAI_API_KEY / CODEX_API_KEY, CODEX_HOME (where a login is kept).
 const MODEL_ENV = /^(OPENAI_|CODEX_)/
-// Given as a secret, used here and not passed on to the CLI (and so to the code it runs) as a
-// variable: CODEX_CONFIG_TOML, a config.toml (a provider of your own). It is written to a
-// CODEX_HOME of the run's own, outside the checkout, removed afterwards. It is a setting, not a
-// credential: the key stays in OPENAI_API_KEY / CODEX_API_KEY.
-// (No ChatGPT sign-in from a secret: its refresh token works once, and every run would start
-// from the same stored copy. A machine of the team's own keeps its login and renews it in place.)
-export const HOME_FILES = { CODEX_CONFIG_TOML: "config.toml" }
-const homeFiles = (env) => Object.entries(HOME_FILES).filter(([k]) => String(env?.[k] || "").trim())
 export const hasCodexCredential = (env) => Boolean(env?.OPENAI_API_KEY || env?.CODEX_API_KEY)
 // OPENAI_BASE_URL: an endpoint that speaks OpenAI's API in place of api.openai.com (a gateway or
 // relay). The CLI does not read that variable; it is given as the openai_base_url setting.
@@ -203,18 +194,10 @@ export const CODEX = {
   keepEnv: MODEL_ENV,
   fixedEnv: {},
   // `codex exec` with an API key reads CODEX_API_KEY; the secret is called OPENAI_API_KEY.
-  // With a config of its own, CODEX_HOME points at the run's own directory.
-  credentialEnv: (env, files) => ({
-    ...(!env?.CODEX_API_KEY && env?.OPENAI_API_KEY ? { CODEX_API_KEY: String(env.OPENAI_API_KEY) } : {}),
-    ...(homeFiles(env).length ? { CODEX_HOME: files.home } : {}),
-  }),
-  dropEnv: Object.keys(HOME_FILES),
+  credentialEnv: (env) => (!env?.CODEX_API_KEY && env?.OPENAI_API_KEY ? { CODEX_API_KEY: String(env.OPENAI_API_KEY) } : {}),
   scratch: [],
   hasCredential: hasCodexCredential,
-  prepare: ({ files, schema, env }) => ({
-    ...(schema ? { [files.schema]: JSON.stringify(strictSchema(typeof schema === "string" ? JSON.parse(schema) : schema)) } : {}),
-    ...Object.fromEntries(homeFiles(env).map(([k, name]) => [join(files.home, name), String(env[k])])),
-  }),
+  prepare: ({ files, schema }) => (schema ? { [files.schema]: JSON.stringify(strictSchema(typeof schema === "string" ? JSON.parse(schema) : schema)) } : {}),
   args: (o) => codexArgs(o),
   result: (raw, o) => codexResult(raw, o),
 }

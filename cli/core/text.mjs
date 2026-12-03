@@ -420,6 +420,7 @@ export const PLAN_TEXT = {
   record: {
     merge: (n, level) => `record mode: PR #${n} (level ${level}) would have been merged now`,
     default: (item, key) => `record mode: item #${item} is past its time, option ${key} would have been applied`,
+    release: (tag, prs) => `record mode: ${tag} would have been released now (${prs.map((n) => `PR #${n}`).join(", ")})`,
   },
   why: {
     owner: (text) => `an owner asked for a change: ${text}`,
@@ -454,12 +455,17 @@ export const PLAN_TEXT = {
       `${done} This issue stays open for an owner to verify the result: if it is right, close the issue. If it is not, say on this issue what is wrong and remove the "${label}" label: the pipeline takes it up again (for a PR split, add a row for what is still to do).`,
     update: (behind, base, again) =>
       `Approved, but ${behind} commit${behind === 1 ? "" : "s"} behind \`${base}\`: bringing the branch up to date${again ? " (asked again: the last request left no new commit)" : ""}. It is merged once CI is green on the new commit.`,
+    released: (tag) => `Released in ${tag}.`,
+    issueReleased: (pr, tag) => `PR #${pr} is released in ${tag}.`,
     carried: (from, head, base) => `The review of ${from} carries over to ${head}: that commit only merges \`${base}\` in, and \`${base}\` changed none of the files this pull request changes.`,
   },
   status: {
     released: (who, item) => `Released by ${who ? `@${who}` : "default"}${item ? ` (#${item})` : ""}`,
     carried: (from, was) => `Carried over from ${from}${was ? `: ${was}` : ""}`,
   },
+  // The body of a GitHub Release the pipeline publishes (release.tag).
+  releaseNotes: (tag, since, prs) =>
+    [`## ${tag}`, "", since ? `Changes since ${since}:` : "Changes:", "", ...prs.map((p) => `- ${p.title.replace(/\r?\n/g, " ")} (#${p.pr}${p.issue ? `, for #${p.issue}${p.row ? ` row ${p.row}` : ""}` : ""})`), ""].join("\n"),
   // Why the review of the commit before does not carry over (core/uptodate.mjs).
   carry: {
     "not-update": () => "the new commit does more than merge the base branch in",
@@ -499,6 +505,9 @@ export const PLAN_TEXT = {
     inProgress: (pr) => `in progress in PR #${pr}`,
     blocked: (why) => `waits: ${why}`,
     closedNotRedone: (pr, label) => `PR #${pr} was closed without merging; put the "${label}" label on the issue to have it redone`,
+    unreleased: (latest) => `merged; not in a release yet${latest ? ` (the newest is ${latest})` : ""}`,
+    released: (tag) => `released${tag ? ` in ${tag}` : ""}`,
+    releasing: (tag) => `merged; released now as ${tag}`,
     verify: (label) => `merged; an owner verifies it and closes the issue (or removes "${label}" to hand it back)`,
     taken: (pr) => `taken by PR #${pr}, which is not the pipeline's`,
     working: "the executor is working on it",
@@ -571,7 +580,7 @@ export const BOARD_TEXT = {
   held: (why) => `Nothing new starts right now. ${why.charAt(0).toUpperCase()}${why.slice(1)}.`,
   failures: (n) => `${n} step${n === 1 ? "" : "s"} of the last round failed; the run's log says which.`,
   empty: (label) => `Nothing is in progress. Put the "${label}" label on an issue to hand it to the pipeline.`,
-  group: { person: "Needs a person", moving: "Moving", waiting: "Waiting", verify: "Merged, waiting for verification", idle: "Nothing to do" },
+  group: { person: "Needs a person", moving: "Moving", waiting: "Waiting", verify: "Merged, waiting for verification", unreleased: "Merged, waiting for a release", released: "Released (last 7 days)", idle: "Nothing to do" },
   col: { what: "What", status: "Where it is" },
   pr: (pr, issue, row) => `PR #${pr}${issue ? ` (#${issue}${row ? ` row ${row}` : ""})` : ""}`,
   issue: (issue, row) => `#${issue}${row ? ` row ${row}` : ""}`,
@@ -584,7 +593,7 @@ export const TICK_TEXT = {
   off: 'tick: mode is "off", nothing to do',
   gathered: (c) => `tick: ${c.issues} work issue${c.issues === 1 ? "" : "s"}, ${c.prs} open pipeline PR${c.prs === 1 ? "" : "s"}, ${c.items} open decision item${c.items === 1 ? "" : "s"}, ${c.running} executor run${c.running === 1 ? "" : "s"} going`,
   planned: (mode, c) =>
-    `tick (${mode}): fix ${c.dispatchFix}, rework ${c.dispatchRework}, review ${c.dispatchReview}, merge ${c.merge}, new items ${c.openItems}, answers ${c.applyAnswers}, defaults ${c.applyDefaults}, items closed ${c.closeItems}, rows marked ${c.markRows}, issues closed ${c.closeIssues}, brought up to date ${c.update}, reviews carried over ${c.carry}`,
+    `tick (${mode}): fix ${c.dispatchFix}, rework ${c.dispatchRework}, review ${c.dispatchReview}, merge ${c.merge}, new items ${c.openItems}, answers ${c.applyAnswers}, defaults ${c.applyDefaults}, items closed ${c.closeItems}, rows marked ${c.markRows}, issues closed ${c.closeIssues}, brought up to date ${c.update}, reviews carried over ${c.carry}, releases ${c.release}`,
   note: (line) => `  note: ${line}`,
   did: (what) => `  done: ${what}`,
   failed: (what, error) => `  FAILED: ${what}: ${error}`,
@@ -594,6 +603,7 @@ export const TICK_TEXT = {
   gatherFailed: (error) => `tick: could not read the repository state, nothing was done: ${error}`,
   noBot: "the pipeline's own login is not known (set PIPELINE_BOT): marks in comments are read whoever wrote them, and a review comment counts only when the commit status names it; merging still depends on the commit status only",
   noEvents: (n) => `could not read who labelled PR #${n}; its release label is ignored this round`,
+  noTags: (error) => `could not read the release tags (${error}); nothing is released or marked released this round`,
   noCompare: (n, error) => `could not compare PR #${n} with the base branch (${error})`,
   why: {
     record: 'mode is "record"',
@@ -608,7 +618,9 @@ export const TICK_TEXT = {
     closeItems: (e) => `close item #${e.item}: ${e.why}`,
     refreshItems: (e) => `rewrite item #${e.item} for the new commits of PR #${e.pr}`,
     notices: (e) => `say on #${e.on} that it waits for the daily budget`,
-    labels: (e) => `remove the label "${e.remove}" from #${e.on}`,
+    labels: (e) => (e.add ? `put the label "${e.add}" on #${e.on}` : `remove the label "${e.remove}" from #${e.on}`),
+    release: (e) => `release ${e.tag} (${e.prs.map((n) => `PR #${n}`).join(", ")})`,
+    released: (e) => `mark PR #${e.pr} released in ${e.tag}`,
     closeIssues: (e) => (e.verify ? `label #${e.issue} for verification: everything is merged` : `close #${e.issue}: everything is merged`),
     openItems: (e) => `open a decision item (${e.kind}, ${e.cause}) for ${e.pr ? `PR #${e.pr}` : `#${e.issue}`}`,
     merge: (e) => `merge PR #${e.pr} (${e.by})`,

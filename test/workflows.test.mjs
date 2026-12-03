@@ -355,7 +355,8 @@ test("every input a caller passes is declared by the reusable workflow, and requ
 test("the tick caller: triggers, one concurrency group, own-bot and fork events skipped", () => {
   const f = CALLER.find((c) => c.reusable === "tick")
   const t = code(f.text)
-  assert.deepEqual(parseCaller(f.text).triggers.sort(), ["check_suite", "issue_comment", "issues", "pull_request", "schedule", "status", "workflow_dispatch", "workflow_run"])
+  assert.deepEqual(parseCaller(f.text).triggers.sort(), ["check_suite", "issue_comment", "issues", "pull_request", "release", "schedule", "status", "workflow_dispatch", "workflow_run"])
+  assert.match(t, /^  release:\n    types: \[published\]$/m)
   assert.match(t, /^  issues:\n    types: \[labeled, unlabeled, closed, reopened\]$/m)
   assert.match(t, /^  issue_comment:\n    types: \[created\]$/m)
   assert.match(t, /^  pull_request:\n    types: \[closed, labeled, ready_for_review, synchronize\]$/m)
@@ -401,7 +402,7 @@ test("the starter config loads together with the preset it names, and explains e
     const m = /^\s*([a-z_0-9]+):/.exec(line)
     if (m) assert.match(lines[i - 1] || "", /^\s*#/, `templates/pipeline.yml: "${m[1]}" (line ${i + 1}) has no comment above it`)
   })
-  for (const key of ["version", "preset", "mode", "base", "owners", "stack", "setup", "test", "check", "ui_paths", "agents", "models", "review", "independent", "risk", "forbidden", "level3", "level2", "level1", "merge", "method", "auto_max_level", "default_after_hours", "require_up_to_date", "issues", "on_merge", "limits", "max_parallel", "max_rework", "issue_max_runs", "issue_max_usd", "daily_usd", "daily_runs", "executor_minutes", "reviewer_minutes", "labels", "work", "decide", "approved", "redo", "followup", "board", "verify", "self_hosted", "allow_public", "level_prefix", "status_context", "branch_prefix"])
+  for (const key of ["version", "preset", "mode", "base", "owners", "stack", "setup", "test", "check", "ui_paths", "agents", "models", "review", "independent", "risk", "forbidden", "level3", "level2", "level1", "merge", "method", "auto_max_level", "default_after_hours", "require_up_to_date", "issues", "on_merge", "release", "tag", "prefix", "track", "limits", "max_parallel", "max_rework", "issue_max_runs", "issue_max_usd", "daily_usd", "daily_runs", "executor_minutes", "reviewer_minutes", "labels", "work", "decide", "approved", "redo", "followup", "board", "verify", "released", "release_minor", "release_major", "self_hosted", "allow_public", "level_prefix", "status_context", "branch_prefix"])
     assert.match(text, new RegExp(`^\\s*(#\\s*)?${key}:`, "m"), `templates/pipeline.yml does not mention ${key}`)
 })
 

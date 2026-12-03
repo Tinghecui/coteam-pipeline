@@ -45,6 +45,10 @@ export const DEFAULTS = deepFreeze({
   // on_merge: "close" = an issue is closed once all its work is merged; "verify" = it stays
   // open with labels.verify until an owner has checked the result and closes it.
   issues: { on_merge: "close" },
+  // tag: after a round that merged pipeline pull requests, tag the newest merge commit
+  // <prefix><next version> and publish a GitHub Release. track: the tag pattern whose newest
+  // version counts as "released" on the board ("" = "<prefix>*" when tag is on, else off).
+  release: { tag: false, prefix: "v", track: "" },
   limits: {
     max_parallel: 2,
     max_rework: 4,
@@ -65,6 +69,9 @@ export const DEFAULTS = deepFreeze({
     level_prefix: "level:",
     board: "pipeline:board",
     verify: "pipeline:verify",
+    released: "pipeline:released",
+    release_minor: "release:minor",
+    release_major: "release:major",
   },
   status_context: "pipeline/review",
   branch_prefix: "pipeline/",
@@ -138,6 +145,11 @@ const SCHEMA = {
     require_up_to_date: yesNo,
   },
   issues: { on_merge: oneOf("close", "verify") },
+  release: {
+    tag: yesNo,
+    prefix: (v) => (typeof v === "string" && /^[A-Za-z0-9._/-]*$/.test(v) && !v.includes("..") ? "" : "must be a tag prefix such as v (letters, digits, . _ / -)"),
+    track: (v) => (typeof v === "string" && /^[A-Za-z0-9._/*-]*$/.test(v) && !v.includes("..") ? "" : "must be a tag pattern such as v* (letters, digits, . _ / - and *)"),
+  },
   limits: {
     max_parallel: int(1),
     max_rework: int(0),
@@ -148,7 +160,7 @@ const SCHEMA = {
     executor_minutes: int(1),
     reviewer_minutes: int(1),
   },
-  labels: { work: str, decide: str, approved: str, redo: str, followup: str, level_prefix: str, board: str, verify: str },
+  labels: { work: str, decide: str, approved: str, redo: str, followup: str, level_prefix: str, board: str, verify: str, released: str, release_minor: str, release_major: str },
   status_context: str,
   branch_prefix: (v) => (typeof v === "string" && /^[A-Za-z0-9][A-Za-z0-9._/-]*$/.test(v) ? "" : "must be a branch name prefix such as pipeline/"),
   board: yesNo,

@@ -125,6 +125,20 @@ issues:
   # right, say what is wrong on the issue and remove the label: the pipeline takes it up again.
   on_merge: close
 
+# Releases (only in mode "on" for tagging; tracking works in every mode).
+release:
+  # true: after a round that merged pipeline pull requests, the pipeline tags the newest merge
+  # commit with the next version and publishes a GitHub Release that lists those pull
+  # requests. The patch number goes up by one; put "release:minor" or "release:major"
+  # (labels.release_minor / release_major) on the pull request or its issue for more.
+  tag: false
+  # What goes in front of the version: v gives v1.4.2.
+  prefix: v
+  # The tags that are your releases, as a pattern (* is anything). The status board then shows
+  # which merged pull requests are released, and in which version, and labels them
+  # "pipeline:released". "" = "<prefix>*" when tag is true, otherwise no tracking.
+  track: ""
+
 # Brakes. The engine checks them before every run.
 limits:
   # Executor runs at the same time.
@@ -167,6 +181,13 @@ labels:
   board: "pipeline:board"
   # On an issue whose work is merged and waits for an owner to verify it (issues.on_merge: verify).
   verify: "pipeline:verify"
+  # On a merged pull request once a release contains it (release.track).
+  released: "pipeline:released"
+  # On a pull request (or its issue) whose release should raise the minor version instead
+  # of the patch number (release.tag).
+  release_minor: "release:minor"
+  # The same for the major version.
+  release_major: "release:major"
   # The reviewer labels each pull request with its level: level:0 ... level:3.
   level_prefix: "level:"
 

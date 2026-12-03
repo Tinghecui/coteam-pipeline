@@ -81,3 +81,20 @@ test("board: each line names its issue's title, shortened, with pipes escaped", 
   assert.ok(body.includes(`| #3 ${"x".repeat(79)}… | waits |`))
   assert.match(body, /\| #4 \| nothing \|/)
 })
+
+test("board: merged work waiting for verification, for a release, and released, below what is still moving", () => {
+  const body = renderBoard({
+    plan: planWith({
+      board: [
+        { pr: 41, issue: 3, row: 0, state: "released", text: "released in v1.2.0" },
+        { issue: 2, row: 0, state: "verify", text: "merged; an owner verifies it" },
+        { pr: 42, issue: 4, row: 0, state: "unreleased", text: "merged; not in a release yet" },
+        { issue: 9, row: 0, state: "working", text: "the executor is working on it" },
+      ],
+    }),
+    config,
+    now,
+  })
+  const heads = body.split("\n").filter((l) => l.startsWith("## "))
+  assert.deepEqual(heads, ["## Moving (1)", "## Merged, waiting for verification (1)", "## Merged, waiting for a release (1)", "## Released (last 7 days) (1)"])
+})

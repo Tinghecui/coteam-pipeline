@@ -10,10 +10,11 @@
 // role goes on, lists what failed and returns ok = false.
 import { renderBoard, sameBoard } from "../core/board.mjs"
 import { ciRuns } from "../core/decide.mjs"
-import { issueOfBranch, latestReview, markAuthors as authorsOf, parseMark } from "../core/marks.mjs"
+import { findMarks, issueOfBranch, latestReview, markAuthors as authorsOf, parseMark } from "../core/marks.mjs"
 import { GHOST_RUN_MS, FIX_WORKFLOW, REVIEW_WORKFLOW, emptyPlan, planTick } from "../core/plan.mjs"
 import { parseSpec } from "../core/spec.mjs"
 import { TICK_TEXT as TEXT } from "../core/text.mjs"
+import { globMatch, newestTag, trackOf } from "../core/release.mjs"
 import { carryOver } from "../core/uptodate.mjs"
 
 const MERGEABLE_TRIES = 3
@@ -29,7 +30,7 @@ export { TEXT }
 // The order the lists are carried out in. Bookkeeping first, decisions next, then what
 // follows from them; dispatches last, so a round that breaks half-way starts nothing it has
 // not recorded.
-export const ORDER = ["markRows", "applyAnswers", "applyDefaults", "carry", "merge", "update", "closeItems", "refreshItems", "labels", "closeIssues", "openItems", "nudges", "notices", "dispatchReview", "dispatchRework", "dispatchFix"]
+export const ORDER = ["markRows", "applyAnswers", "applyDefaults", "carry", "merge", "update", "closeItems", "refreshItems", "labels", "closeIssues", "release", "released", "openItems", "nudges", "notices", "dispatchReview", "dispatchRework", "dispatchFix"]
 
 const names = (labels) => (labels || []).map((l) => (typeof l === "string" ? l : l?.name)).filter(Boolean)
 const firstLine = (e) => String(e?.message || e).split("\n")[0].slice(0, 300)
@@ -159,9 +160,40 @@ export async function gather(io) {
   for (let page = 1; page <= CLOSED_PR_PAGES; page++) {
     const list = (await gh.get(`pulls?state=closed&sort=updated&direction=desc&per_page=100&page=${page}`)) || []
     for (const p of list) {
-      if (ours(p) && String(p.closed_at || "") >= cutoff) closedPrs.push({ number: p.number, title: p.title || "", head: { ref: p.head?.ref, sha: p.head?.sha }, merged_at: p.merged_at || null, closed_at: p.closed_at, labels: names(p.labels) })
+      if (ours(p) && String(p.closed_at || "") >= cutoff) closedPrs.push({ number: p.number, title: p.title || "", head: { ref: p.head?.ref, sha: p.head?.sha }, merged_at: p.merged_at || null, merge_commit_sha: p.merge_commit_sha || null, closed_at: p.closed_at, labels: names(p.labels) })
     }
     if (list.length < 100 || String(list[list.length - 1].updated_at || "") < cutoff) break
+  }
+
+  // ---- releases (release.track): the newest release, and which merged pull requests it contains ----
+  let release = null
+  const track = trackOf(config)
+  if (track) {
+    try {
+      // The tags under the pattern's fixed beginning, in one listing.
+      const fixed = track.split("*")[0]
+      const tags = (await gh.list(`git/matching-refs/tags/${fixed.split("/").map(encodeURIComponent).join("/")}`)).map((r) => String(r.ref || "").replace(/^refs\/tags\//, "")).filter((t) => globMatch(track, t))
+      const latest = newestTag(tags, track)
+      release = { latest, tags: tags.length, contained: {}, releasedIn: {} }
+      // A tag made more than an hour before a merge cannot contain it: no comparison needed.
+      const latestAt = latest ? String((await gh.get(`commits/${encodeURIComponent(latest)}`))?.commit?.committer?.date || "") : ""
+      for (const p of closedPrs.filter((x) => x.merged_at && x.merge_commit_sha)) {
+        if (p.labels.includes(L.released)) {
+          const said = findMarks("released", await comments(p.number), { authors: markAuthors }).pop()
+          release.releasedIn[p.number] = String(said?.tag || "")
+          continue
+        }
+        if (!latest || (latestAt && Date.parse(latestAt) < Date.parse(p.merged_at) - 3600000)) {
+          release.contained[p.number] = false
+          continue
+        }
+        const c = await gh.get(`compare/${encodeURIComponent(latest)}...${p.merge_commit_sha}`)
+        release.contained[p.number] = c?.status === "behind" || c?.status === "identical"
+      }
+    } catch (e) {
+      problems.push(TEXT.noTags(firstLine(e)))
+      release = null
+    }
   }
 
   // ---- decision items: the open ones with their comments, the lately closed ones without ----
@@ -247,7 +279,7 @@ export async function gather(io) {
 
   const fromEnv = String(io.env?.PIPELINE_HAS_CHECKS || "").toLowerCase()
   const repoHasChecks = ["true", "1", "yes"].includes(fromEnv) ? true : ["false", "0", "no"].includes(fromEnv) ? false : null
-  return { state: { issues, prs, otherPrs, closedPrs, items, ledger, runs, maintainers, markAuthors, repoHasChecks, refsDone }, problems, board }
+  return { state: { issues, prs, otherPrs, closedPrs, items, ledger, runs, maintainers, markAuthors, repoHasChecks, refsDone, release }, problems, board }
 }
 
 // ---------- execute ----------
@@ -282,6 +314,8 @@ async function step(a, { gh, config }, before) {
       return gh.dispatch(a.workflow, config.base, a.inputs)
     case "merge":
       return gh.put(`pulls/${a.pr}/merge`, { merge_method: a.method, sha: a.sha })
+    case "release":
+      return gh.post("releases", { tag_name: a.tag, target_commitish: a.target, name: a.tag, body: a.body })
     case "updateBranch":
       return gh.put(`pulls/${a.pr}/update-branch`, { expected_head_sha: a.sha })
     default:
@@ -305,7 +339,7 @@ export async function execute(plan, io) {
   for (const list of ORDER) {
     for (const entry of plan[list] || []) {
       const what = TEXT.what[list](entry)
-      if (config.mode !== "on" && (list === "merge" || list === "applyDefaults")) {
+      if (config.mode !== "on" && (list === "merge" || list === "applyDefaults" || list === "release")) {
         skip(list, what, TEXT.why.record)
         continue
       }

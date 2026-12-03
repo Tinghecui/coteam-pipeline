@@ -19,6 +19,9 @@ on:
   check_suite:
     types: [completed]
   status:
+  # A release that someone (or the pipeline) published: the board shows what it contains.
+  release:
+    types: [published]
   workflow_run:
     # Run a round as soon as an executor or a review ends.
     # ADD THE NAMES OF YOUR OWN CI WORKFLOWS HERE (their `name:`), for example "CI":

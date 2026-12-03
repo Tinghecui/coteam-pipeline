@@ -1365,3 +1365,49 @@ test("on_merge verify: merged work labels the issue for an owner instead of clos
   p = plan({ issues: [spec(1, { comments: done })] })
   assert.deepEqual(does(p.closeIssues[0]), ["closeIssue", "comment"])
 })
+
+// ---------- releases ----------
+
+test("release tracking: merged PRs the newest release contains are marked released (with the version); the others wait on the board", () => {
+  const merged = (n, minutes, o = {}) => closed(n, `pipeline/${n}-x`, { merged_at: ago(minutes), merge_commit_sha: `m${n}`, ...o })
+  const tracked = cfg({ release: { tag: false, prefix: "v", track: "v*" } })
+  const rel = { latest: "v1.0.0", contained: { 40: true, 41: false }, releasedIn: { 39: "v0.9.0" } }
+  const p = plan({ closedPrs: [merged(39, 900, { labels: ["pipeline:released"] }), merged(40, 60), merged(41, 10)], release: rel }, tracked)
+  assert.deepEqual(p.released.map((r) => [r.pr, r.tag]), [[40, "v1.0.0"]])
+  assert.deepEqual(does(p.released[0]), ["label", "comment"])
+  assert.deepEqual(parseMark("released", p.released[0].actions[1].body), { tag: "v1.0.0" })
+  assert.deepEqual(p.release, [])
+  const line = (n) => p.board.find((b) => b.pr === n)
+  assert.deepEqual([line(39).state, line(40).state, line(41).state], ["released", "released", "unreleased"])
+  assert.match(line(39).text, /released in v0\.9\.0/)
+  assert.match(line(41).text, /newest is v1\.0\.0/)
+  // no tracking: no lines for merged PRs
+  assert.deepEqual(plan({ closedPrs: [merged(40, 60)], release: null }).board, [])
+})
+
+test("release.tag: one release for the merged PRs no release contains, bumped by their labels, each PR marked; record mode only says so", () => {
+  const merged = (n, minutes, o = {}) => closed(n, `pipeline/${n}-x`, { merged_at: ago(minutes), merge_commit_sha: `m${n}`, title: `Change ${n}`, ...o })
+  const tagging = cfg({ release: { tag: true, prefix: "v", track: "" } })
+  const rel = { latest: "v1.2.3", contained: { 40: false, 41: false }, releasedIn: {} }
+  let p = plan({ closedPrs: [merged(41, 5), merged(40, 10)], release: rel }, tagging)
+  assert.deepEqual(p.release.map((r) => [r.tag, r.target, r.bump, r.prs]), [["v1.2.4", "m41", "patch", [40, 41]]])
+  const steps = p.release[0].actions
+  assert.deepEqual(steps.map((a) => a.do), ["release", "label", "comment", "label", "comment"])
+  assert.match(steps[0].body, /Changes since v1\.2\.3:\n\n- Change 40 \(#40, for #40\)\n- Change 41 \(#41, for #41\)/)
+  assert.deepEqual(p.board.map((b) => [b.pr, b.state]), [[40, "released"], [41, "released"]])
+  // a minor label on one of them; no release yet at all
+  p = plan({ closedPrs: [merged(40, 10, { labels: ["release:minor"] })], release: { latest: null, contained: { 40: false }, releasedIn: {} } }, tagging)
+  assert.equal(p.release[0].tag, "v0.1.0")
+  p = plan({ closedPrs: [merged(40, 10, { labels: ["release:minor"] })], release: rel }, tagging)
+  assert.equal(p.release[0].tag, "v1.3.0")
+  // the issue's release label goes on its open PR
+  p = plan({ issues: [issue(2, { labels: ["pipeline", "release:major"] })], prs: [pr(42, "pipeline/2-x", "h", { draft: true })] }, tagging)
+  assert.deepEqual(p.labels.map((l) => [l.on, l.add]), [[42, "release:major"]])
+  // record mode: nothing released
+  p = plan({ closedPrs: [merged(40, 10)], release: rel }, cfg({ mode: "record", release: { tag: true, prefix: "v", track: "" } }))
+  assert.deepEqual(p.release, [])
+  assert.ok(noted(p, /record mode: v1\.2\.4 would have been released now \(PR #40\)/))
+  // verify mode: the issue hears about it too
+  p = plan({ closedPrs: [merged(40, 10)], release: rel }, cfg({ issues: { on_merge: "verify" }, release: { tag: true, prefix: "v", track: "" } }))
+  assert.deepEqual(p.release[0].actions.map((a) => [a.do, a.on]), [["release", undefined], ["label", 40], ["comment", 40], ["comment", 40]])
+})

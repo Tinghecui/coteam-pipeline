@@ -16,6 +16,7 @@
 //   io.botLogin         the login(s) the token in use writes as, "" when not known
 import { DEFAULTS } from "../core/config.mjs"
 import { ciRuns, OWN_CHECK } from "../core/decide.mjs"
+import { trackOf } from "../core/release.mjs"
 
 export const CALLERS = [
   { file: "pipeline-tick.yml", reusable: "tick" },
@@ -82,6 +83,9 @@ export const TEXT = {
       followup: "Noted in a review, not blocking",
       board: "The pipeline's status board",
       verify: "Merged; waits for an owner to verify it and close the issue",
+      released: "A release contains this pull request",
+      releaseMinor: "Its release raises the minor version",
+      releaseMajor: "Its release raises the major version",
       level: (n) => `Risk level ${n}`,
     },
   },
@@ -216,6 +220,13 @@ export function neededLabels(config) {
     { name: L.followup, color: "c5def5", description: D.followup },
     { name: L.board, color: "c2e0c6", description: D.board },
     ...(config.issues?.on_merge === "verify" ? [{ name: L.verify, color: "fbca04", description: D.verify }] : []),
+    ...(trackOf(config) ? [{ name: L.released, color: "0e8a16", description: D.released }] : []),
+    ...(config.release?.tag
+      ? [
+          { name: L.release_minor, color: "bfd4f2", description: D.releaseMinor },
+          { name: L.release_major, color: "b60205", description: D.releaseMajor },
+        ]
+      : []),
     ...[0, 1, 2, 3].map((n) => ({ name: `${L.level_prefix}${n}`, color: LEVEL_COLORS[n], description: D.level(n) })),
   ]
 }

@@ -97,7 +97,7 @@ test("a complete installation passes, with nothing written", async () => {
 test("the role keeps to the io contract: no process, no child processes, no clock of its own", () => {
   const src = file("cli/roles/doctor.mjs")
   assert.ok(!/process\.|child_process|Date\.now|new Date\(/.test(src))
-  assert.deepEqual([...src.matchAll(/^import .* from "(.+)"$/gm)].map((m) => m[1]), ["../core/config.mjs", "../core/decide.mjs"])
+  assert.deepEqual([...src.matchAll(/^import .* from "(.+)"$/gm)].map((m) => m[1]), ["../core/config.mjs", "../core/decide.mjs", "../core/release.mjs"])
   // which check runs are the pipeline's own is known in one place, cli/core/decide.mjs
   assert.equal(OWN_CHECK, CORE_OWN_CHECK)
   assert.ok(!/OWN_CHECK = /.test(src))

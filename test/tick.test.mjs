@@ -60,8 +60,9 @@ function fakeIo(world, { config = cfg(), fail = () => false, env = {}, botLogin 
     if ((m = /^pulls\/(\d+)$/.exec(path))) return w.prs.find((p) => p.number === Number(m[1]))
     if ((m = /^commits\/(\w+)\/status/.exec(path))) return w.status[m[1]] || { statuses: [] }
     if ((m = /^commits\/(\w+)\/check-runs/.exec(path))) return w.checks[m[1]] || green
-    if ((m = /^commits\/(\w+)$/.exec(path)) && w.commits?.[m[1]]) return w.commits[m[1]]
+    if ((m = /^commits\/([\w.%-]+)$/.exec(path)) && w.commits?.[decodeURIComponent(m[1])]) return w.commits[decodeURIComponent(m[1])]
     if ((m = /^compare\/(.+)$/.exec(path)) && w.compare?.[m[1]]) return w.compare[m[1]]
+    if ((m = /^git\/matching-refs\/tags\/(.*)$/.exec(path))) return (w.tags || []).filter((t) => t.startsWith(m[1])).map((t) => ({ ref: `refs/tags/${t}` }))
     if ((m = /^actions\/workflows\/([\w.-]+)\/runs/.exec(path))) return { workflow_runs: w.runs[m[1]] || [] }
     if ((m = /^actions\/runs\/(\d+)\/jobs/.exec(path))) return { total_count: w.jobs?.[m[1]] ?? 0 }
     if (path.startsWith("collaborators")) return w.collaborators
@@ -128,7 +129,7 @@ test("one round, end to end: reads the state, carries the plan out in a safe ord
   const res = await run({ dry: false }, io)
   assert.equal(res.ok, true, JSON.stringify(res.failures))
   assert.deepEqual(res.failures, [])
-  assert.deepEqual(res.counts, { markRows: 1, applyAnswers: 1, applyDefaults: 0, carry: 0, merge: 2, update: 0, closeItems: 0, refreshItems: 0, labels: 0, closeIssues: 1, openItems: 1, nudges: 0, notices: 0, dispatchReview: 1, dispatchRework: 1, dispatchFix: 1 })
+  assert.deepEqual(res.counts, { markRows: 1, applyAnswers: 1, applyDefaults: 0, carry: 0, merge: 2, update: 0, closeItems: 0, refreshItems: 0, labels: 0, closeIssues: 1, release: 0, released: 0, openItems: 1, nudges: 0, notices: 0, dispatchReview: 1, dispatchRework: 1, dispatchFix: 1 })
   assert.deepEqual(short(calls), [
     // bookkeeping first: the merged PR is recorded on its issue
     "POST issues/6/comments",
@@ -408,7 +409,7 @@ test("gather: what cannot be read. Runs unreadable = nothing dispatched; the cor
 })
 
 test("the lists are carried out in the documented order and every list has its wording", async () => {
-  assert.deepEqual(ORDER, ["markRows", "applyAnswers", "applyDefaults", "carry", "merge", "update", "closeItems", "refreshItems", "labels", "closeIssues", "openItems", "nudges", "notices", "dispatchReview", "dispatchRework", "dispatchFix"])
+  assert.deepEqual(ORDER, ["markRows", "applyAnswers", "applyDefaults", "carry", "merge", "update", "closeItems", "refreshItems", "labels", "closeIssues", "release", "released", "openItems", "nudges", "notices", "dispatchReview", "dispatchRework", "dispatchFix"])
   const { TEXT } = await import("../cli/roles/tick.mjs")
   const { emptyPlan } = await import("../cli/core/plan.mjs")
   for (const list of ORDER) {
@@ -555,4 +556,34 @@ test("require_up_to_date: behind the base it is updated, not merged; the update 
   res = await run({ dry: false }, f.io)
   assert.deepEqual(short(f.calls), [])
   assert.ok(res.notes.some((n) => /could not compare PR #40/.test(n)))
+})
+
+// ---------- releases ----------
+
+test("release.tag: the round after a merge tags the newest merge commit and marks the PRs; tracking reads what is released already", async () => {
+  const config = cfg({ board: false, release: { tag: true, prefix: "v", track: "" } })
+  const merged = (n, minutes, o = {}) => ({ ...pull(n, `pipeline/${n}-x`, `h${n}`), state: "closed", merged_at: ago(minutes), closed_at: ago(minutes), merge_commit_sha: `m${n}`, ...o })
+  const w = {
+    closedPrs: [merged(41, 5), merged(40, 30), merged(39, 600, { labels: [label("pipeline:released")] })],
+    comments: { 39: [comment(`${mark("released", { tag: "v1.2.2" })}\nReleased in v1.2.2.`)] },
+    tags: ["v1.2.3", "v1.2.2", "vendor", "w9.9.9"],
+    commits: { "v1.2.3": { commit: { committer: { date: ago(120) } } } },
+  }
+  const f = fakeIo(w, { config })
+  const res = await run({ dry: false }, f.io)
+  assert.equal(res.ok, true, JSON.stringify(res.failures))
+  // the tag is older than both merges: no comparison was needed
+  assert.ok(!f.reads.some((r) => r.startsWith("compare/")))
+  assert.deepEqual(short(f.calls), ["POST releases", "POST issues/40/labels", "POST issues/40/comments", "POST issues/41/labels", "POST issues/41/comments"])
+  assert.deepEqual({ ...f.calls[0].body, body: "" }, { tag_name: "v1.2.4", target_commitish: "m41", name: "v1.2.4", body: "" })
+  assert.match(f.calls[0].body.body, /- PR 40 \(#40, for #40\)/)
+  // tracking only, a newer tag that contains one of them: marked released, nothing tagged
+  const g = fakeIo({ ...w, commits: { "v1.2.3": { commit: { committer: { date: ago(1) } } } }, compare: { "v1.2.3...m40": { status: "behind" }, "v1.2.3...m41": { status: "diverged" } } }, { config: cfg({ board: false, release: { tag: false, prefix: "v", track: "v*" } }) })
+  await run({ dry: false }, g.io)
+  assert.deepEqual(short(g.calls), ["POST issues/40/labels", "POST issues/40/comments"])
+  // tags that cannot be read: nothing released, said why
+  const h = fakeIo({ ...w, failRead: (p) => p.startsWith("git/") }, { config })
+  const r3 = await run({ dry: false }, h.io)
+  assert.deepEqual(short(h.calls), [])
+  assert.ok(r3.notes.some((n) => /could not read the release tags/.test(n)))
 })

@@ -37,7 +37,7 @@
 //     otherPrs:  [{ number, title, body, head: { ref } }]
 //                every other open PR (a person's own branch, a fork). Read for one thing: a PR that
 //                says it closes a work issue ("Fixes #n") means a person has taken that issue
-//     closedPrs: [{ number, title, head: { ref, sha }, merged_at, closed_at, labels: [name] }]
+//     closedPrs: [{ number, title, head: { ref, sha }, merged_at, merge_commit_sha, closed_at, labels: [name] }]
 //                PRs on the prefix closed in the last 7 days, merged or not
 //     items:     [{ number, title, body, state, created_at, user: { login }, comments: [comment] }]
 //                decision items (labels.decide): every open one with its comments, plus the ones
@@ -52,6 +52,11 @@
 //                                                comment counts only when the commit status names it
 //     repoHasChecks: true | false | null         does the repo run checks on PRs; null = work it out from timing
 //     refsDone:  { <number>: true }              "#123" dependencies of spec rows that are closed / merged
+//     release:   { latest, contained: { <pr>: bool }, releasedIn: { <pr>: tag } } | null
+//                with release.track (core/release.mjs trackOf): the newest release tag (null: none
+//                yet); for each merged PR in closedPrs, whether that tag contains its merge commit,
+//                or (labelled labels.released already) the tag its `released` mark names.
+//                null = no tracking, or the tags could not be read
 //   }
 //
 // ---------------------------------------------------------------------------------------
@@ -64,6 +69,7 @@
 //   { do: "closePr", pr }                   { do: "closeIssue", issue, reason }
 //   { do: "openIssue", title, body, labels } { do: "dispatch", workflow, inputs }
 //   { do: "merge", pr, sha, method }        { do: "updateBranch", pr, sha }   (merge the base into the PR branch)
+//   { do: "release", tag, target, body }    (tag `target` and publish a GitHub Release)
 // A "status" step with `link: "comment"` points at the comment the step before it wrote.
 // Inside one entry the steps that make the entry idempotent (marks, labels, statuses) come
 // first and plain comments last; when a step fails the rest of that entry is skipped.
@@ -88,7 +94,11 @@
 //     dispatchFix:    [{ issue, row, actions }]
 //     merge:          [{ pr, sha, method, issue, row, by: "review" | "answer" | "label" | "default", item?, actions }]
 //                     skipped by the role in record mode (a `notes` line says what would have been merged)
-//     labels:         [{ on, remove, actions }]                       a one-time request label that has nothing left to do
+//     labels:         [{ on, remove | add, actions }]                 a one-time request label that has nothing left to do;
+//                     a release label of the issue copied to its PR (release.tag)
+//     release:        [{ tag, target, bump, prs: [n], actions }]      merged PRs no release contains: tagged and
+//                     released (release.tag; mode "on" only), and each PR marked released
+//     released:       [{ pr, tag, actions }]                          a merged PR the newest release contains (release.track)
 //     carry:          [{ pr, sha, from, actions }]                    the review of commit `from` carried over to the new
 //                     head, which only merged the base branch in (merge.require_up_to_date)
 //     update:         [{ pr, sha, behind, by, item?, actions }]       ready to merge but behind the base branch: brought up
@@ -99,7 +109,7 @@
 //     held:           why nothing new starts this round ("" = it may)
 //     board:          [{ pr?, issue, row, state, text, item? }]   where every piece of work is and what it waits for,
 //                     one entry per open pipeline PR and per work issue (core/board.mjs renders it)
-//                     state: working | queued | checks | owner | stuck | merging | verify | idle
+//                     state: working | queued | checks | owner | stuck | merging | verify | unreleased | released | idle
 //   }
 // An entry that follows from an answer (`item` set on a merge or a rework) must be skipped by
 // the role when applying that answer failed.
@@ -109,6 +119,7 @@ import { agentCooldown, budget, countedRuns, NOT_AN_ATTEMPT } from "./ledger.mjs
 import { activeClaims, believedReviews, closedRows, countSince, findMarks, hasMark, isAfter, issueOfBranch, latestReview, mark, reworkObsolete, reworks, rowOfBranch, takesIssue, trustedComments } from "./marks.mjs"
 import { parseSpec, specProgress } from "./spec.mjs"
 import { PLAN_TEXT as TEXT } from "./text.mjs"
+import { bumpOf, nextTag } from "./release.mjs"
 import { UPDATE_RETRY_MS } from "./uptodate.mjs"
 
 export const FIX_WORKFLOW = "pipeline-fix.yml"
@@ -169,6 +180,8 @@ export function emptyPlan(mode) {
     merge: [],
     carry: [],
     update: [],
+    release: [],
+    released: [],
     labels: [],
     waiting: [],
     notes: [],
@@ -808,6 +821,11 @@ export function planTick(state, config, now = new Date()) {
       plan.merge.push({ ...res.merge, by, ...tie, actions: [{ do: "merge", pr: n, sha: res.merge.sha, method: res.merge.method }] })
       if (config.mode !== "on") note(TEXT.record.merge(n, res.merge.level))
     }
+    // A release label on the issue goes on the PR too: the issue may be closed by the time the release is made.
+    if (config.release?.tag) {
+      const iss = issuesByNo.get(issueOf(pr))
+      for (const l of [L.release_minor, L.release_major]) if (l && iss?.labels.includes(l) && !pr.labels.includes(l)) plan.labels.push({ on: n, add: l, actions: [{ do: "label", on: n, add: l }] })
+    }
     if (res.update) {
       const u = res.update
       plan.update.push({
@@ -1033,6 +1051,39 @@ export function planTick(state, config, now = new Date()) {
     held.push({ on: n, comments: cs })
   }
 
+  // ---- releases ----
+  const rel = state.release
+  if (rel && typeof rel === "object") {
+    const merged = closedPrs.filter((p) => p.merged_at && p.merge_commit_sha).sort((a, b) => ms(a.merged_at) - ms(b.merged_at))
+    const markReleased = (p, tag) => [
+      { do: "label", on: p.number, add: L.released },
+      { do: "comment", on: p.number, body: `${mark("released", { tag })}\n${TEXT.comment.released(tag)}` },
+      // Whoever verifies the issue wants to know from when the change can be seen.
+      ...(verifyMode && issueOf(p) ? [{ do: "comment", on: issueOf(p), body: TEXT.comment.issueReleased(p.number, tag) }] : []),
+    ]
+    const line = (p, state, text) => show(`pr:${p.number}`, { pr: p.number, issue: issueOf(p), row: rowOf(p), state, text })
+    const pending = []
+    for (const p of merged) {
+      if (Object.hasOwn(rel.releasedIn || {}, p.number)) line(p, "released", B.released(rel.releasedIn[p.number]))
+      else if (rel.contained?.[p.number] === true) {
+        plan.released.push({ pr: p.number, tag: rel.latest, actions: markReleased(p, rel.latest) })
+        line(p, "released", B.released(rel.latest))
+      } else if (rel.contained?.[p.number] === false) {
+        pending.push(p)
+        line(p, "unreleased", B.unreleased(rel.latest))
+      }
+    }
+    if (config.release?.tag && pending.length) {
+      const tag = nextTag(rel.latest, bumpOf(pending, L), config.release.prefix)
+      if (config.mode === "on") {
+        const target = pending[pending.length - 1].merge_commit_sha
+        const notes = pending.map((p) => ({ pr: p.number, title: p.title, issue: issueOf(p), row: rowOf(p) }))
+        plan.release.push({ tag, target, bump: bumpOf(pending, L), prs: pending.map((p) => p.number), actions: [{ do: "release", tag, target, body: TEXT.releaseNotes(tag, rel.latest, notes) }, ...pending.flatMap((p) => markReleased(p, tag))] })
+        for (const p of pending) line(p, "released", B.releasing(tag))
+      } else note(TEXT.record.release(tag, pending.map((p) => p.number)))
+    }
+  }
+
   // ---- hand out what may run ----
   if (overDaily && (reworkCands.length || fixCands.length || reviewCands.length)) note(TEXT.note.daily(spend.reason))
   // The log is not where an owner looks. Without a word on the issue itself, work that waits
@@ -1102,7 +1153,7 @@ export function planTick(state, config, now = new Date()) {
   }
   // The title of the issue (a pull request's own, when its issue is not open) says what it is.
   const titles = new Map((state.issues || []).map((i) => [`issue:${i.number}`, i.title]))
-  for (const p of state.prs || []) titles.set(`pr:${p.number}`, p.title)
+  for (const p of [...(state.closedPrs || []), ...(state.prs || [])]) titles.set(`pr:${p.number}`, p.title)
   const titleOf = (e) => titles.get(`issue:${e.issue}`) || (e.pr && titles.get(`pr:${e.pr}`)) || ""
   plan.board = [...board.values()].map((e) => ({ ...e, title: titleOf(e) })).sort((a, b) => (a.pr ? 0 : 1) - (b.pr ? 0 : 1) || (a.pr || a.issue) - (b.pr || b.issue))
   return plan

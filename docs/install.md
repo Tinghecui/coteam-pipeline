@@ -460,6 +460,34 @@ close the issue. When it is not, write on the issue what is wrong and remove the
 `pipeline:verify` label: the pipeline works on it again (for a PR split, add a row for what
 is still to do).
 
+## Releases
+
+The pipeline can follow your releases and make them.
+
+```yaml
+release:
+  track: "v*"
+```
+
+shows on the status board which merged pull requests are released, and in which version
+("Merged, waiting for a release" and "Released (last 7 days)"), and labels them
+`pipeline:released`. Your releases are the tags that match the pattern and end in a version
+(`1.4.2`); the highest version is the newest release. For the board to update as soon as you
+release, the tick caller needs the `release: types: [published]` trigger of the template.
+
+```yaml
+release:
+  tag: true
+  prefix: v
+```
+
+makes the releases too (in mode `on`): after each round that merged pipeline pull requests,
+the pipeline tags the newest merge commit with the next version and publishes a GitHub
+Release that lists them. The patch number goes up by one; put `release:minor` or
+`release:major` on the pull request or its issue for more. The first release is `v0.1.0`.
+A workflow of yours that runs `on: release` then deploys it. With `tag: true`, tracking is
+on by itself (`<prefix>*`). Create the labels first, or let the doctor's `--fix` do it.
+
 ## What runs where and what it can access
 
 The executor and the reviewer each run as **three jobs on three separate runners**. The

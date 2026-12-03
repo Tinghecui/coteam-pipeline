@@ -391,6 +391,25 @@ Everything here is off by default; with the defaults a round plans what `v0.5.x`
   label to hand it back: a single task is then dispatched again (the merged PR is on record,
   as for a reopened issue); a spec issue whose rows are all merged waits for a new row.
   Rejected: removing the work label (a failed half-step would lose the issue from every list).
+- **Release tracking** (`cli/core/release.mjs`, gather in `tick.mjs`): `release.track`
+  (default `""`; `<prefix>*` when `release.tag` is on) is a tag pattern. The gather lists
+  `git/matching-refs/tags/<fixed part>`, takes the highest version among matching tags
+  (tags without `x.y.z` at the end are ignored) and, for every merged PR in `closedPrs`
+  (now with `merge_commit_sha`), compares `<tag>...<merge commit>`: `behind` / `identical`
+  = contained. A tag whose commit is more than an hour older than the merge is not compared.
+  PRs already labelled `labels.released` are not compared; their `released` mark gives the
+  version. The plan (list `released`) labels and marks a contained PR, and the board has
+  "Merged, waiting for a release" and "Released (last 7 days)". The tick caller also runs
+  on `release: published`.
+- **`release.tag`** (list `release`, after `closeIssues`; mode `on` only): every merged PR
+  no release contains goes into one release per round: `POST releases` with
+  `<prefix><next>` on the newest of their merge commits, then each PR is labelled and
+  marked (in verify mode the issue is told the version). Patch by default;
+  `labels.release_minor` / `release_major` on a PR (copied from its issue while the PR is
+  open, since the issue may be closed by the time of the release) raise more. No release
+  yet: `0.1.0`. Idempotent through the tag itself: next round the new tag contains them.
+  One release per round, not per PR: the merges of a round land together. Rejected:
+  commit-message conventions for the bump (the executor writes those messages).
 
 ## Roles and io (added after the core landed)
 

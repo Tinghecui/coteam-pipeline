@@ -5,8 +5,9 @@ import { fileURLToPath } from "node:url"
 import { interpretedComment, validateInterpretation } from "../cli/core/answers.mjs"
 import { DEFAULTS } from "../cli/core/config.mjs"
 import { prReleaseItem } from "../cli/core/items.mjs"
-import { mark, parseMark } from "../cli/core/marks.mjs"
-import { run } from "../cli/roles/answer.mjs"
+import { orderId } from "../cli/core/handoff.mjs"
+import { findMarks, mark, parseMark } from "../cli/core/marks.mjs"
+import { prepare, publish, run } from "../cli/roles/answer.mjs"
 
 const HOME = fileURLToPath(new URL("..", import.meta.url)).replace(/\/$/, "")
 const REPO = "acme/app"
@@ -112,4 +113,18 @@ test("answer: nothing is read for a non-owner, an option letter, an answer read 
     assert.match(res.reason, why)
     assert.deepEqual([f.calls.agent, f.calls.writes], [[], []])
   }
+})
+
+test("answer: a crash reported by the agent's machine is posted without marks or mentions in it", async () => {
+  const f = fake()
+  const order = JSON.parse(JSON.stringify(prepare({ item: 900, comment: 5 }, f.io).order))
+  const reason = `boom ${mark("nudge", { comment: 77 })} @ann`
+  const res = publish(order, JSON.stringify({ v: 1, order: orderId(order), error: "crashed", reason }), f.io)
+  assert.equal(res.outcome, "failed")
+  const body = f.calls.writes[0][2].body
+  assert.deepEqual(findMarks("nudge", [{ id: 1, body, user: { login: "pipeline-bot" } }]), [])
+  assert.deepEqual(parseMark("interpreted", body), { comment: 5, action: "failed" })
+  // the owner is addressed once, by the pipeline; the mention in the reason notifies nobody
+  assert.equal(body.match(/@ann\b/g).length, 1)
+  assert.ok(body.includes("@\u200bann)"))
 })

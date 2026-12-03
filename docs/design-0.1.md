@@ -442,7 +442,11 @@ Both off by default.
   `new_issue` and a failed reading wait for the owner. A reading not back within the
   reviewer's limit plus 30 minutes is not asked for again. Ledger role `answerer`: counts
   towards the daily runs and spend. The prepare job checks again that an owner wrote the
-  comment (config.owners, else admin/maintain on the repository).
+  comment (config.owners, else admin/maintain on the repository). While an owner's words are
+  to be read, being read, read and not due, or read as no option, the item's default
+  (`default_after_hours`) is not applied: the owner has spoken. A reading lost is said once
+  on the item, as a failed `interpreted` mark. `apply_after_minutes` is at least 5: the item
+  quotes the pull request and its review, which can steer the reading.
   Rejected: letting the agent apply its reading at once (a wrong reading would merge);
   free-form actions (anything beyond choosing among the item's options needs a person).
 - **`stack.preview`** (`cli/core/previews.mjs`, `cli/roles/preview-store.mjs`): a shell
@@ -464,8 +468,11 @@ Both off by default.
   checkout and the prompt names them. The tick reads the branch's top folders and, list
   `prune`, writes the branch anew as one commit without parents without the folders of pull
   requests that are not open and were not closed in the last `PRUNE_DAYS` (7); nothing left,
-  the branch is deleted. A screenshot saved between that read and that write is lost (the
-  link in its description breaks until the next rework).
+  the branch is deleted. The folders are read first in `gather`, before the pull requests, so
+  every folder seen belongs to a pull request in the lists. A screenshot saved between the
+  prune step's own read and its write is lost (the link in its description breaks until the
+  next rework); so are those of a pull request closed lately that fell off the 300 closed
+  pull requests the tick reads.
   Rejected: committing the images to the pull request's branch (they would be merged);
   uploading them as issue attachments (no API for it); Actions artifacts (they need a login
   to see and expire on their own schedule); keeping the branch's history (every clone would

@@ -328,8 +328,11 @@ export function prepare(opts, io) {
       }
     }
     // ---- the screenshots of this head (stack.preview), or the ones its description shows ----
+    // The folder they go in must not be a path of the change itself (a file, or a link that
+    // would point the writes elsewhere): then the reviewer goes without them.
     if (String(config.stack?.preview || "").trim()) {
       try {
+        if (git.git(["ls-tree", MERGE_REF, "--", PREVIEW_DIR]).trim()) throw new Error(`the change has a path ${PREVIEW_DIR}`)
         const at = previewBranch(config)
         order.previews = loadShots(gh, at, previewFolder(number, sha))
         const shown = new RegExp(`/pr-${number}/([0-9a-f]{12})/`).exec(String(pr.body || ""))?.[1]
@@ -379,10 +382,15 @@ export async function agent(order, io) {
       git.git(["init", "-q"])
       git.remote(["fetch", "-q", "--no-tags", `--depth=${FETCH_DEPTH}`, git.url, `+${order.mergeSha}:${MERGE_REF}`])
       git.git(["checkout", "-q", "--detach", MERGE_REF])
-      // The screenshots go next to the code, where the prompt says they are.
-      for (const p of cleanPreviews(order.previews)) io.fs.write(`${dir}/${PREVIEW_DIR}/${p.name}`, Buffer.from(p.b64, "base64"))
     } catch (e) {
       return { v: 1, order: orderId(order), error: "checkout", reason: firstLine(e) }
+    }
+    // The screenshots go next to the code, where the prompt says they are (prepare made sure
+    // the change has nothing at that path). Without them the review goes on.
+    try {
+      for (const p of cleanPreviews(order.previews)) io.fs.write(`${dir}/${PREVIEW_DIR}/${p.name}`, Buffer.from(p.b64, "base64"))
+    } catch (e) {
+      io.log(`the screenshots were not written: ${firstLine(e)}`)
     }
     let res
     try {

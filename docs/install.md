@@ -509,7 +509,10 @@ agent: the reviewer's CLI and model, with read-only tools and nothing else to re
 only pick one of the item's options (with your instructions, for a rework), open a new plain
 issue for a separate request (nobody works on it until you label it), or ask you back. It
 says on the item how it read you; a choice is applied `apply_after_minutes` later (default
-15), so you can correct it by writing again before then. Each reading is an agent run and
+15, at least 5), so you can correct it by writing again before then. The item's text quotes
+the pull request and its review, which an outsider's change can steer: read what the agent
+says it understood. While your words are being read, or after it asked you back, the
+item's default option is not applied. Each reading is an agent run and
 counts towards `limits.daily_runs` and `limits.daily_usd`.
 
 ## Screenshots of visible changes
@@ -534,6 +537,8 @@ the end of the pull request's description. The reviewer gets them with the code;
 can open images (Claude Code can) looks at them. The tick removes the screenshots of pull
 requests closed more than 7 days ago by writing that branch anew.
 
+- The command must end: stop the server it started before it exits, or the job waits for it
+  until the checks' time limit and keeps no screenshots.
 - If your CI runs on pushes to every branch, leave `pipeline/previews` out, or each saved
   screenshot starts a CI run.
 - A branch rule that forbids force pushes or deleting branches under `pipeline/` also stops

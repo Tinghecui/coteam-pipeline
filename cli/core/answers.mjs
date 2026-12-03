@@ -57,7 +57,8 @@ export function validateInterpretation(out, item) {
 // The comment that records a reading on the item (or that it failed: action "failed", why).
 //   v: validateInterpretation's result; comment: { id, by }; issue: the number opened for new_issue
 export function interpretedComment(v, { comment, by, issue = 0, applyAfter = 0, why = "" }) {
-  if (v.invalid || why) return `${mark("interpreted", { comment, action: "failed" })}\n${TEXT.comment.failed(by, why || v.invalid)}`
+  // why may quote the agent's machine (a crash reason): it is cleaned like the agent's own text.
+  if (v.invalid || why) return `${mark("interpreted", { comment, action: "failed" })}\n${TEXT.comment.failed(by, line(why || v.invalid, 600))}`
   const m = { comment, action: v.action, ...(v.key ? { key: v.key } : {}), ...(v.text ? { text: v.text } : {}), ...(issue ? { issue } : {}) }
   const head = `${mark("interpreted", m)}\n${TEXT.comment.reading(by, v.reading)}`
   if (v.action === "choose") return `${head}\n\n${TEXT.comment.choose(v.key, v.text, applyAfter)}`

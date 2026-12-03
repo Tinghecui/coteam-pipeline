@@ -1482,6 +1482,38 @@ test("answers.agent: an owner's plain words are sent to be read (once); the read
   assert.deepEqual(p.interpret, [])
 })
 
+test("answers.agent: an item past its time is not settled by default once an owner answered it in plain words", () => {
+  const on = cfg({ answers: { agent: true, apply_after_minutes: 15 } })
+  const extra = { ask: "Keep archived entries out of the export?", options: [{ what: "Leave them out", pros: "small", cons: "incomplete" }, { what: "Include them", pros: "complete", cons: "slow" }], recommend: 1 }
+  const two = reviewed(40, "pipeline/1-x", "h", "approve", 2, { reviewExtra: extra })
+  const old = new Date(now.getTime() - 25 * 3600000)
+  const item = (...comments) => itemIssue(900, prAskItem({ pr: two, review: { level: 2, ...extra }, config: on, now: old, issue: 1 }), { comments })
+  const words = answer("not yet, make the button smaller first", "ann", ago(30))
+  const sent = m("interpret", { comment: words.id }, { at: ago(25) })
+  const cases = {
+    "to be read": [words],
+    "being read": [words, sent],
+    "read, not due yet": [words, sent, m("interpreted", { comment: words.id, action: "choose", key: "B", text: "smaller" }, { at: ago(5) })],
+    "asked back": [words, sent, m("interpreted", { comment: words.id, action: "ask" }, { at: ago(20) })],
+    "lost": [words, m("interpret", { comment: words.id }, { at: ago(24 * 60) })],
+  }
+  for (const [name, comments] of Object.entries(cases)) {
+    const p = plan({ prs: [two], items: [item(...comments)] }, on)
+    assert.deepEqual([p.applyDefaults, p.merge], [[], []], name)
+    assert.ok(noted(p, /item #900: @ann answered in plain words; the default option is not applied/), name)
+  }
+  // a reading that never came back: the owner is told once, with a failed reading's mark that ends the wait
+  const lost = plan({ prs: [two], items: [item(...cases.lost)] }, on)
+  assert.equal(lost.notices.length, 1)
+  const told = lost.notices[0].actions[0]
+  assert.deepEqual([told.do, told.on, parseMark("interpreted", told.body)], ["comment", 900, { comment: words.id, action: "failed" }])
+  assert.match(told.body, /no reading came back in time/)
+  const after = plan({ prs: [two], items: [item(...cases.lost, c(told.body, { at: ago(1) }))] }, on)
+  assert.deepEqual([after.notices, after.applyDefaults, after.interpret], [[], [], []])
+  // without answers.agent plain words are not an answer, and the default applies as before
+  assert.deepEqual(plan({ prs: [two], items: [item(words)] }).applyDefaults.map((d) => d.key), ["A"])
+})
+
 test("stack.preview: the screenshots of PRs closed more than 7 days ago are pruned in one entry; open and lately closed ones stay", () => {
   const folders = ["pr-3", "pr-4", "pr-5", "pr-6", "notes"]
   const p = plan({

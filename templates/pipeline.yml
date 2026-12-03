@@ -139,7 +139,8 @@ answers:
   # pipeline-answer.yml workflow; each reading is an agent run and counts towards the limits.
   agent: false
   # A choice the agent read is applied this many minutes after it said so, unless an owner
-  # writes on the item before that (to correct it). 0 = in the next round.
+  # writes on the item before that (to correct it). At least 5: the item's text comes partly
+  # from pull requests, and a reading it steered must leave the owner time to see it.
   apply_after_minutes: 15
 
 # Releases (only in mode "on" for tagging; tracking works in every mode).

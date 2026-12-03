@@ -124,6 +124,7 @@
 //   }
 // An entry that follows from an answer (`item` set on a merge or a rework) must be skipped by
 // the role when applying that answer failed.
+import { interpretedComment } from "./answers.mjs"
 import { ciRuns, isBaseCheck, mergeable, REVIEW_RETRIES } from "./decide.mjs"
 import { appliedWords, decisionComment, fmtTime, parseAnswer, parseItem, prAskItem, prReleaseItem, stuckItem, TEXT as ITEM_TEXT } from "./items.mjs"
 import { agentCooldown, budget, countedRuns, NOT_AN_ATTEMPT } from "./ledger.mjs"
@@ -384,7 +385,10 @@ export function planTick(state, config, now = new Date()) {
   const readWords = Boolean(config.answers?.agent)
   const applyAfterMs = Number(config.answers?.apply_after_minutes ?? 15) * 60000
   // The newest answer by an owner on an open item: { key, text, by, comment } | { nudge } |
-  // { interpret: comment id, by } (to be read) | { waits } (being read, or read and not due yet) | null.
+  // { interpret: comment id, by } (to be read) | { waits } (being read, or read and not due yet) |
+  // { spoke: by } (words that were read as no option: a question back, a new issue, a failed or
+  // lost reading) | null. In all but the first two cases an owner has spoken: a default must
+  // not overrule them.
   const answerOf = (it) => {
     const nudged = new Set(findMarks("nudge", it.comments).map((m) => String(m.comment)))
     const readings = new Map(findMarks("interpreted", it.comments).map((m) => [String(m.comment), m]))
@@ -405,19 +409,19 @@ export function planTick(state, config, now = new Date()) {
           if (!sent) return { interpret: c.id, by: who }
           if (nowMs - ms(sent.at) <= lim.reviewer_minutes * 60000 + REWORK_LOST_GRACE_MS) {
             note(TEXT.note.reading(it.number, who))
-            return { waits: true }
+            return { waits: true, spoke: who }
           }
           note(TEXT.note.readingLost(it.number, who))
-          return null
+          return { spoke: who, lost: c.id }
         }
         // A question back, a new issue, a reading that failed: the owner's next words decide.
-        if (r.action !== "choose") return null
+        if (r.action !== "choose") return { spoke: who }
         const opt = it.options.find((o) => o.key === r.key)
-        if (!opt || (opt.needsText && !String(r.text || "").trim())) return null
+        if (!opt || (opt.needsText && !String(r.text || "").trim())) return { spoke: who }
         const due = ms(r.at) + applyAfterMs
         if (nowMs < due) {
           note(TEXT.note.readAs(it.number, who, r.key, new Date(due).toISOString()))
-          return { waits: true }
+          return { waits: true, spoke: who }
         }
         return { key: r.key, text: String(r.text || ""), by: who, comment: c.id }
       }
@@ -475,6 +479,7 @@ export function planTick(state, config, now = new Date()) {
   const openByIssue = new Map()
   const answers = new Map() // item number -> answer
   const interpretCands = [] // owners' answers in plain words, to be read
+  const spoke = new Map() // item number -> the owner whose plain words hold its default
   for (const it of items.filter((i) => i.state === "open")) {
     const map = it.kind === "stuck" ? openByIssue : openByPr
     const target = it.kind === "stuck" ? it.issue : it.pr
@@ -523,8 +528,15 @@ export function planTick(state, config, now = new Date()) {
     if (a && "nudge" in a) {
       // An option that needs a sentence, answered without one: said once, then the item goes on waiting.
       if (a.nudge) plan.nudges.push({ item: it.number, comment: a.comment, key: a.key, actions: [{ do: "comment", on: it.number, body: `${mark("nudge", { comment: a.comment })}\n${ITEM_TEXT.receipt.needsText(a.key)}` }] })
-    } else if (a?.interpret) interpretCands.push({ item: it.number, comment: a.interpret, by: a.by })
-    else if (a && !a.waits) answers.set(it.number, a)
+    } else if (a?.interpret) {
+      interpretCands.push({ item: it.number, comment: a.interpret, by: a.by })
+      spoke.set(it.number, a.by)
+    } else if (a?.spoke) {
+      spoke.set(it.number, a.spoke)
+      // The owner was told their words are being read: they hear that nothing came of it, once
+      // (the failed reading's mark ends the wait).
+      if (a.lost) plan.notices.push({ on: it.number, day: nowIso.slice(0, 10), actions: [{ do: "comment", on: it.number, body: interpretedComment({}, { comment: a.lost, by: a.spoke, why: ANSWERS_TEXT.failure.lost }) }] })
+    } else if (a && !a.waits) answers.set(it.number, a)
   }
   // Was this already asked? (an item, open or closed, opened after the latest decision for the same thing)
   const askedBefore = (want, target, lastD) =>
@@ -827,7 +839,9 @@ export function planTick(state, config, now = new Date()) {
     }
     let res = evalPr(pr, v)
     // Past its time and still the question to ask: the recommended option applies (pr-ask only).
-    if (!v && it && !it.outdated && it.kind === "pr-ask" && it.due && it.recommend && config.merge.default_after_hours > 0 && nowMs >= ms(it.due) && res.want && sameAsk(it, res.want)) {
+    const defaultDue = !v && it && !it.outdated && it.kind === "pr-ask" && it.due && it.recommend && config.merge.default_after_hours > 0 && nowMs >= ms(it.due) && res.want && sameAsk(it, res.want)
+    if (defaultDue && spoke.has(it.number)) note(TEXT.note.spoke(it.number, spoke.get(it.number)))
+    else if (defaultDue) {
       const entry = applyEntry(it, { key: it.recommend, how: "default" })
       plan.applyDefaults.push(strip(entry))
       if (config.mode === "on") {

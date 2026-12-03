@@ -563,6 +563,26 @@ test("stack.preview: no screenshots of the head (the branch was brought up to da
   withStore(off)
   assert.equal(Object.hasOwn(prepare({ pr: 7 }, off.io).order, "previews"), false)
 
+  // the change itself has something at .pipeline-previews: no screenshots, the review goes on
+  const taken = fake({ cfg: config({ stack: { ...DEFAULTS.stack, ui_paths: ["src/**"], preview: "shoot" } }) })
+  withStore(taken)(`pr-7/${HEAD.slice(0, 12)}`, [{ name: "a", b64: PNG.toString("base64") }])
+  const makeGit = taken.io.makeGit
+  taken.io.makeGit = (o) => {
+    const g = makeGit(o)
+    const git = g.git
+    return { ...g, git: (args) => (args[0] === "ls-tree" ? ".pipeline-previews\n" : git(args)) }
+  }
+  const blocked = prepare({ pr: 7 }, taken.io)
+  assert.deepEqual([blocked.go, blocked.order.previews], [true, []])
+  assert.ok(taken.calls.log.some((l) => /the change has a path \.pipeline-previews/.test(l)))
+  // a write that fails costs the screenshots, not the review
+  taken.io.fs.write = () => {
+    throw new Error("EEXIST")
+  }
+  const res = await agent({ ...blocked.order, previews: cleanPreviews([{ name: "a", b64: PNG.toString("base64") }]) }, taken.io)
+  assert.equal(res.error, undefined)
+  assert.ok(taken.calls.log.some((l) => /the screenshots were not written: EEXIST/.test(l)))
+
   const broken = fake({ cfg: config({ stack: { ...DEFAULTS.stack, ui_paths: ["src/**"], preview: "shoot" } }) })
   withStore(broken, true)
   const first = prepare({ pr: 7 }, broken.io)

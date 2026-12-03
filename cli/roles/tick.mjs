@@ -87,6 +87,19 @@ export async function gather(io) {
   // slug, or GET /user); the executor and the reviewer go by the same value.
   const markAuthors = authorsOf(io.botLogin, io.env?.PIPELINE_BOT)
 
+  // ---- the folders on the screenshots branch (stack.preview) ----
+  // Read before the pull requests: a folder seen here was saved after its pull request was
+  // opened, so that pull request is in the lists below, and only theirs are kept.
+  let previews = null
+  if (String(config.stack?.preview || "").trim()) {
+    const branch = previewBranch(config)
+    try {
+      previews = { branch, folders: await previewFolders(gh, branch) }
+    } catch (e) {
+      problems.push(TEXT.previewsUnreadable(branch, firstLine(e)))
+    }
+  }
+
   // ---- work issues ----
   const issues = []
   for (const i of (await gh.list(`issues?state=open&labels=${label(L.work)}&per_page=100`)).filter((x) => !x.pull_request)) {
@@ -282,17 +295,6 @@ export async function gather(io) {
       } catch {
         refsDone[n] = false
       }
-    }
-  }
-
-  // ---- the folders on the screenshots branch (stack.preview) ----
-  let previews = null
-  if (String(config.stack?.preview || "").trim()) {
-    const branch = previewBranch(config)
-    try {
-      previews = { branch, folders: await previewFolders(gh, branch) }
-    } catch (e) {
-      problems.push(TEXT.previewsUnreadable(branch, firstLine(e)))
     }
   }
 

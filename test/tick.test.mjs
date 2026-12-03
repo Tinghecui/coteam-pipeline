@@ -627,9 +627,10 @@ test("stack.preview: the round reads the folders on the screenshots branch and p
   const { io, lines } = fakeIo(w, { config })
   const g = gitData()
   const { get, list, patch, del, post } = io.gh
+  const order = []
   Object.assign(io.gh, {
     get: (path) => g.get(path) ?? get(path),
-    list: (path) => g.list(path) ?? list(path),
+    list: (path) => (order.push(path), g.list(path) ?? list(path)),
     post: (path, body) => g.post(path, body) ?? post(path, body),
     patch: (path, body) => g.patch(path, body) ?? patch(path, body),
     del: (path) => g.del(path) ?? del(path),
@@ -639,6 +640,8 @@ test("stack.preview: the round reads the folders on the screenshots branch and p
 
   const { state } = await gather(io)
   assert.deepEqual(state.previews, { branch: "pipeline/previews", folders: ["pr-12", "pr-30", "pr-40"] })
+  // the folders are read before the pull requests: a folder seen belongs to a pull request in the lists
+  assert.ok(order.findIndex((p) => p.startsWith("git/matching-refs/heads/")) < order.findIndex((p) => p.startsWith("pulls?state=open")))
   const res = await run({}, io)
   assert.equal(res.counts.prune, 1)
   assert.deepEqual(Object.keys(g.files("pipeline/previews")).sort(), ["pr-30/abcdef012345/1-home.png", "pr-40/abcdef012345/1-home.png"])

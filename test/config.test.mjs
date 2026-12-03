@@ -142,6 +142,8 @@ test("cross checks: runs must fit the reworks; labels must differ", () => {
   assert.deepEqual(problemsOf("release:\n  tag: true\n  prefix: v\n  track: \"v*\"\n"), [])
   assert.deepEqual(problemsOf("release:\n  tag: false\n  track: \"release-*\"\n"), [])
   assert.match(problemsOf("release:\n  prefix: \"../x\"\n")[0], /release\.prefix: must be a tag prefix/)
+  // a reading is never applied before the owner could see it
+  assert.match(problemsOf("answers:\n  apply_after_minutes: 0\n")[0], /answers\.apply_after_minutes/)
   // screenshots are taken of changes to ui_paths: without any, the command would never run
   assert.match(problemsOf('stack:\n  preview: "npm run shots"\n')[0], /stack\.preview: screenshots are taken of changes to stack\.ui_paths, and it is empty/)
   assert.deepEqual(problemsOf('stack:\n  preview: "npm run shots"\n  ui_paths: ["src/**"]\n'), [])

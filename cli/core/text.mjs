@@ -555,8 +555,9 @@ export const PLAN_TEXT = {
     behindUnknown: (n) => `PR #${n} is approved, but whether it is behind the base branch could not be read; not merged this round`,
     releaseFailed: (tag, n) => `${tag} was asked for ${n} times and no such release exists: not asked again (a tag rule, or no Contents: write for the App?); make it by hand, or delete the "release-try" comments to try again`,
     reading: (item, by) => `item #${item}: @${by}'s answer is being read`,
-    readingLost: (item, by) => `item #${item}: reading @${by}'s answer left no result; it is not read again (an option letter is still taken)`,
+    readingLost: (item, by) => `item #${item}: reading @${by}'s answer left no result; it is not read again, and the item says so (an option letter is still taken)`,
     readingHeld: (item, why) => `item #${item}: an owner's answer waits to be read: ${why}`,
+    spoke: (item, by) => `item #${item}: @${by} answered in plain words; the default option is not applied`,
     readAs: (item, by, key, at) => `item #${item}: @${by}'s answer was read as option ${key}; applied after ${at} unless an owner writes before`,
     verifyUnknown: (n, label) => `#${n}: whether the "${label}" label was taken off by a person could not be read; left alone this round`,
     updatePending: (n) => `PR #${n}: bringing it up to date was asked for; waiting for the new commit`,
@@ -604,6 +605,7 @@ export const ANSWERS_TEXT = {
     noOutput: (rc) => `the agent ended without a reading (exit ${rc})`,
     noResult: "the agent's job left no result",
     crashed: (why) => `the agent's job failed: ${why}`,
+    lost: "no reading came back in time",
   },
   skip: {
     off: 'mode is "off"',

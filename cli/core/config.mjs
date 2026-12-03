@@ -30,7 +30,8 @@ export const DEFAULTS = deepFreeze({
   models: { executor: "", reviewer: "" },
   // independent: true = refuse a configuration in which one CLI both writes and reviews.
   review: { independent: false },
-  risk: { forbidden: [".github/**", ".coteam/**"], level3: [], level2: [], level1: [] },
+  // forbidden_except_new: files the executor may add under `forbidden` (not change or delete).
+  risk: { forbidden: [".github/**", ".coteam/**"], forbidden_except_new: [], level3: [], level2: [], level1: [] },
   // base_checks: checks and commit statuses that tell how the base branch is doing, not the
   // pull request (a gate that goes red on every open PR when the base is red). A merge still
   // waits for them to be green; their failing is never sent back to the executor.
@@ -118,7 +119,7 @@ const SCHEMA = {
   agents: { executor: oneOf(...AGENT_CLIS), reviewer: oneOf(...AGENT_CLIS) },
   models: { executor: text, reviewer: text },
   review: { independent: yesNo },
-  risk: { forbidden: list, level3: riskList, level2: riskList, level1: riskList },
+  risk: { forbidden: list, forbidden_except_new: list, level3: riskList, level2: riskList, level1: riskList },
   ci: { base_checks: list },
   merge: {
     method: oneOf("squash", "merge", "rebase"),

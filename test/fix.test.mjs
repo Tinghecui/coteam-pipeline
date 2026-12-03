@@ -363,6 +363,31 @@ test("forbidden path: the change is discarded, nothing is pushed", async () => {
   assert.equal(w.marks("claim", 5)[0].released, true)
 })
 
+test("forbidden_except_new: a new file there is pushed; changing an existing one, or adding a workflow, is still refused", async () => {
+  const setup = (agent) => {
+    const w = world()
+    w.config.risk = { ...w.config.risk, forbidden: [...w.config.risk.forbidden, "notes/**", "README.md"], forbidden_except_new: ["notes/*.md", "README.md", ".github/**"] }
+    w.agent = (cwd) => {
+      put(cwd, "src/list.js", "export const list = [1, 2, 3]\n")
+      agent(cwd)
+    }
+    return w
+  }
+  const added = setup((cwd) => put(cwd, "notes/2026-11-15-list.md", "why\n"))
+  assert.equal((await run({ issue: 5 }, added.io)).outcome, "pr")
+  assert.match(added.prompts[0].prompt, /you may create new files matching `notes\/\*\.md`, `README\.md`, `\.github\/\*\*`/)
+  const edited = setup((cwd) => put(cwd, "README.md", "# changed\n"))
+  assert.equal((await run({ issue: 5 }, edited.io)).outcome, "forbidden")
+  const workflow = setup((cwd) => put(cwd, ".github/workflows/new.yml", "on: push\n"))
+  assert.equal((await run({ issue: 5 }, workflow.io)).outcome, "forbidden")
+  // without the setting there is no exception, and the prompt does not mention one
+  const strict = world()
+  strict.config.risk = { ...strict.config.risk, forbidden: [...strict.config.risk.forbidden, "notes/**"] }
+  strict.agent = (cwd) => put(cwd, "notes/x.md", "why\n")
+  assert.equal((await run({ issue: 5 }, strict.io)).outcome, "forbidden")
+  assert.ok(!/One exception/.test(strict.prompts[0].prompt))
+})
+
 test("forbidden path that only a check wrote is caught on the final tree", async () => {
   const w = world()
   w.shell = (line) => {

@@ -120,6 +120,13 @@ function reviewsOf(c, prComments) {
 const comment = (gh, n, body) => gh.post(`issues/${n}/comments`, { body })
 const labelsOf = (x) => (x?.labels || []).map((l) => (typeof l === "string" ? l : l?.name))
 const names = (z) => String(z || "").split("\0").filter(Boolean)
+// `git diff --name-status -z` -> [{ status, path }] (status: A, M, D, T; renames are off).
+const changes = (z) => {
+  const parts = names(z)
+  const out = []
+  for (let i = 0; i + 1 < parts.length; i += 2) out.push({ status: parts[i][0], path: parts[i + 1] })
+  return out
+}
 const iso = (d) => d.toISOString().replace(/\.\d{3}Z$/, "Z")
 
 // ---------- precheck ----------
@@ -340,7 +347,7 @@ function treeProblem(git, config, order, tree) {
     const lost = theirs.filter((f) => git.try(["diff", "--quiet", mergeBase, tree, "--", f]).rc === 0)
     if (lost.length) return { outcome: "conflict", reason: TEXT.conflictLost(config.base, lost) }
   }
-  const touched = names(G(["diff", "--name-only", "--no-renames", "-z", order.baseSha, tree]))
+  const touched = changes(G(["diff", "--name-status", "--no-renames", "-z", order.baseSha, tree]))
   if (!touched.length && !order.pr) return { outcome: "failed", reason: TEXT.noChanges }
   const hits = forbiddenHits(config.risk, touched)
   if (hits.length) return { outcome: "forbidden", reason: TEXT.forbidden(hits) }
@@ -669,7 +676,7 @@ function land(c, order, out, bundle, dir) {
   const parents = order.shape === "conflict" ? [order.sha, baseSha] : [start]
   const head = G(["commit-tree", tree, ...parents.flatMap((p) => ["-p", p]), "-F", "-"], { input: message }).trim()
   const files = names(G(["diff", "--name-only", "--no-renames", "-z", baseSha, head]))
-  const hits = forbiddenHits(config.risk, files)
+  const hits = forbiddenHits(config.risk, changes(G(["diff", "--name-status", "--no-renames", "-z", baseSha, head])))
   if (hits.length) return { outcome: "forbidden", reason: TEXT.forbidden(hits) }
 
   // A plain push: never forced, so a branch someone else pushed to in the meantime refuses it.

@@ -115,6 +115,7 @@ export function buildExecutorPrompt({ template, config, issue, comments = [], sp
     test_command: asList(stack.test).join(" && ") || T.prompt.noneConfigured,
     check_commands: bullets(asList(stack.check)),
     forbidden_paths: ticks(asList(config.risk?.forbidden)),
+    new_allowed: asList(config.risk?.forbidden_except_new).length ? ticks(asList(config.risk.forbidden_except_new)) : "",
     rework: Boolean(rework),
     rework_pr: rework?.pr ?? "",
     rework_attempt: rework?.attempt ?? "",

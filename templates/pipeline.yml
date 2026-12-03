@@ -76,6 +76,9 @@ risk:
   # The executor may not touch these at all; a change that does is thrown away before it is
   # pushed. Keep the workflows and the pipeline's own config in this list.
   forbidden: [".github/**", ".coteam/**", "CLAUDE.md", "AGENTS.md"]
+  # Files the executor may add under `forbidden` (never change or delete), say new entries in a
+  # directory of design notes. It cannot open .github/** or .coteam/**.
+  forbidden_except_new: []
   # Level 3: opened as a draft and merged only after an owner releases it. Never automatic.
   level3: ["**/auth/**", "**/migrations/**"]
   # Level 2: an owner is asked; the recommended option is taken after

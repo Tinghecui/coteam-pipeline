@@ -3,7 +3,8 @@
 // needs). The two are separate questions: "an agent must not edit this" is not the same as
 // "this is risky", and a path may be in both lists.
 //
-// `files` everywhere is a list of repo-relative paths (strings, or objects with `path`).
+// `files` everywhere is a list of repo-relative paths (strings, or objects with `path`, and
+// `status` "A" for a file the change adds, `patch` for its diff when a rule needs it).
 // For a rename pass both the old and the new path: moving a file out of a guarded
 // directory touches that directory.
 
@@ -68,7 +69,13 @@ export function classifyPaths(risk, files) {
         break
       }
     }
-    return { path, level, forbidden: firstMatch([...ALWAYS_FORBIDDEN, ...(r.forbidden || [])], path) !== null, match }
+    // A file the change adds (status "A") under risk.forbidden_except_new is allowed, say a new
+    // entry in a directory of design notes. Never under ALWAYS_FORBIDDEN: a new workflow file
+    // is as powerful as an edited one.
+    const added = f && typeof f === "object" && f.status === "A"
+    const always = firstMatch(ALWAYS_FORBIDDEN, path) !== null
+    const listed = firstMatch(r.forbidden, path) !== null && !(added && firstMatch(r.forbidden_except_new, path) !== null)
+    return { path, level, forbidden: always || listed, match }
   })
 }
 

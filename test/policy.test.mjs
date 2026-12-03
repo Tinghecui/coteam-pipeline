@@ -112,3 +112,18 @@ test("withPatches: the diff is fetched for the files a diff rule looks at, and o
   assert.equal(needsDiff(r, "db/seed.sql"), true)
   assert.equal(needsDiff({ level3: ["db/**"] }, "db/a.sql"), false)
 })
+
+test("forbidden_except_new: only an added file under it passes, never under the always-forbidden paths", () => {
+  const r = { forbidden: ["docs/journal/**", "CLAUDE.md"], forbidden_except_new: ["docs/journal/*.md", ".github/**"] }
+  assert.deepEqual(
+    forbiddenHits(r, [
+      { path: "docs/journal/2026-01-01-x.md", status: "A" },
+      { path: "docs/journal/old.md", status: "M" },
+      { path: "docs/journal/gone.md", status: "D" },
+      { path: "docs/journal/deep/x.md", status: "A" },
+      "docs/journal/plain.md",
+      { path: ".github/workflows/new.yml", status: "A" },
+    ]),
+    ["docs/journal/old.md", "docs/journal/gone.md", "docs/journal/deep/x.md", "docs/journal/plain.md", ".github/workflows/new.yml"],
+  )
+})

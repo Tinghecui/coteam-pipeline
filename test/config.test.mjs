@@ -56,7 +56,7 @@ test("layers: user over preset over defaults; maps merge, lists and scalars repl
   const c = loadConfig(`preset: startup\nmode: on\nowners: [alice]\nrisk:\n  level2: ["src/pay/**"]\n  forbidden: ["secrets/**"]\nlimits:\n  daily_usd: 5\n`, startup)
   assert.equal(c.mode, "on")
   assert.deepEqual(c.owners, ["alice"])
-  assert.deepEqual(c.risk, { forbidden: ["secrets/**"], level3: ["**/auth/**", "**/migrations/**"], level2: ["src/pay/**"], level1: [] })
+  assert.deepEqual(c.risk, { forbidden: ["secrets/**"], forbidden_except_new: [], level3: ["**/auth/**", "**/migrations/**"], level2: ["src/pay/**"], level1: [] })
   assert.equal(c.limits.daily_usd, 5)
   assert.equal(c.limits.max_rework, 4)
   assert.equal(c.models.executor, loadConfig("preset: startup\n", startup).models.executor)

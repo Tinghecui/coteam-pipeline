@@ -111,6 +111,11 @@ merge:
   # A level-2 question nobody answered takes the recommended option after this many hours.
   # 0 = wait forever.
   default_after_hours: 24
+  # true: a pull request that is behind the base branch is first brought up to date (the
+  # pipeline merges the base into it, like GitHub's "Update branch" button) and merged only
+  # once CI is green again on the new commit. Its review carries over when the base changed
+  # none of the files the pull request changes; otherwise it is reviewed again.
+  require_up_to_date: false
 
 # Brakes. The engine checks them before every run.
 limits:

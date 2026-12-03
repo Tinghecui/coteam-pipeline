@@ -447,8 +447,22 @@ export const PLAN_TEXT = {
     rowRedo: (row, pr) => `PR #${pr}${row ? ` (row ${row})` : ""} was closed without merging; a redo was asked for, so the ${row ? "row" : "task"} is dispatched again.`,
     finished: (rows) => `Every row of the PR split is merged (${rows.map((r) => (r.pr ? `row ${r.row}: PR #${r.pr}` : `row ${r.row}: already in place`)).join(", ")}). Closing this issue. If something is not right, reopen it or open a new issue.`,
     finishedTask: (pr) => `PR #${pr} was merged. Closing this issue. If something is not right, reopen it or open a new issue.`,
+    update: (behind, base, again) =>
+      `Approved, but ${behind} commit${behind === 1 ? "" : "s"} behind \`${base}\`: bringing the branch up to date${again ? " (asked again: the last request left no new commit)" : ""}. It is merged once CI is green on the new commit.`,
+    carried: (from, head, base) => `The review of ${from} carries over to ${head}: that commit only merges \`${base}\` in, and \`${base}\` changed none of the files this pull request changes.`,
   },
-  status: { released: (who, item) => `Released by ${who ? `@${who}` : "default"}${item ? ` (#${item})` : ""}` },
+  status: {
+    released: (who, item) => `Released by ${who ? `@${who}` : "default"}${item ? ` (#${item})` : ""}`,
+    carried: (from, was) => `Carried over from ${from}${was ? `: ${was}` : ""}`,
+  },
+  // Why the review of the commit before does not carry over (core/uptodate.mjs).
+  carry: {
+    "not-update": () => "the new commit does more than merge the base branch in",
+    "too-many": () => "too many files to compare",
+    overlap: (files) => `the base branch changed files this pull request changes too (${files.slice(0, 5).join(", ")}${files.length > 5 ? ", ..." : ""})`,
+    changed: () => "the pull request's own changes differ from what was reviewed",
+    unreadable: () => "the commits could not be compared",
+  },
   // One sentence per piece of work on the status board (core/board.mjs): where it is and what it waits for.
   board: {
     nothing: "nothing to do right now",
@@ -464,6 +478,10 @@ export const PLAN_TEXT = {
     merging: (by) => `approved; merged now${by ? ` (released by @${by})` : ""}`,
     recordMerge: 'approved; would be merged now, but mode is "record"',
     notMerged: (why) => `approved; not merged yet: ${why}`,
+    updating: (behind, base) => `approved; ${behind} commit${behind === 1 ? "" : "s"} behind ${base}: brought up to date, merged once CI is green again`,
+    behindUnknown: "approved; whether it is behind the base branch could not be read",
+    updateFailed: (base) => `approved, but it could not be brought up to date with ${base}; a person has to (the "Update branch" button), then it goes on by itself`,
+    carried: (from) => `the review of ${from} carries over (only the base branch was merged in); waiting for CI`,
     statusLag: "approved; waiting for the review status to catch up",
     item: (n, due) => `waits for an owner: decision item #${n}${due ? `; the recommended option applies ${due}` : ""}`,
     itemOpened: "waits for an owner: a decision item is opened now",
@@ -517,6 +535,10 @@ export const PLAN_TEXT = {
     reviewRunning: (n) => `PR #${n}: the review is running`,
     reviewBlocked: (n) => `PR #${n} needs a review; not dispatched this round`,
     notMerged: (n, why) => `PR #${n} is approved but not merged yet: ${why}`,
+    behindUnknown: (n) => `PR #${n} is approved, but whether it is behind the base branch could not be read; not merged this round`,
+    updatePending: (n) => `PR #${n}: bringing it up to date was asked for; waiting for the new commit`,
+    updateFailed: (n, times) => `PR #${n}: bringing it up to date was asked for ${times} times and no new commit came; not asked again (GitHub refuses, for instance, when the base changed a workflow file and the App has no Workflows permission): update the branch by hand`,
+    notCarried: (n, from, why) => `PR #${n}: the review of ${from} does not carry over (${why}); it is reviewed again`,
     statusLag: (n, state) => `PR #${n}: the review comment says approved but the "${state.context}" status is "${state.state || "missing"}"; waiting for the reviewer to set it`,
     labelNotOwner: (n, login, label) => `PR #${n}: the "${label}" label was put on by @${login || "?"}, who is not an owner; ignored`,
     labelOld: (n, label) => `PR #${n}: the "${label}" label does not release the current commit: it was put on before this commit was reviewed; remove it and put it on again after the review`,
@@ -556,7 +578,7 @@ export const TICK_TEXT = {
   off: 'tick: mode is "off", nothing to do',
   gathered: (c) => `tick: ${c.issues} work issue${c.issues === 1 ? "" : "s"}, ${c.prs} open pipeline PR${c.prs === 1 ? "" : "s"}, ${c.items} open decision item${c.items === 1 ? "" : "s"}, ${c.running} executor run${c.running === 1 ? "" : "s"} going`,
   planned: (mode, c) =>
-    `tick (${mode}): fix ${c.dispatchFix}, rework ${c.dispatchRework}, review ${c.dispatchReview}, merge ${c.merge}, new items ${c.openItems}, answers ${c.applyAnswers}, defaults ${c.applyDefaults}, items closed ${c.closeItems}, rows marked ${c.markRows}, issues closed ${c.closeIssues}`,
+    `tick (${mode}): fix ${c.dispatchFix}, rework ${c.dispatchRework}, review ${c.dispatchReview}, merge ${c.merge}, new items ${c.openItems}, answers ${c.applyAnswers}, defaults ${c.applyDefaults}, items closed ${c.closeItems}, rows marked ${c.markRows}, issues closed ${c.closeIssues}, brought up to date ${c.update}, reviews carried over ${c.carry}`,
   note: (line) => `  note: ${line}`,
   did: (what) => `  done: ${what}`,
   failed: (what, error) => `  FAILED: ${what}: ${error}`,
@@ -566,6 +588,7 @@ export const TICK_TEXT = {
   gatherFailed: (error) => `tick: could not read the repository state, nothing was done: ${error}`,
   noBot: "the pipeline's own login is not known (set PIPELINE_BOT): marks in comments are read whoever wrote them, and a review comment counts only when the commit status names it; merging still depends on the commit status only",
   noEvents: (n) => `could not read who labelled PR #${n}; its release label is ignored this round`,
+  noCompare: (n, error) => `could not compare PR #${n} with the base branch (${error})`,
   why: {
     record: 'mode is "record"',
     answerFailed: "the decision it follows from could not be recorded",
@@ -583,6 +606,8 @@ export const TICK_TEXT = {
     closeIssues: (e) => `close #${e.issue}: everything is merged`,
     openItems: (e) => `open a decision item (${e.kind}, ${e.cause}) for ${e.pr ? `PR #${e.pr}` : `#${e.issue}`}`,
     merge: (e) => `merge PR #${e.pr} (${e.by})`,
+    carry: (e) => `carry the review of ${e.from.slice(0, 7)} over to ${e.sha.slice(0, 7)} on PR #${e.pr}`,
+    update: (e) => `bring PR #${e.pr} up to date (${e.behind} behind)`,
     dispatchReview: (e) => `dispatch the review of PR #${e.pr} (attempt ${e.attempt})`,
     dispatchRework: (e) => `dispatch rework ${e.attempt} of PR #${e.pr}: ${e.why}`,
     dispatchFix: (e) => `dispatch the executor for #${e.issue}${e.row ? ` row ${e.row}` : ""}`,

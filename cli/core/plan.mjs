@@ -25,7 +25,14 @@
 //                   statuses:  [{ context, state, description, target_url, created_at, updated_at }]   commit statuses of the head
 //                   checkRuns: [{ name, status, conclusion }]                              check runs of the head (latest per name),
 //                                                                                          without the pipeline's own jobs
-//                   approved:  { by, at } | null }]   who put labels.approved on the PR and when (null: not labelled)
+//                   approved:  { by, at } | null,     who put labels.approved on the PR and when (null: not labelled)
+//                   behind:    number | null,            commits the base branch has that the head lacks (only
+//                                                        read with merge.require_up_to_date; null = could not be read)
+//                   carry:     { from, ok, why, files?, mark, status } | null }]
+//                              only with merge.require_up_to_date, when the newest review is of an earlier commit
+//                              and the head merged the base into that very commit: whether its review carries
+//                              over (core/uptodate.mjs carryOver); mark = that review's mark, status = its
+//                              commit status { state, description, target_url }
 //                open PRs whose head branch is <branch_prefix><issue>-..., from this repository (not a fork)
 //     otherPrs:  [{ number, title, body, head: { ref } }]
 //                every other open PR (a person's own branch, a fork). Read for one thing: a PR that
@@ -56,7 +63,8 @@
 //   { do: "label", on, add | remove }       { do: "ready", pr, node }
 //   { do: "closePr", pr }                   { do: "closeIssue", issue, reason }
 //   { do: "openIssue", title, body, labels } { do: "dispatch", workflow, inputs }
-//   { do: "merge", pr, sha, method }
+//   { do: "merge", pr, sha, method }        { do: "updateBranch", pr, sha }   (merge the base into the PR branch)
+// A "status" step with `link: "comment"` points at the comment the step before it wrote.
 // Inside one entry the steps that make the entry idempotent (marks, labels, statuses) come
 // first and plain comments last; when a step fails the rest of that entry is skipped.
 //
@@ -80,6 +88,10 @@
 //     merge:          [{ pr, sha, method, issue, row, by: "review" | "answer" | "label" | "default", item?, actions }]
 //                     skipped by the role in record mode (a `notes` line says what would have been merged)
 //     labels:         [{ on, remove, actions }]                       a one-time request label that has nothing left to do
+//     carry:          [{ pr, sha, from, actions }]                    the review of commit `from` carried over to the new
+//                     head, which only merged the base branch in (merge.require_up_to_date)
+//     update:         [{ pr, sha, behind, by, item?, actions }]       ready to merge but behind the base branch: brought up
+//                     to date first (merge.require_up_to_date; mode "on" only)
 //     waiting:        [{ item, kind, pr | issue, due }]                open items nobody has answered yet
 //     notes:          [string]                                        why something was not done; for the job log
 //     running:        [run]   cooldown: core/ledger.mjs claudeCooldown | null   spentToday: number   runsToday: number
@@ -96,6 +108,7 @@ import { agentCooldown, budget, countedRuns, NOT_AN_ATTEMPT } from "./ledger.mjs
 import { activeClaims, believedReviews, closedRows, countSince, findMarks, hasMark, isAfter, issueOfBranch, latestReview, mark, reworkObsolete, reworks, rowOfBranch, takesIssue, trustedComments } from "./marks.mjs"
 import { parseSpec, specProgress } from "./spec.mjs"
 import { PLAN_TEXT as TEXT } from "./text.mjs"
+import { UPDATE_RETRY_MS } from "./uptodate.mjs"
 
 export const FIX_WORKFLOW = "pipeline-fix.yml"
 export const REVIEW_WORKFLOW = "pipeline-review.yml"
@@ -153,6 +166,8 @@ export function emptyPlan(mode) {
     dispatchRework: [],
     dispatchFix: [],
     merge: [],
+    carry: [],
+    update: [],
     labels: [],
     waiting: [],
     notes: [],
@@ -572,6 +587,17 @@ export function planTick(state, config, now = new Date()) {
       return out
     }
 
+    // -- the head only merged the base branch into the reviewed commit: the review carries over --
+    const carry = config.merge.require_up_to_date ? pr.carry : null
+    if (!reviewed && st !== "success" && carry?.from && carry.from !== head && !fixRunning) {
+      if (carry.ok) {
+        out.carry = { pr: n, sha: head, from: carry.from, mark: carry.mark || {}, status: carry.status || {} }
+        out.show = { state: "checks", text: B.carried(carry.from.slice(0, 7)) }
+        return out
+      }
+      out.notes.push(TEXT.note.notCarried(n, carry.from.slice(0, 7), TEXT.carry[carry.why]?.(carry.files || []) || carry.why))
+    }
+
     // -- has the head been reviewed? --
     if (!reviewed && st !== "success") {
       if (fixRunning) {
@@ -620,7 +646,29 @@ export function planTick(state, config, now = new Date()) {
       })
       // Approved (or released) with nothing left to ask: only the merge is still to come.
       out.settled = true
-      if (m.ok) out.merge = { pr: n, sha: head, method: config.merge.method, issue: issueNo, row, level }
+      if (m.ok && config.merge.require_up_to_date && config.mode === "on" && pr.behind !== 0) {
+        // Behind the base branch: merged only once it is up to date and CI is green again.
+        if (!Number.isInteger(pr.behind)) {
+          out.notes.push(TEXT.note.behindUnknown(n))
+          out.show = { state: "checks", text: B.behindUnknown }
+          return out
+        }
+        const asks = findMarks("update", cs).filter((k) => k.sha === head)
+        const asked = asks[asks.length - 1]
+        if (asked && nowMs - ms(asked.at) < UPDATE_RETRY_MS) {
+          out.notes.push(TEXT.note.updatePending(n))
+          out.show = { state: "merging", text: B.updating(pr.behind, config.base) }
+          return out
+        }
+        // Asked twice and still the same commit: GitHub refuses (the base changed a workflow
+        // file, which the App may not push, say). A person brings it up to date.
+        if (asks.length >= 2) {
+          out.notes.push(TEXT.note.updateFailed(n, asks.length))
+          out.show = { state: "stuck", text: B.updateFailed(config.base) }
+          return out
+        }
+        out.update = { pr: n, sha: head, behind: pr.behind, issue: issueNo, row, again: Boolean(asked) }
+      } else if (m.ok) out.merge = { pr: n, sha: head, method: config.merge.method, issue: issueNo, row, level }
       else {
         out.notes.push(TEXT.note.notMerged(n, m.why))
         out.show = { state: "checks", text: B.notMerged(m.why) }
@@ -649,7 +697,7 @@ export function planTick(state, config, now = new Date()) {
   const held = []
   // The PR is between two states (a rework or a review is due or going): there is nothing to
   // ask right now, and what will have to be asked is not known yet.
-  const inFlux = (res) => !res.want && !res.settled && Boolean(res.rework || res.review || res.notes.length)
+  const inFlux = (res) => !res.want && !res.settled && Boolean(res.rework || res.review || res.carry || res.notes.length)
   const openItem = (built, extra) => plan.openItems.push({ kind: built.meta.kind, cause: built.meta.cause, ...extra, title: built.title, actions: [{ do: "openIssue", title: built.title, body: built.body, labels: [L.decide] }] })
 
   for (const pr of prs) {
@@ -752,6 +800,35 @@ export function planTick(state, config, now = new Date()) {
     if (res.merge) {
       plan.merge.push({ ...res.merge, by, ...tie, actions: [{ do: "merge", pr: n, sha: res.merge.sha, method: res.merge.method }] })
       if (config.mode !== "on") note(TEXT.record.merge(n, res.merge.level))
+    }
+    if (res.update) {
+      const u = res.update
+      plan.update.push({
+        pr: n,
+        sha: u.sha,
+        behind: u.behind,
+        by,
+        ...tie,
+        actions: [
+          // The mark first: it is what keeps the same head from being updated twice.
+          { do: "comment", on: n, body: `${mark("update", { sha: u.sha, behind: u.behind })}\n${TEXT.comment.update(u.behind, config.base, u.again)}` },
+          { do: "updateBranch", pr: n, sha: u.sha },
+        ],
+      })
+      shown = { state: "merging", text: B.updating(u.behind, config.base) }
+    }
+    if (res.carry) {
+      const c = res.carry
+      const from7 = c.from.slice(0, 7)
+      plan.carry.push({
+        pr: n,
+        sha: c.sha,
+        from: c.from,
+        actions: [
+          { do: "comment", on: n, body: `${mark("review", { ...c.mark, sha: c.sha, state: c.status.state || c.mark.state, carried: c.from })}\n${TEXT.comment.carried(from7, c.sha.slice(0, 7), config.base)}` },
+          { do: "status", sha: c.sha, state: c.status.state || "pending", context, description: TEXT.status.carried(from7, c.status.description || "").slice(0, 140), link: "comment" },
+        ],
+      })
     }
     if (res.rework) reworkCands.push({ ...res.rework, ...tie })
     if (res.review) reviewCands.push(res.review)

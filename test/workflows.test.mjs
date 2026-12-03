@@ -401,7 +401,7 @@ test("the starter config loads together with the preset it names, and explains e
     const m = /^\s*([a-z_0-9]+):/.exec(line)
     if (m) assert.match(lines[i - 1] || "", /^\s*#/, `templates/pipeline.yml: "${m[1]}" (line ${i + 1}) has no comment above it`)
   })
-  for (const key of ["version", "preset", "mode", "base", "owners", "stack", "setup", "test", "check", "ui_paths", "agents", "models", "review", "independent", "risk", "forbidden", "level3", "level2", "level1", "merge", "method", "auto_max_level", "default_after_hours", "limits", "max_parallel", "max_rework", "issue_max_runs", "issue_max_usd", "daily_usd", "daily_runs", "executor_minutes", "reviewer_minutes", "labels", "work", "decide", "approved", "redo", "followup", "board", "self_hosted", "allow_public", "level_prefix", "status_context", "branch_prefix"])
+  for (const key of ["version", "preset", "mode", "base", "owners", "stack", "setup", "test", "check", "ui_paths", "agents", "models", "review", "independent", "risk", "forbidden", "level3", "level2", "level1", "merge", "method", "auto_max_level", "default_after_hours", "require_up_to_date", "limits", "max_parallel", "max_rework", "issue_max_runs", "issue_max_usd", "daily_usd", "daily_runs", "executor_minutes", "reviewer_minutes", "labels", "work", "decide", "approved", "redo", "followup", "board", "self_hosted", "allow_public", "level_prefix", "status_context", "branch_prefix"])
     assert.match(text, new RegExp(`^\\s*(#\\s*)?${key}:`, "m"), `templates/pipeline.yml does not mention ${key}`)
 })
 

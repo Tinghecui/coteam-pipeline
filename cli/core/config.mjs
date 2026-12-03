@@ -38,7 +38,10 @@ export const DEFAULTS = deepFreeze({
   // log_repos: other repositories ("owner/name") whose GitHub Actions logs a failed check may
   // link to and the executor is shown. This repository's own are always read.
   ci: { base_checks: [], log_repos: [] },
-  merge: { method: "squash", auto_max_level: 0, default_after_hours: 0 },
+  // require_up_to_date: a pull request behind the base branch is brought up to date before
+  // it is merged (GitHub's update-branch); its review carries over unless the base changed
+  // files the pull request changes too.
+  merge: { method: "squash", auto_max_level: 0, default_after_hours: 0, require_up_to_date: false },
   limits: {
     max_parallel: 2,
     max_rework: 4,
@@ -128,6 +131,7 @@ const SCHEMA = {
     // Level 3 is released by an owner and nobody else, so it can never be in the automatic range.
     auto_max_level: int(0, 2),
     default_after_hours: nonNegative,
+    require_up_to_date: yesNo,
   },
   limits: {
     max_parallel: int(1),

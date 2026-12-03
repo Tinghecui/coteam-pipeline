@@ -10,10 +10,11 @@
 // role goes on, lists what failed and returns ok = false.
 import { renderBoard, sameBoard } from "../core/board.mjs"
 import { ciRuns } from "../core/decide.mjs"
-import { issueOfBranch, markAuthors as authorsOf } from "../core/marks.mjs"
+import { issueOfBranch, latestReview, markAuthors as authorsOf, parseMark } from "../core/marks.mjs"
 import { GHOST_RUN_MS, FIX_WORKFLOW, REVIEW_WORKFLOW, emptyPlan, planTick } from "../core/plan.mjs"
 import { parseSpec } from "../core/spec.mjs"
 import { TICK_TEXT as TEXT } from "../core/text.mjs"
+import { carryOver } from "../core/uptodate.mjs"
 
 const MERGEABLE_TRIES = 3
 const MERGEABLE_WAIT_S = 4
@@ -28,7 +29,7 @@ export { TEXT }
 // The order the lists are carried out in. Bookkeeping first, decisions next, then what
 // follows from them; dispatches last, so a round that breaks half-way starts nothing it has
 // not recorded.
-export const ORDER = ["markRows", "applyAnswers", "applyDefaults", "merge", "closeItems", "refreshItems", "labels", "closeIssues", "openItems", "nudges", "notices", "dispatchReview", "dispatchRework", "dispatchFix"]
+export const ORDER = ["markRows", "applyAnswers", "applyDefaults", "carry", "merge", "update", "closeItems", "refreshItems", "labels", "closeIssues", "openItems", "nudges", "notices", "dispatchReview", "dispatchRework", "dispatchFix"]
 
 const names = (labels) => (labels || []).map((l) => (typeof l === "string" ? l : l?.name)).filter(Boolean)
 const firstLine = (e) => String(e?.message || e).split("\n")[0].slice(0, 300)
@@ -36,6 +37,31 @@ const slimComment = (c) => ({ id: c.id, body: c.body || "", created_at: c.create
 const slimRun = (r) => ({ id: r.id, status: r.status, conclusion: r.conclusion || null, created_at: r.created_at, display_title: r.display_title || r.name || "", html_url: r.html_url || "" })
 
 // ---------- gather ----------
+
+// merge.require_up_to_date: the newest review is of an earlier commit. Did the head only merge
+// the base branch into that commit (then the review carries over)? null = not that case.
+async function carryFacts(gh, config, { comments, sha, authors }) {
+  const latest = latestReview(comments, { authors })
+  if (!latest || !latest.sha || latest.sha === sha) return null
+  const from = latest.sha
+  const status = ((await gh.get(`commits/${from}/status?per_page=100`))?.statuses || []).find((s) => s.context === config.status_context)
+  if (!status) return null
+  // Without the pipeline's login a review comment counts only when its status names it.
+  if (!authors && !String(status.target_url || "").endsWith(`#issuecomment-${latest.id}`)) return null
+  const parents = ((await gh.get(`commits/${sha}`))?.parents || []).map((p) => p.sha)
+  if (parents.length !== 2 || parents[0] !== from) return null
+  const facts = {
+    from,
+    mark: parseMark("review", comments.find((c) => c.id === latest.id)?.body) || {},
+    status: { state: status.state, description: status.description || "", target_url: status.target_url || "" },
+  }
+  try {
+    const files = async (a, b) => (await gh.get(`compare/${a}...${b}`))?.files
+    return { ...facts, ...carryOver({ reviewed: from, head: sha, parents, before: await files(parents[1], from), after: await files(parents[1], sha), incoming: await files(from, sha) }) }
+  } catch {
+    return { ...facts, ok: false, why: "unreadable" }
+  }
+}
 
 // Everything planTick needs (the shape is documented at the top of core/plan.mjs).
 // Reads that the plan cannot do without throw: a round planned on half the state could
@@ -48,6 +74,9 @@ export async function gather(io) {
   const problems = []
   const comments = async (n) => (await gh.list(`issues/${n}/comments?per_page=100`)).map(slimComment)
   const label = (name) => encodeURIComponent(name)
+  // io.botLogin is worked out by the io layer (cli/io/real.mjs: PIPELINE_BOT, the app's
+  // slug, or GET /user); the executor and the reviewer go by the same value.
+  const markAuthors = authorsOf(io.botLogin, io.env?.PIPELINE_BOT)
 
   // ---- work issues ----
   const issues = []
@@ -86,6 +115,24 @@ export async function gather(io) {
         problems.push(TEXT.noEvents(p.number))
       }
     }
+    const prComments = await comments(p.number)
+    // merge.require_up_to_date: how far behind the base the head is, and whether an earlier review carries over.
+    const upToDate = {}
+    if (config.merge?.require_up_to_date && sha) {
+      try {
+        const behind = Number((await gh.get(`compare/${encodeURIComponent(config.base)}...${sha}`))?.behind_by)
+        upToDate.behind = Number.isInteger(behind) ? behind : null
+      } catch (e) {
+        upToDate.behind = null
+        problems.push(TEXT.noCompare(p.number, firstLine(e)))
+      }
+      try {
+        upToDate.carry = await carryFacts(gh, config, { comments: prComments, sha, authors: markAuthors })
+      } catch (e) {
+        upToDate.carry = null
+        problems.push(TEXT.noCompare(p.number, firstLine(e)))
+      }
+    }
     prs.push({
       number: p.number,
       title: full.title || p.title || "",
@@ -96,12 +143,13 @@ export async function gather(io) {
       head: { ref: full.head?.ref || p.head?.ref, sha },
       mergeable: full.mergeable ?? null,
       mergeable_state: full.mergeable_state || "",
-      comments: await comments(p.number),
+      comments: prComments,
       statuses: (status?.statuses || []).map((s) => ({ context: s.context, state: s.state, description: s.description || "", target_url: s.target_url || "", created_at: s.created_at, updated_at: s.updated_at })),
       // Without the pipeline's own jobs: this very round's check run sits on the head when a
       // pull request event started it, and it is not the repository's CI.
       checkRuns: ciRuns(checks?.check_runs).map((r) => ({ name: r.name, status: r.status, conclusion: r.conclusion || null })),
       approved,
+      ...upToDate,
     })
   }
 
@@ -166,9 +214,6 @@ export async function gather(io) {
   }
 
   // ---- whose marks count ----
-  // io.botLogin is worked out by the io layer (cli/io/real.mjs: PIPELINE_BOT, the app's
-  // slug, or GET /user); the executor and the reviewer go by the same value.
-  const markAuthors = authorsOf(io.botLogin, io.env?.PIPELINE_BOT)
   if (!markAuthors) problems.push(TEXT.noBot)
 
   // ---- "#123" dependencies in split tables: done when closed (a PR: merged) ----
@@ -208,12 +253,14 @@ export async function gather(io) {
 // ---------- execute ----------
 
 // One step of a plan entry (the vocabulary is documented at the top of core/plan.mjs).
-async function step(a, { gh, config }) {
+async function step(a, { gh, config }, before) {
   switch (a.do) {
     case "comment":
       return gh.post(`issues/${a.on}/comments`, { body: a.body })
-    case "status":
-      return gh.post(`statuses/${a.sha}`, { state: a.state, context: a.context, description: a.description })
+    case "status": {
+      const url = a.link === "comment" ? before?.html_url : ""
+      return gh.post(`statuses/${a.sha}`, { state: a.state, context: a.context, description: a.description, ...(url ? { target_url: url } : {}) })
+    }
     case "label":
       if (a.add) return gh.post(`issues/${a.on}/labels`, { labels: [a.add] })
       return gh.del(`issues/${a.on}/labels/${encodeURIComponent(a.remove)}`)
@@ -235,6 +282,8 @@ async function step(a, { gh, config }) {
       return gh.dispatch(a.workflow, config.base, a.inputs)
     case "merge":
       return gh.put(`pulls/${a.pr}/merge`, { merge_method: a.method, sha: a.sha })
+    case "updateBranch":
+      return gh.put(`pulls/${a.pr}/update-branch`, { expected_head_sha: a.sha })
     default:
       throw new Error(`unknown plan step "${a.do}"`)
   }
@@ -260,7 +309,7 @@ export async function execute(plan, io) {
         skip(list, what, TEXT.why.record)
         continue
       }
-      const follows = list === "merge" || list === "dispatchRework" || list === "dispatchFix"
+      const follows = list === "merge" || list === "update" || list === "dispatchRework" || list === "dispatchFix"
       if (follows && ((entry.item && failed.items.has(entry.item)) || (entry.pr && failed.prs.has(entry.pr)) || (!entry.pr && failed.issues.has(entry.issue)))) {
         skip(list, what, TEXT.why.answerFailed)
         continue
@@ -279,9 +328,10 @@ export async function execute(plan, io) {
       }
       let at = ""
       try {
+        let last = null
         for (const a of entry.actions || []) {
           at = a.do
-          await step(a, io)
+          last = await step(a, io, last)
         }
         done.push(what)
         io.log(TEXT.did(what))

@@ -1269,3 +1269,69 @@ test("board: work that needs a person says so", () => {
   const record = plan({ prs: [reviewed(40, "pipeline/2-ok", "h40", "approve", 0)] }, cfg({ mode: "record" }))
   assert.deepEqual(boardOf(record)["PR #40"], ["idle", 'approved; would be merged now, but mode is "record"'])
 })
+
+// ---------- merge.require_up_to_date ----------
+
+test("require_up_to_date: an approved PR behind the base is brought up to date first, once per head; up to date it merges", () => {
+  const on = cfg({ merge: { require_up_to_date: true } })
+  const behind = reviewed(40, "pipeline/2-x", "h1", "approve", 0, { behind: 3 })
+  let p = plan({ issues: [issue(2)], prs: [behind] }, on)
+  assert.deepEqual(p.merge, [])
+  assert.deepEqual(p.update.map((u) => [u.pr, u.sha, u.behind]), [[40, "h1", 3]])
+  assert.deepEqual(does(p.update[0]), ["comment", "updateBranch"])
+  assert.deepEqual(parseMark("update", p.update[0].actions[0].body), { sha: "h1", behind: 3 })
+  assert.equal(p.board.find((b) => b.pr === 40).state, "merging")
+  // asked for: not again while the new commit is on its way, again after a while
+  const asked = (minutes) => ({ ...behind, comments: [...behind.comments, m("update", { sha: "h1", behind: 3 }, { at: ago(minutes) })] })
+  p = plan({ issues: [issue(2)], prs: [asked(5)] }, on)
+  assert.deepEqual([p.update, p.merge], [[], []])
+  assert.ok(noted(p, /waiting for the new commit/))
+  p = plan({ issues: [issue(2)], prs: [asked(45)] }, on)
+  assert.equal(p.update.length, 1)
+  assert.match(p.update[0].actions[0].body, /asked again/)
+  // twice and nothing came of it: a person is needed
+  p = plan({ issues: [issue(2)], prs: [{ ...asked(45), comments: [...asked(45).comments, m("update", { sha: "h1", behind: 3 }, { at: ago(40) })] }] }, on)
+  assert.deepEqual([p.update, p.merge], [[], []])
+  assert.equal(p.board.find((b) => b.pr === 40).state, "stuck")
+  assert.ok(noted(p, /update the branch by hand/))
+  // up to date: merged as before
+  p = plan({ issues: [issue(2)], prs: [{ ...behind, behind: 0 }] }, on)
+  assert.deepEqual(p.merge.map((x) => x.pr), [40])
+  // not known: neither
+  p = plan({ issues: [issue(2)], prs: [{ ...behind, behind: null }] }, on)
+  assert.deepEqual([p.update, p.merge], [[], []])
+  assert.ok(noted(p, /behind the base branch could not be read/))
+  // off (the default): merged without looking
+  p = plan({ issues: [issue(2)], prs: [behind] })
+  assert.deepEqual([p.update.length, p.merge.length], [0, 1])
+  // record mode: nothing is pushed to the branch
+  p = plan({ issues: [issue(2)], prs: [behind] }, cfg({ mode: "record", merge: { require_up_to_date: true } }))
+  assert.deepEqual(p.update, [])
+})
+
+test("require_up_to_date: the review of the commit before carries over when only the base was merged in; otherwise it is reviewed again", () => {
+  const on = cfg({ merge: { require_up_to_date: true } })
+  const old = review("h1", "approve", 1, { state: "success", pathLevel: 1 })
+  const carry = { from: "h1", ok: true, mark: parseMark("review", old.body), status: { state: "success", description: "approved, level 1", target_url: "" } }
+  const updated = pr(40, "pipeline/2-x", "h2", { comments: [old], behind: 0, carry })
+  let p = plan({ issues: [issue(2)], prs: [updated] }, on)
+  assert.deepEqual(p.dispatchReview, [])
+  assert.deepEqual(p.carry.map((x) => [x.pr, x.from, x.sha]), [[40, "h1", "h2"]])
+  assert.deepEqual(does(p.carry[0]), ["comment", "status"])
+  const carried = parseMark("review", p.carry[0].actions[0].body)
+  assert.deepEqual([carried.sha, carried.verdict, carried.level, carried.carried, carried.state], ["h2", "approve", 1, "h1", "success"])
+  const st = p.carry[0].actions[1]
+  assert.deepEqual([st.sha, st.state, st.context, st.link], ["h2", "success", "pipeline/review", "comment"])
+  assert.match(st.description, /^Carried over from h1: approved, level 1/)
+  // next round, the carried review and its status are there: merged, at the level reviewed
+  const after = { ...updated, comments: [old, c(p.carry[0].actions[0].body, { at: ago(1) })], statuses: [status("success", { created_at: ago(1), updated_at: ago(1) })], carry: null }
+  p = plan({ issues: [issue(2)], prs: [after] }, on)
+  assert.deepEqual(p.merge.map((x) => [x.pr, x.sha, x.level]), [[40, "h2", 1]])
+  // the base changed a file of the PR: reviewed again, and the log says why
+  p = plan({ issues: [issue(2)], prs: [{ ...updated, carry: { ...carry, ok: false, why: "overlap", files: ["a.js"] } }] }, on)
+  assert.deepEqual([p.carry.length, p.dispatchReview.length], [0, 1])
+  assert.ok(noted(p, /does not carry over \(the base branch changed files this pull request changes too \(a\.js\)\)/))
+  // the option off: the facts are not looked at
+  p = plan({ issues: [issue(2)], prs: [updated] })
+  assert.deepEqual([p.carry.length, p.dispatchReview.length], [0, 1])
+})

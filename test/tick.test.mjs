@@ -60,6 +60,8 @@ function fakeIo(world, { config = cfg(), fail = () => false, env = {}, botLogin 
     if ((m = /^pulls\/(\d+)$/.exec(path))) return w.prs.find((p) => p.number === Number(m[1]))
     if ((m = /^commits\/(\w+)\/status/.exec(path))) return w.status[m[1]] || { statuses: [] }
     if ((m = /^commits\/(\w+)\/check-runs/.exec(path))) return w.checks[m[1]] || green
+    if ((m = /^commits\/(\w+)$/.exec(path)) && w.commits?.[m[1]]) return w.commits[m[1]]
+    if ((m = /^compare\/(.+)$/.exec(path)) && w.compare?.[m[1]]) return w.compare[m[1]]
     if ((m = /^actions\/workflows\/([\w.-]+)\/runs/.exec(path))) return { workflow_runs: w.runs[m[1]] || [] }
     if ((m = /^actions\/runs\/(\d+)\/jobs/.exec(path))) return { total_count: w.jobs?.[m[1]] ?? 0 }
     if (path.startsWith("collaborators")) return w.collaborators
@@ -71,6 +73,7 @@ function fakeIo(world, { config = cfg(), fail = () => false, env = {}, botLogin 
     const call = { method, path, ...(body === undefined ? {} : { body }) }
     calls.push(call)
     if (fail(call)) throw new Error(`${method} ${path}: 422 Unprocessable\nmore detail`)
+    if (method === "POST" && /^issues\/\d+\/comments$/.test(path)) return { id: 7000 + calls.length, html_url: `https://github.com/${REPO}/pull/1#issuecomment-${7000 + calls.length}` }
     return method === "POST" && path === "issues" ? { number: 990 + calls.length } : {}
   }
   const gh = {
@@ -125,7 +128,7 @@ test("one round, end to end: reads the state, carries the plan out in a safe ord
   const res = await run({ dry: false }, io)
   assert.equal(res.ok, true, JSON.stringify(res.failures))
   assert.deepEqual(res.failures, [])
-  assert.deepEqual(res.counts, { markRows: 1, applyAnswers: 1, applyDefaults: 0, merge: 2, closeItems: 0, refreshItems: 0, labels: 0, closeIssues: 1, openItems: 1, nudges: 0, notices: 0, dispatchReview: 1, dispatchRework: 1, dispatchFix: 1 })
+  assert.deepEqual(res.counts, { markRows: 1, applyAnswers: 1, applyDefaults: 0, carry: 0, merge: 2, update: 0, closeItems: 0, refreshItems: 0, labels: 0, closeIssues: 1, openItems: 1, nudges: 0, notices: 0, dispatchReview: 1, dispatchRework: 1, dispatchFix: 1 })
   assert.deepEqual(short(calls), [
     // bookkeeping first: the merged PR is recorded on its issue
     "POST issues/6/comments",
@@ -405,7 +408,7 @@ test("gather: what cannot be read. Runs unreadable = nothing dispatched; the cor
 })
 
 test("the lists are carried out in the documented order and every list has its wording", async () => {
-  assert.deepEqual(ORDER, ["markRows", "applyAnswers", "applyDefaults", "merge", "closeItems", "refreshItems", "labels", "closeIssues", "openItems", "nudges", "notices", "dispatchReview", "dispatchRework", "dispatchFix"])
+  assert.deepEqual(ORDER, ["markRows", "applyAnswers", "applyDefaults", "carry", "merge", "update", "closeItems", "refreshItems", "labels", "closeIssues", "openItems", "nudges", "notices", "dispatchReview", "dispatchRework", "dispatchFix"])
   const { TEXT } = await import("../cli/roles/tick.mjs")
   const { emptyPlan } = await import("../cli/core/plan.mjs")
   for (const list of ORDER) {
@@ -514,4 +517,42 @@ test("status: the board the next round would write, printed, nothing written", a
   const parsed = JSON.parse(j.lines[0])
   assert.ok(Array.isArray(parsed.board) && parsed.board.length > 5)
   assert.equal(parsed.held, "")
+})
+
+// ---------- merge.require_up_to_date ----------
+
+test("require_up_to_date: behind the base it is updated, not merged; the update only merged the base in, so the review carries over with a status that names it", async () => {
+  const config = cfg({ board: false, merge: { require_up_to_date: true } })
+  // round 1: approved and green, 2 commits behind
+  let w = { issues: [issue(2)], prs: [pull(40, "pipeline/2-ok", "h1")], comments: { 40: [review("h1", "approve", 0)] }, status: { h1: ownStatus("success") }, compare: { "main...h1": { behind_by: 2 } } }
+  let f = fakeIo(w, { config })
+  let res = await run({ dry: false }, f.io)
+  assert.equal(res.ok, true, JSON.stringify(res.failures))
+  assert.deepEqual(short(f.calls), ["POST issues/40/comments", "PUT pulls/40/update-branch"])
+  assert.deepEqual(f.calls[1].body, { expected_head_sha: "h1" })
+  // round 2: GitHub made h2 = merge(h1, b2); the base touched other files
+  const files = (...names) => ({ files: names.map((n) => ({ filename: n, status: "modified", sha: `s-${n}` })) })
+  w = {
+    ...w,
+    prs: [pull(40, "pipeline/2-ok", "h2")],
+    compare: { "main...h2": { behind_by: 0 }, "b2...h1": files("a.js"), "b2...h2": files("a.js"), "h1...h2": files("other.js") },
+    commits: { h2: { sha: "h2", parents: [{ sha: "h1" }, { sha: "b2" }] } },
+  }
+  f = fakeIo(w, { config })
+  res = await run({ dry: false }, f.io)
+  assert.equal(res.ok, true, JSON.stringify(res.failures))
+  assert.deepEqual(short(f.calls), ["POST issues/40/comments", "POST statuses/h2"])
+  assert.equal(parseMark("review", f.calls[0].body.body).carried, "h1")
+  assert.equal(f.calls[1].body.state, "success")
+  assert.match(f.calls[1].body.target_url, /#issuecomment-\d+$/)
+  // the same, but the base changed a.js too: reviewed again
+  f = fakeIo({ ...w, compare: { ...w.compare, "h1...h2": files("a.js") } }, { config })
+  res = await run({ dry: false }, f.io)
+  assert.deepEqual(short(f.calls), ["DISPATCH pipeline-review.yml"])
+  assert.ok(res.notes.some((n) => /does not carry over/.test(n)))
+  // the comparison cannot be read: not merged, said why
+  f = fakeIo({ ...w, prs: [pull(40, "pipeline/2-ok", "h1")], compare: {}, failRead: (p) => p.startsWith("compare/") }, { config })
+  res = await run({ dry: false }, f.io)
+  assert.deepEqual(short(f.calls), [])
+  assert.ok(res.notes.some((n) => /could not compare PR #40/.test(n)))
 })

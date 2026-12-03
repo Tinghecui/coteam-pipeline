@@ -361,6 +361,29 @@ nothing names that repository.
   vars.PIPELINE_AGENT_RUNS_ON` (reviewer likewise). The doctor validates each and asks for a
   CLI's secret unless every role that runs it is on a machine of the team's own.
 
+## Merge and after (added in `v0.6.0`)
+
+Everything here is off by default; with the defaults a round plans what `v0.5.x` planned.
+
+- **`merge.require_up_to_date`** (`cli/core/uptodate.mjs`, `plan.mjs` `evalPr`): the tick
+  reads `compare/<base>...<head>` for `behind_by`. A PR that would be merged but is behind
+  gets an `update` mark (`{ sha, behind }`) and `PUT pulls/{n}/update-branch` with
+  `expected_head_sha` (list `update`, after `merge`; mode `on` only). One request per head
+  per `UPDATE_RETRY_MS` (30 minutes); after two with no new commit the board says a person
+  has to (GitHub refuses, for one, when the base changed a workflow file: the App has no
+  Workflows permission). `behind_by` that cannot be read holds the merge.
+- **Carry-over.** When the newest believed review is of an earlier commit R, the gather
+  checks the head H: a merge commit with parents `[R, X]`, `compare/R...H` (what the base
+  brought in) shares no file with `compare/X...R` (the PR as reviewed), and `compare/X...H`
+  has the same files with the same blobs. Then the plan (list `carry`, before `merge`)
+  writes a `review` mark for H copied from R's with `carried: R` and the state of R's
+  status, and sets the status on H with `target_url` = that comment (step option
+  `link: "comment"`), so it is believed with or without the bot's login. Otherwise the
+  head is reviewed again and a note says why. CI runs again on H anyway, and `mergeable`
+  waits for it. Rejected: comparing only file names (a conflict resolved by hand changes
+  content without changing names); re-reviewing every update (one model run per merge
+  of anything into the base).
+
 ## Roles and io (added after the core landed)
 
 Every role is `cli/roles/<name>.mjs` exporting `async function run(opts, io) -> {ok, ...}`

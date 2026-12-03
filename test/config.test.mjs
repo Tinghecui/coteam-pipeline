@@ -23,7 +23,7 @@ test("the contract's example config loads, with and without the preset", () => {
   assert.equal(c.mode, "record")
   assert.deepEqual(c.stack, { setup: ["npm ci"], test: "npm test", check: ["npm run lint"], ui_paths: ["src/**/*.tsx", "src/**/*.css"] })
   assert.deepEqual(c.risk.forbidden, [".github/**", ".coteam/**", "CLAUDE.md", "AGENTS.md"])
-  assert.deepEqual(c.merge, { method: "squash", auto_max_level: 1, default_after_hours: 24 })
+  assert.deepEqual(c.merge, { method: "squash", auto_max_level: 1, default_after_hours: 24, require_up_to_date: false })
   assert.equal(c.labels.decide, "pipeline:decide")
   assert.equal(c.labels.level_prefix, "level:")
   assert.equal(c.branch_prefix, "pipeline/")
@@ -62,7 +62,7 @@ test("layers: user over preset over defaults; maps merge, lists and scalars repl
   assert.equal(c.models.executor, loadConfig("preset: startup\n", startup).models.executor)
   // preset over defaults
   const p = loadConfig("preset: mine\n", "merge:\n  auto_max_level: 2\n")
-  assert.deepEqual(p.merge, { method: "squash", auto_max_level: 2, default_after_hours: 0 })
+  assert.deepEqual(p.merge, { method: "squash", auto_max_level: 2, default_after_hours: 0, require_up_to_date: false })
   assert.equal(p.preset, "mine")
   // a preset text passed for a config that names none is not applied
   assert.equal(loadConfig("mode: off\n", startup).merge.auto_max_level, 0)

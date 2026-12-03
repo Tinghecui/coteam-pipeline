@@ -425,6 +425,25 @@ sandbox where that sandbox can start. On Linux it needs user namespaces, which G
 machines and many containers do not allow; there the reviewer runs without it, and the job
 log says so (see the threat model below).
 
+## Merge only what is up to date
+
+By default the pipeline merges an approved pull request as soon as its CI is green, even
+when the base branch has moved on since. Two changes that each passed CI can still break
+each other. With
+
+```yaml
+merge:
+  require_up_to_date: true
+```
+
+a pull request that is behind the base branch is first brought up to date (the pipeline
+merges the base branch into it, like the "Update branch" button) and merged only once CI
+is green on that new commit. The review carries over to the new commit when the base
+changed none of the files the pull request changes; otherwise the pull request is reviewed
+again. If GitHub refuses the update twice (it does when the base changed a file under
+`.github/workflows/`, which the App may not push), the status board says so: press
+"Update branch" yourself and the pipeline goes on from there.
+
 ## What runs where and what it can access
 
 The executor and the reviewer each run as **three jobs on three separate runners**. The

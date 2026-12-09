@@ -558,9 +558,13 @@ export async function agent(order, io, { bundle }) {
       start = order.baseSha
     }
 
+    // What a setup or check line is told: the commit of the base branch the work stands on, so
+    // that a line can look at the change alone (`git diff --name-only "$PIPELINE_BASE_SHA"`,
+    // say, to format only the files that changed).
+    const lineEnv = { PIPELINE_BASE_SHA: order.baseSha }
     for (const line of config.stack.setup) {
       io.log(`setup: ${line}`)
-      const r = io.proc.shell(line, { cwd: io.repoDir, timeoutMs: SETUP_MS })
+      const r = io.proc.shell(line, { cwd: io.repoDir, timeoutMs: SETUP_MS, env: lineEnv })
       if (r.rc !== 0) return failed(TEXT.setupFailed(line), tail(r))
     }
 
@@ -595,7 +599,7 @@ export async function agent(order, io, { bundle }) {
 
     for (const line of config.stack.check) {
       io.log(`check: ${line}`)
-      const r = io.proc.shell(line, { cwd: io.repoDir, timeoutMs: CHECK_MS })
+      const r = io.proc.shell(line, { cwd: io.repoDir, timeoutMs: CHECK_MS, env: lineEnv })
       if (r.rc !== 0) return { outcome: "checks_failed", reason: TEXT.checkFailed(line), detail: tail(r) }
     }
 

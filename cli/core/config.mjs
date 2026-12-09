@@ -4,6 +4,7 @@
 // scalars are replaced as a whole (a user who writes `risk.forbidden` owns the whole list).
 // Every problem is collected and reported in one Error, so the owner fixes the file in one
 // go instead of one failed CI run per typo.
+import { hookProblem } from "./hooks.mjs"
 import { reviewerProblem } from "./reviewers.mjs"
 import { globMatch } from "./release.mjs"
 import { LOCALES, useLocale } from "./text.mjs"
@@ -39,6 +40,8 @@ export const DEFAULTS = deepFreeze({
   // shadow: branch prefixes of pull requests that are not the pipeline's and still get its
   // review, as a comment and nothing else (no status, no label, no merge, no rework).
   review: { independent: false, shadow: [] },
+  // Commands of the repository's own, run at fixed moments (cli/core/hooks.mjs). "" = none.
+  hooks: { review_extra: "" },
   // forbidden_except_new: files the executor may add under `forbidden` (not change or delete).
   risk: { forbidden: [".github/**", ".coteam/**"], forbidden_except_new: [], level3: [], level2: [], level1: [] },
   // base_checks: checks and commit statuses that tell how the base branch is doing, not the
@@ -157,6 +160,7 @@ const SCHEMA = {
   // reviewer: one CLI, or a chain of reviewers tried in order (cli/core/reviewers.mjs).
   agents: { executor: oneOf(...AGENT_CLIS), reviewer: (v) => reviewerProblem(v, AGENT_CLIS) },
   models: { executor: text, reviewer: text },
+  hooks: { review_extra: hookProblem },
   review: { independent: yesNo, shadow: (v) => list(v) || (v.every((x) => /^[A-Za-z0-9][A-Za-z0-9._/-]*$/.test(x)) ? "" : "must be a list of branch name prefixes such as team/") },
   risk: { forbidden: list, forbidden_except_new: list, level3: riskList, level2: riskList, level1: riskList },
   ci: { base_checks: list, log_repos: (v) => list(v) || (v.every((x) => /^[\w.-]+\/[\w.-]+$/.test(x)) ? "" : "must be a list of owner/name") },

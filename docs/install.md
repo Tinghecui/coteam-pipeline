@@ -454,6 +454,66 @@ sandbox where that sandbox can start. On Linux it needs user namespaces, which G
 machines and many containers do not allow; there the reviewer runs without it, and the job
 log says so (see the threat model below).
 
+## More than one reviewer, and a reviewer of your own
+
+`agents.reviewer` can be a list. The first reviewer in it reviews; when it cannot be used,
+the next one stands in until it is back:
+
+```yaml
+agents:
+  executor: claude
+  reviewer:
+    - command: .coteam/hooks/second-opinion.sh   # a program of your own
+      name: second-opinion
+      model: some-model                           # shown in the review; optional
+      runs_on: [self-hosted, reviewer]            # where its job runs; optional
+    - cli: claude
+      model: claude-opus-5-5
+```
+
+- **A link** is an agent CLI the engine knows (`cli: claude` or `cli: codex`, each at most
+  once) or a `command`. Each link names its own `model`; leave `models.reviewer` empty.
+- **When a link "cannot be used"**: its CLI reports quota, overload or a lost login; or,
+  for a link with another one behind it, it did not answer at all (it crashed, ran out of
+  time, or its job left nothing). That review is not counted as a failed attempt of the
+  pull request. The link then rests for 30 minutes (or until the time its quota resets),
+  the pull request is reviewed again at once by the next link, and after the rest one
+  review is sent to the first link again to see whether it is back.
+- **You can see who reviewed**: every review names its reviewer, and a stand-in's review
+  says whose place it took and why. Reviews wait only when every link is resting.
+- **`runs_on`** sends that link's job to a machine of your own, for a tool that is logged in
+  there. The other links run where `PIPELINE_REVIEWER_RUNS_ON` says. A self-hosted machine
+  is refused for a public repository, as for every agent job.
+- **Known gap**: when that machine is switched off, the job waits in GitHub's queue and the
+  hand-over happens only when the job gives up. Until that is closed, keep an eye on a
+  self-hosted reviewer, or leave `runs_on` out.
+- The answerer (`answers.agent`) uses the first link that is a CLI.
+
+**A command** is a program that reviews in place of an agent CLI: a wrapper around another
+vendor's tool, say.
+
+- A relative path is a file of your repository, taken from the base branch (never from the
+  pull request under review); an absolute path is a program of the machine. Arguments may
+  follow, separated by spaces; no shell reads the line.
+- It is started in a checkout of the change (the pull request merged into the base branch),
+  with the prompt on stdin and, as its last argument, the path of a file holding the JSON
+  schema of the answer.
+- It prints the answer, one JSON object that fits the schema, as the last line of its
+  output that is a JSON object, and exits 0. The object may carry
+  `"_usage": { "model": "...", "turns": 3, "usd": 0.02 }`.
+- Exit code 75 means "I cannot be used right now" (not logged in, out of quota), with the
+  reason as the last line of stderr.
+- It gets an ordinary shell environment: no GitHub token, no pipeline variable, and no
+  agent CLI's key. It uses the login its machine has for its tool. Its answer is treated
+  like any reviewer's: validated, and never able to lower the level the paths require.
+- The executor can never change it: everything under `.coteam/` is closed to the executor.
+
+```sh
+#!/bin/sh
+# .coteam/hooks/second-opinion.sh <schema file>; the prompt is on stdin
+some-tool --read-only --json-schema "$1" || exit 75
+```
+
 ## Merge only what is up to date
 
 By default the pipeline merges an approved pull request as soon as its CI is green, even

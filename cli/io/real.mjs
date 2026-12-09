@@ -13,6 +13,7 @@ import { loadConfig, presetOf } from "../core/config.mjs"
 import { agentEnv, runAgent } from "./agent.mjs"
 import { AGENTS } from "./agents.mjs"
 import { sandboxWorks } from "./codex.mjs"
+import { commandAdapter, commandOf } from "./command.mjs"
 import { makeGh } from "./gh.mjs"
 import { makeGit } from "./git.mjs"
 import { makeLedger } from "./ledger-io.mjs"
@@ -222,9 +223,14 @@ export function makeIo({ env = process.env, cwd = process.cwd(), log = (line) =>
     return a
   }
   const binOf = (cli) => agentBin(env, adapterOf(cli))
-  // opts: cli/io/agent.mjs runAgent, plus `cli` ("claude" when not given).
-  const agent = ({ cli, ...opts }) => {
+  // opts: cli/io/agent.mjs runAgent, plus `cli` ("claude" when not given), or `command` and
+  // `name` for a reviewer that is a command of the team's own (cli/io/command.mjs).
+  const agent = ({ cli, command, name, ...opts }) => {
     workDir ||= mkdtempSync(join(tmp, "pipeline-work-"))
+    if (command) {
+      const c = commandOf(command, repoDir)
+      return runAgent(commandAdapter(name || "command", c.args), opts, { env, workDir, log, bin: c.bin })
+    }
     // Codex's read-only sandbox for the reviewer, if it can start here (cli/io/codex.mjs).
     if (cli === "codex" && opts.tools === "readonly") {
       opts.sandbox = sandboxWorks(run, binOf(cli), opts.cwd)
@@ -277,7 +283,17 @@ export function makeIo({ env = process.env, cwd = process.cwd(), log = (line) =>
     },
     agent,
     // "" when the agent CLI `cli` may run on this machine, otherwise why not (cli/io/machine.mjs).
-    machineProblem: (cli = "claude") => machineProblem({ env, gh, config, run, bin: binOf(cli), cli }),
+    // command: the same question for a reviewer's command (no version to check; the file must be there).
+    machineProblem: (cli = "claude", command = "") => {
+      if (!command) return machineProblem({ env, gh, config, run, bin: binOf(cli), cli })
+      let bin
+      try {
+        bin = commandOf(command, repoDir).bin
+      } catch (e) {
+        return String(e.message || e)
+      }
+      return machineProblem({ env, gh, config, run, bin, cli: "", exists: existsSync })
+    },
     ledger: makeLedger({ git: git(), url, log, label: `${env.GITHUB_WORKFLOW || "pipeline"} run ${env.GITHUB_RUN_ID || "0"}` }),
     // A random word for the delimiters around untrusted text in a prompt.
     nonce: () => randomBytes(6).toString("hex"),

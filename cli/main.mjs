@@ -159,6 +159,19 @@ async function role(name, opts, { env, cwd, out }) {
   return res?.ok ? 0 : 1
 }
 
+// What the prepare job tells the other two, as lines for GITHUB_OUTPUT.
+//   agent_cli: which CLI the agent's job installs (on GitHub's machines) and runs; "none"
+//     when the reviewer is a command of the team's own, for which nothing is installed.
+//   agent_runs_on: where the agent's job runs when the reviewer of this run names its own
+//     machine (a JSON list of runner labels); "" = where the workflow says.
+export function prepareOutputs(first, sha256, engine) {
+  const order = first.go ? first.order : null
+  const cli = AGENT_NAMES.includes(order?.cli) ? order.cli : order?.link?.command ? "none" : ""
+  const labels = (order?.link?.runsOn || []).map(String)
+  const runsOn = labels.length && labels.every((l) => /^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(l)) ? JSON.stringify(labels) : ""
+  return `go=${first.go ? "true" : "false"}\norder_sha256=${sha256}\nengine_sha=${engine}\nagent_cli=${cli}\nagent_runs_on=${runsOn}\n`
+}
+
 // One of the three parts of an agent role, as one job of the workflow runs it. What passes
 // between the jobs is files in two directories: the order (prepare -> agent, publish) and
 // the result (agent -> publish).
@@ -198,9 +211,7 @@ async function rolePart(name, part, opts, flags, { env, cwd, out }) {
     // a branch or tag that moves in the middle of a run cannot give them another engine.
     const head = runProc("git", ["-C", HOME, "rev-parse", "HEAD"]).stdout.trim()
     const engine = /^[0-9a-f]{40,64}$/.test(head) ? head : ""
-    // agent_cli: which CLI the agent's job installs (on GitHub's machines) and runs.
-    const cli = AGENT_NAMES.includes(first.order?.cli) ? first.order.cli : ""
-    if (env.GITHUB_OUTPUT) appendFileSync(env.GITHUB_OUTPUT, `go=${first.go ? "true" : "false"}\norder_sha256=${sealed?.sha256 || ""}\nengine_sha=${engine}\nagent_cli=${cli}\n`)
+    if (env.GITHUB_OUTPUT) appendFileSync(env.GITHUB_OUTPUT, prepareOutputs(first, sealed?.sha256 || "", engine))
     return first.go ? done({ ok: true, go: true, order_sha256: sealed.sha256 }) : done(first.result)
   }
   if (part === "agent") {

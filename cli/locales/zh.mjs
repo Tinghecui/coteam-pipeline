@@ -4,7 +4,12 @@
 
 const list = (items) => items.join("、")
 // 智能体用不了的原因里，光看代号看不懂的那几个（ledger.mjs、cli/io/machine.mjs）
-const unavailableWhy = (code) => (code === "runner" ? "runner：跑智能体的那台机器拒绝了，原因在那个 job 的日志里" : code)
+const UNAVAILABLE_WHY = {
+  runner: "runner：跑智能体的那台机器拒绝了，原因在那个 job 的日志里",
+  command: "它的命令说现在用不了",
+  failed: "它没有给出回答",
+}
+const unavailableWhy = (code) => UNAVAILABLE_WHY[code] || code
 
 export const T = {
   // ---- 功能 issue 的格式（docs/spec-format.md）----
@@ -327,6 +332,7 @@ export const REVIEW_TEXT = {
   pathRule: (path, level, glob) => `\`${path}\` 是 ${level} 级（规则 \`${glob}\`）`,
   morePaths: (n) => `还有 ${n} 个文件`,
   downgraded: (why) => `**没当成通过**：${why}。改由负责人来看。`,
+  standIn: (name, skipped) => `**这次由 ${name} 审**，顶替 ${skipped.map((k) => `${k.name}（现在用不了：${k.reason}${k.until ? `，${k.until} 以后再试` : ""}）`).join("、")}。`,
   ask: "**要负责人定的**",
   noAsk: "（审查员没说要看什么；请读上面它的总结和改动）",
   options: "**选项**",
@@ -359,6 +365,7 @@ export const REVIEW_TEXT = {
     reviewed: (head, base, baseSha) => `审的是：提交 \`${head}\` 合进 ${base}${baseSha ? ` \`${baseSha}\`` : ""} 以后的代码`,
     notReviewed: (head) => `提交 \`${head}\``,
     model: (model) => `模型 ${model}`,
+    reviewer: (name) => `审查员 ${name}`,
     cost: (turns, cost) => `${turns} 轮，${cost}`,
     about: (amount) => `约 ${amount}`,
     noCost: "没报花费",
@@ -388,6 +395,7 @@ export const REVIEW_TEXT = {
     timeout: (minutes) => `审查员 ${minutes} 分钟内没审完`,
     noOutput: (rc) => `审查员没给出结构化的结果（退出码 ${rc}）`,
     crashed: (detail) => `审查员起不来：${detail}`,
+    handsOver: (name, why) => `审查员 ${name} 这次审不了（${why}）；在它恢复之前，由链上的下一个审查员来审`,
     noResult: "跑审查员的那个 job 没留下能用的结果（可能被取消了，或者超时了）",
   },
   synthetic: {

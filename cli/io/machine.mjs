@@ -23,6 +23,7 @@ export const TEXT = {
   visibility: (repo, why) => `could not tell whether ${repo} is public (${why}); a self-hosted runner is only used for a repository known to be private`,
   noCli: (bin, why, cli = "claude") =>
     `the agent CLI "${bin}" cannot be started on this machine (${why}). Install ${PRODUCT[cli] || cli} for the runner's user, put it on the runner's PATH, or name it in PIPELINE_${cli.toUpperCase()}_BIN (the runner's .env file).`,
+  noCommand: (bin) => `the reviewer's command "${bin}" is not on this machine (a path inside the repository is read from the base branch's checkout)`,
   oldCli: (bin, got, min) => `the agent CLI "${bin}" is version ${got}; the engine needs ${min} or later`,
   noVersion: (bin, said) => `the agent CLI "${bin}" did not say which version it is (it said: ${said})`,
 }
@@ -48,7 +49,9 @@ export const isSelfHosted = (env) => String(env?.PIPELINE_RUNNER_ENVIRONMENT || 
 //   workflow); gh: io.gh (asked for the visibility when the workflow did not say); config: the
 //   loaded config; run: proc.run; bin: the agent CLI.
 //   cli: which agent CLI ("claude" | "codex"), for its minimum version.
-export function machineProblem({ env, gh, config, run, bin = "claude", cli = "claude" }) {
+//   cli "": `bin` is a reviewer's command, not an agent CLI: it has no version to check, and
+//   `exists` (fs.existsSync) says whether the file is there.
+export function machineProblem({ env, gh, config, run, bin = "claude", cli = "claude", exists = null }) {
   if (isSelfHosted(env) && !config?.self_hosted?.allow_public) {
     // The workflow passes what the event says (github.event.repository.private); asking
     // GitHub needs the gh CLI, which a self-hosted machine may not have.
@@ -62,6 +65,7 @@ export function machineProblem({ env, gh, config, run, bin = "claude", cli = "cl
     }
     if (priv !== true) return typeof priv === "boolean" ? TEXT.publicRepo(gh.repo) : TEXT.visibility(gh.repo, "GitHub did not say")
   }
+  if (!cli) return !exists || exists(bin) ? "" : TEXT.noCommand(bin)
   let r
   try {
     r = run(bin, ["--version"], { timeoutMs: 60000 })

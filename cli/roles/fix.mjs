@@ -788,7 +788,7 @@ function land(c, order, out, bundle, dir) {
   } catch (e) {
     return failed(TEXT.prFailed(branch, e.message))
   }
-  if (!Number.isInteger(created?.number)) return failed(TEXT.prFailed(branch, "no number came back"))
+  if (!Number.isInteger(created?.number)) return failed(TEXT.prFailed(branch, TEXT.noNumber))
   io.log(`opened PR #${created.number}${draft ? " (draft)" : ""}`)
   const section = shots(created.number)
   if (section) {
@@ -854,7 +854,7 @@ function finish(c, order, res) {
       comment(
         io.gh,
         c.issueNo,
-        `${mark("result", { outcome, row: c.row, run: c.run, ...(c.prNo ? { pr: c.prNo } : {}) })}\n${TEXT.result[outcome] || TEXT.result.failed}${c.row ? ` (row ${c.row})` : ""}: ${explain}${c.runUrl ? `\n\n${TEXT.run(c.runUrl)}` : ""}`,
+        `${mark("result", { outcome, row: c.row, run: c.run, ...(c.prNo ? { pr: c.prNo } : {}) })}\n${TEXT.result[outcome] || TEXT.result.failed}${c.row ? TEXT.rowNote(c.row) : ""}: ${explain}${c.runUrl ? `\n\n${TEXT.run(c.runUrl)}` : ""}`,
       )
     } catch (e) {
       io.log(`the result comment was not posted: ${e.message}`)

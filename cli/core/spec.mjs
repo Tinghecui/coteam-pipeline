@@ -1,11 +1,25 @@
 // Spec issues: an issue whose body has a "## PR split" table. One PR per row, in dependency order.
 // Format and writing guide: docs/spec-format.md. Pure functions: text in, plain objects out.
 import { closedRows, rowOfBranch, rowsDone } from "./marks.mjs"
-import { T } from "./text.mjs"
+import { EN, T } from "./text.mjs"
 
+// The format of a spec issue belongs to the language pack (T.spec: section names, table columns,
+// the labels of the brief, how "nothing" is written). The English format is understood whatever
+// the language is, so an issue written before `language` was set, or by a tool that only knows
+// the English format, still reads. What the pipeline says back names things the pack's way.
 const H = T.spec.headings
 const P = T.spec.problems
-const norm = (t) => String(t).replace(/\s+/g, " ").trim().toLowerCase()
+const BASE = EN.T.spec
+const norm = (t) => String(t).replace(/\s+/g, "").toLowerCase()
+const uniq = (list) => [...new Set(list)]
+// Every way a section may be headed: the language's name, then the English one.
+const headingNames = (key) => uniq([H[key], BASE.headings[key]])
+// The text of section `key` among sections ({ heading: text } or a Map), null when it is absent.
+export function sectionOf(sections, key) {
+  const entries = sections instanceof Map ? [...sections] : Object.entries(sections || {})
+  for (const name of headingNames(key)) for (const [k, v] of entries) if (norm(k) === norm(name)) return v
+  return null
+}
 
 // Split a body into sections by "## Heading" lines (headings inside fenced code blocks do not
 // count). Returns a Map: heading -> section text.
@@ -27,11 +41,16 @@ export function specSections(body) {
   return new Map([...out].map(([k, v]) => [k, v.join("\n").trim()]))
 }
 
-// Ways to write "nothing" in "Open questions" and "Depends on" (a lone - or — counts too).
-const NOTHING_RE = /^[\s\-–—*.()]*(none|nothing|no|n\/a)?[\s.()]*$/i
+// "Nothing" in "Open questions" and "Depends on": one of the pack's words, or of the English
+// ones, with or without punctuation around it (a lone - or — counts too).
+const escapeRe = (s) => String(s).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
+const isNothing = (text) => {
+  const around = `\\s.()${escapeRe(T.spec.punctuation)}`
+  return new RegExp(`^[${around}\\-–—*]*(${uniq([...T.spec.nothing, ...BASE.nothing]).map(escapeRe).join("|")})?[${around}]*$`, "i").test(text)
+}
 // A range in "Depends on" (1-3, 1~3, 1..3, 1 to 3, #12-#14) is refused: list every row. A dash used
 // to mean "none", so "1-3" was silently read as rows 1 and 3 and row 2 was skipped.
-const RANGE_RE = /#?\d+\s*(?:[-–—~]|\.{2,}|to|through|thru)\s*#?\d+/i
+const rangeIn = (text) => new RegExp(`#?\\d+\\s*(?:[-–—~]|\\.{2,}|${uniq([...T.spec.rangeWords, ...BASE.rangeWords]).map(escapeRe).join("|")})\\s*#?\\d+`, "i").exec(text)
 const tableCells = (line) =>
   line
     .trim()
@@ -51,17 +70,14 @@ const tableCells = (line) =>
 //             dispatch and shows the reason.
 export function parseSpec(body) {
   const sec = specSections(body)
-  const get = (name) => {
-    for (const [k, v] of sec) if (norm(k) === norm(name)) return v
-    return null
-  }
+  const get = (key) => sectionOf(sec, key)
   const problems = []
   const rows = []
-  const table = get(H.split)
-  const isSpec = table != null && !NOTHING_RE.test(table)
-  const criteria = get(H.criteria) || ""
-  const openRaw = get(H.open)
-  const open = openRaw == null || NOTHING_RE.test(openRaw) ? "" : openRaw
+  const table = get("split")
+  const isSpec = table != null && !isNothing(table)
+  const criteria = get("criteria") || ""
+  const openRaw = get("open")
+  const open = openRaw == null || isNothing(openRaw) ? "" : openRaw
   // Work never starts while something is undecided, spec or single task alike.
   if (open) problems.push(P.openNotEmpty(open.split("\n")[0].slice(0, 80)))
   if (isSpec) {
@@ -70,7 +86,7 @@ export function parseSpec(body) {
     const lines = table.split("\n").filter((l) => l.trim().startsWith("|"))
     const head = lines.length ? tableCells(lines[0]).map(norm) : []
     const col = (names) => head.findIndex((h) => names.some((n) => h.includes(n)))
-    const C = T.spec.columns
+    const C = Object.fromEntries(Object.keys(BASE.columns).map((k) => [k, uniq([...T.spec.columns[k], ...BASE.columns[k]])]))
     const ci = { n: head.findIndex((h) => C.n.includes(h)), what: col(C.what), where: col(C.where), deps: col(C.deps), verify: col(C.verify) }
     if (lines.length < 3 || !/^[\s|:-]+$/.test(lines[1])) problems.push(P.noTable)
     else if (ci.n < 0 || ci.what < 0 || ci.deps < 0) problems.push(P.badHeader)
@@ -89,9 +105,9 @@ export function parseSpec(body) {
         const depText = c[ci.deps] || ""
         const refs = [...depText.matchAll(/#(\d+)/g)].map((m) => Number(m[1]))
         const rest = depText.replace(/#\d+/g, " ")
-        const range = RANGE_RE.exec(depText)
+        const range = rangeIn(depText)
         if (range) problems.push(P.depRange(n, range[0]))
-        else if (!NOTHING_RE.test(rest.replace(/\d|[,;&\s]|\band\b/gi, ""))) problems.push(P.depText(n, depText))
+        else if (!isNothing(rest.replace(T.spec.depJoin, " ").replace(BASE.depJoin, " ").replace(/\d|\s/g, ""))) problems.push(P.depText(n, depText))
         // a refused range yields no dependencies at all: reading numbers out of it would only add
         // misleading follow-up problems (and is the very guess the rule forbids)
         const nums = range ? [] : [...rest.matchAll(/\d+/g)].map((m) => Number(m[0]))
@@ -123,7 +139,7 @@ export function parseSpec(body) {
       }
     }
   }
-  return { sections: Object.fromEntries(sec), isSpec, summary: get(H.summary) || "", criteria, open, rows, problems }
+  return { sections: Object.fromEntries(sec), isSpec, summary: get("summary") || "", criteria, open, rows, problems }
 }
 
 const rowDeps = (r) => r.deps.filter((d) => typeof d === "number")
@@ -134,7 +150,6 @@ const refDeps = (r) => r.deps.filter((d) => typeof d !== "number").map((d) => d.
 // spec starts with a brief in plain words; scripts copy it to the top of every PR of the issue.
 // It is NOT the spec: the executor and the reviewer go by the acceptance criteria and decisions.
 
-const escapeRe = (s) => String(s).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
 const briefHas = (text, name) => new RegExp(`\\*\\*${escapeRe(name)}[^*\\n]*\\*\\*`, "i").test(text)
 // English prose runs about three times longer than the format this limit was first tuned for.
 export const BRIEF_MAX = 4000
@@ -146,16 +161,19 @@ const CODE_FILE_RE = /[\w./-]*\w\.(?:[cm]?[jt]sx?|py|rb|go|rs|java|kt|swift|php|
 export function briefProblems(text) {
   const t = String(text || "").trim()
   if (!t) return [P.briefMissing]
-  const { briefFull, briefShort } = T.spec
+  // The brief is written with the labels of the language, or with the English ones: whichever set its first label belongs to.
+  const shapes = uniq([T.spec, BASE])
+  const shape = shapes.find((s) => briefHas(t, s.briefFull[0]) || briefHas(t, s.briefShort[0]))
+  if (!shape) return [P.briefShape(T.spec.briefFull, T.spec.briefShort)]
+  const { briefFull, briefShort } = shape
   const out = []
   const full = briefHas(t, briefFull[0])
-  if (!full && !briefHas(t, briefShort[0])) return [P.briefShape(briefFull, briefShort)]
   const missing = (full ? briefFull : briefShort).filter((n) => !briefHas(t, n))
   if (missing.length) out.push(P.briefItems(missing))
   const table = t.split("\n").filter((l) => l.trim().startsWith("|"))
   if (full && briefHas(t, briefFull[3])) {
     // header + separator + two options
-    if (table.length >= 4 ? !new RegExp(`\\b${T.spec.chosenWord}\\b`, "i").test(table.slice(2).join("\n")) : !new RegExp(T.spec.onlyOneOption, "i").test(t))
+    if (table.length >= 4 ? !shape.chosen.test(table.slice(2).join("\n")) : !shape.onlyOne.test(t))
       out.push(table.length >= 4 ? P.briefChosen : P.briefOptions)
   }
   const prose = t
@@ -182,8 +200,7 @@ export function checkSpec(body, { isForbidden = null } = {}) {
   const spec = parseSpec(body)
   if (!spec.isSpec) return [P.notSpec, ...spec.problems]
   const problems = [...spec.problems, ...briefProblems(spec.summary)]
-  const has = (name) => Object.entries(spec.sections).some(([k, v]) => norm(k) === norm(name) && v.trim())
-  for (const name of [H.requirement, H.decisions, H.outOfScope, H.current]) if (!has(name)) problems.push(P.sectionMissing(name))
+  for (const key of ["requirement", "decisions", "outOfScope", "current"]) if (!String(sectionOf(spec.sections, key) || "").trim()) problems.push(P.sectionMissing(H[key]))
   if (isForbidden)
     for (const r of spec.rows)
       for (const m of String(r.where).matchAll(/`([^`]+)`/g)) if (isForbidden(m[1])) problems.push(P.forbiddenPath(r.n, m[1]))

@@ -286,7 +286,7 @@ test("schemas: executor and reviewer outputs have the agreed shape", () => {
 
 test("nothing in the prompts, schemas or strings names a stack, a vendor or the project they were ported from; English only", () => {
   const files = ["executor.md", "reviewer.md", "executor.schema.json", "reviewer.schema.json"].map((n) => [n, read(n)])
-  for (const n of ["text.mjs", "prompts.mjs", "spec.mjs"]) files.push([n, readFileSync(new URL(`../cli/core/${n}`, import.meta.url), "utf8")])
+  for (const n of ["core/text.mjs", "locales/en.mjs", "core/prompts.mjs", "core/spec.mjs"]) files.push([n, readFileSync(new URL(`../cli/${n}`, import.meta.url), "utf8")])
   files.push(["spec-format.md", readFileSync(new URL("../docs/spec-format.md", import.meta.url), "utf8")])
   for (const [name, text] of files) {
     assert.doesNotMatch(text, /[㐀-鿿　-〿＀-￯]/, `${name}: non-English text`)

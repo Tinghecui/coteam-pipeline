@@ -6,7 +6,9 @@ requests, reviews and merges them, one pull request per row of the issue's split
 says how to write that issue.
 
 The format is fixed in 0.1: the section names below are what the scripts look for (upper or lower
-case does not matter). Check a draft before you label it:
+case does not matter). With another `language` in `.coteam/pipeline.yml` the section names, the
+table columns and the labels of the summary may be written in that language as well; the names on
+this page are understood in every language. Check a draft before you label it:
 
 ```bash
 coteam-pipeline spec check issue.md

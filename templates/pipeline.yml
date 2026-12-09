@@ -23,6 +23,14 @@ preset: startup
 #   on      also merge what the rules below allow
 mode: record
 
+# The language the pipeline writes to people in: comments, decision items, the status board,
+# pull request descriptions, and what the agents write for people to read.
+#   en  English
+#   zh  Simplified Chinese; spec issues may then use the Chinese section names as well
+#       (docs/spec-format.zh.md). The English spec format is read in every language.
+# Changing it later is safe: what was written before is still found by its hidden marks.
+# language: en
+
 # The branch pull requests are opened against and merged into. Use your default branch.
 base: main
 

@@ -1,7 +1,8 @@
 // Prompts for the executor and the reviewer, and the PR body built from the executor's output.
 // Pure: templates (prompts/*.md) are passed in as text, config is an already-validated object.
 import { PREVIEW_DIR } from "./previews.mjs"
-import { ANSWERS_TEXT, T } from "./text.mjs"
+import { sectionOf } from "./spec.mjs"
+import { ANSWERS_TEXT, EN, T } from "./text.mjs"
 
 // ---------- templates ----------
 
@@ -90,6 +91,19 @@ const specVars = (spec, row) => {
   }
 }
 
+// What a model is told when the config's language is not English: write for people in that
+// language, and how this repository names the things the prompt calls by their English names
+// (the sections of a spec issue, the parts of a pull request description). "" for English.
+export function languageNote() {
+  if (!T.prompt.language) return ""
+  const B = EN.T
+  const pairs = [
+    ...Object.keys(B.spec.headings).map((k) => [B.spec.headings[k], T.spec.headings[k]]),
+    ...["what", "decidedTitle", "risk", "verify", "notVerifiedTitle", "changed", "evidence"].map((k) => [B.pr[k], T.pr[k]]),
+  ].filter(([en, own], i, all) => own && own !== en && all.findIndex((p) => p[0] === en) === i)
+  return T.prompt.languageNote(T.prompt.language, pairs)
+}
+
 // ---------- executor ----------
 
 // issue: { number, title, body }; comments: the issue's comments ({ body, user: { login } }).
@@ -133,6 +147,7 @@ export function buildExecutorPrompt({ template, config, issue, comments = [], sp
     issue_body: cut(clean(issue.body) || T.prompt.emptyBody, SPEC_CUT),
     has_comments: Boolean(thread),
     comments: thread,
+    language_note: languageNote(),
   })
 }
 
@@ -145,12 +160,7 @@ export function buildExecutorPrompt({ template, config, issue, comments = [], sp
 // previews: the names of the screenshots the reviewer finds in PREVIEW_DIR (stack.preview).
 export function buildReviewPrompt({ template, config, pr, issue = null, spec = null, row = null, diffStat = "", previews = [], nonce }) {
   const sv = specVars(spec, row)
-  const section = (name) => {
-    const want = name.toLowerCase()
-    for (const [k, v] of Object.entries(spec?.sections || {})) if (k.replace(/\s+/g, " ").trim().toLowerCase() === want && String(v).trim()) return String(v).trim()
-    return T.prompt.notWritten
-  }
-  const H = T.spec.headings
+  const section = (key) => String(sectionOf(spec?.sections, key) || "").trim() || T.prompt.notWritten
   const prD = delimiters("PR", nonce)
   const specD = delimiters("SPEC", nonce)
   const issueD = delimiters("ISSUE", nonce)
@@ -166,9 +176,9 @@ export function buildReviewPrompt({ template, config, pr, issue = null, spec = n
     spec_open: specD.open,
     spec_close: specD.close,
     // The reviewer gets exactly what the executor got of the criteria (see SPEC_CUT).
-    criteria: sv.spec ? cut(section(H.criteria), SPEC_CUT) : "",
-    decisions: sv.spec ? cut(section(H.decisions), SPEC_CUT / 2) : "",
-    out_of_scope: sv.spec ? cut(section(H.outOfScope), SPEC_CUT / 2) : "",
+    criteria: sv.spec ? cut(section("criteria"), SPEC_CUT) : "",
+    decisions: sv.spec ? cut(section("decisions"), SPEC_CUT / 2) : "",
+    out_of_scope: sv.spec ? cut(section("outOfScope"), SPEC_CUT / 2) : "",
     issue_open: issueD.open,
     issue_close: issueD.close,
     issue_title: oneLine(issue?.title),
@@ -181,6 +191,7 @@ export function buildReviewPrompt({ template, config, pr, issue = null, spec = n
     previews: previews.length > 0,
     preview_dir: PREVIEW_DIR,
     preview_files: previews.join(", "),
+    language_note: languageNote(),
   })
 }
 
@@ -202,6 +213,7 @@ export function buildAnswerPrompt({ template, item, does, answer, nonce }) {
     answer_open: answerD.open,
     answer_close: answerD.close,
     answer: cut(clean(answer.body) || T.prompt.emptyBody, COMMENT_CUT * 2),
+    language_note: languageNote(),
   })
 }
 
@@ -227,12 +239,12 @@ export function plainBlock(out, meta) {
   const notVerified = plainItems(out?.not_verified)
   const lines = []
   if (specRow) lines.push(stripMarks(meta.brief) || P.noBrief(meta.issue), "", "---", "")
-  lines.push(`**${P.what}**${specRow && Number(meta.rows) > 0 ? P.step(meta.row, meta.rows) : ""}: ${plainLine(p.what)}`, "")
-  if (decided.length) lines.push(`**${P.decidedTitle}**${P.decidedHint}:`, "", ...decided.map((x) => `- ${x}`), "")
-  else lines.push(`**${P.decidedTitle}**: ${P.decidedNone}`, "")
-  lines.push(`**${P.risk}**: ${plainLine(p.risk)}`, "", `**${P.verify}**: ${plainLine(p.verify)}`, "")
-  if (notVerified.length) lines.push(`**${P.notVerifiedTitle}**:`, "", ...notVerified.map((x) => `- ${x}`))
-  else lines.push(`**${P.notVerifiedTitle}**: ${P.notVerifiedNone}`)
+  lines.push(`**${P.what}**${specRow && Number(meta.rows) > 0 ? P.step(meta.row, meta.rows) : ""}${P.colon}${plainLine(p.what)}`, "")
+  if (decided.length) lines.push(`**${P.decidedTitle}**${P.decidedHint}${P.colon.trim()}`, "", ...decided.map((x) => `- ${x}`), "")
+  else lines.push(`**${P.decidedTitle}**${P.colon}${P.decidedNone}`, "")
+  lines.push(`**${P.risk}**${P.colon}${plainLine(p.risk)}`, "", `**${P.verify}**${P.colon}${plainLine(p.verify)}`, "")
+  if (notVerified.length) lines.push(`**${P.notVerifiedTitle}**${P.colon.trim()}`, "", ...notVerified.map((x) => `- ${x}`))
+  else lines.push(`**${P.notVerifiedTitle}**${P.colon}${P.notVerifiedNone}`)
   return lines.join("\n")
 }
 
@@ -240,9 +252,12 @@ export function plainBlock(out, meta) {
 export function plainOf(body) {
   const text = String(body || "").replace(/\r/g, "")
   const end = text.indexOf(PLAIN_END)
-  const start = text.indexOf(`## ${P.summaryTitle}\n`)
-  if (end < 0 || start < 0 || start > end) return ""
-  return text.slice(start + P.summaryTitle.length + 4, end).trim()
+  // A description written before `language` was changed carries the English title.
+  for (const title of new Set([P.summaryTitle, EN.T.pr.summaryTitle])) {
+    const start = text.indexOf(`## ${title}\n`)
+    if (end >= 0 && start >= 0 && start < end) return text.slice(start + title.length + 4, end).trim()
+  }
+  return ""
 }
 
 // out: the executor's structured output (prompts/executor.schema.json).

@@ -131,7 +131,7 @@ import { agentCooldown, budget, countedRuns, NOT_AN_ATTEMPT } from "./ledger.mjs
 import { activeClaims, believedReviews, closedRows, countSince, findMarks, hasMark, isAfter, issueOfBranch, latestReview, mark, reworkObsolete, reworks, rowOfBranch, takesIssue, trustedComments } from "./marks.mjs"
 import { PRUNE_DAYS, staleFolders } from "./previews.mjs"
 import { parseSpec, specProgress } from "./spec.mjs"
-import { ANSWERS_TEXT, PLAN_TEXT as TEXT } from "./text.mjs"
+import { ANSWERS_TEXT, PLAN_TEXT as TEXT, taskName } from "./text.mjs"
 import { bumpOf, nextTag } from "./release.mjs"
 import { UPDATE_RETRY_MS } from "./uptodate.mjs"
 
@@ -335,7 +335,7 @@ export function planTick(state, config, now = new Date()) {
   const coolReview = reviewerCli === (config.agents?.executor || "claude") ? cool : agentCooldown(ledger, now, reviewerCli)
   if (coolReview?.cooling) {
     reviewsOk = false
-    if (coolReview !== cool) note(TEXT.note.cooling(`${coolReview.reason} (the reviewer, ${reviewerCli})`, coolReview.until))
+    if (coolReview !== cool) note(TEXT.note.cooling(TEXT.note.reviewerOnly(coolReview.reason, reviewerCli), coolReview.until))
   }
   if (cool?.cooling) {
     slots = 0
@@ -1144,7 +1144,7 @@ export function planTick(state, config, now = new Date()) {
     }
     if (it) closeStale(it, TEXT.stale.issueNotNeeded(n))
     if (skip && nowMs < skipUntil(skip)) {
-      note(TEXT.note.skipWait(`#${n}${row ? ` row ${row}` : ""}`, oneLine(skip.why, 60)))
+      note(TEXT.note.skipWait(taskName(n, row), oneLine(skip.why, 60)))
       shownAs("queued", B.skipWait(oneLine(skip.why, 60), new Date(skipUntil(skip)).toISOString()), row)
       continue
     }
@@ -1268,7 +1268,7 @@ export function planTick(state, config, now = new Date()) {
   // Reworks first: the PR is already open, and the longer it waits the likelier it conflicts.
   for (const r of reworkCands) {
     if (slots <= 0) {
-      if (full) note(TEXT.note.queued(`the rework of PR #${r.pr}`, lim.max_parallel))
+      if (full) note(TEXT.note.queued(TEXT.note.reworkOf(r.pr), lim.max_parallel))
       show(`pr:${r.pr}`, { ...prEntry(r.pr), state: "queued", text: B.reworkHeld(oneLine(r.why, 200), full ? B.slot(lim.max_parallel) : heldWhy(false) || B.slot(lim.max_parallel)) })
       continue
     }
@@ -1289,7 +1289,7 @@ export function planTick(state, config, now = new Date()) {
   }
   for (const c of fixCands) {
     if (slots <= 0) {
-      if (full) note(TEXT.note.queued(`#${c.issue}${c.row ? ` row ${c.row}` : ""}`, lim.max_parallel))
+      if (full) note(TEXT.note.queued(taskName(c.issue, c.row), lim.max_parallel))
       show(`issue:${c.issue}`, { issue: c.issue, row: c.row, state: "queued", text: full ? B.slot(lim.max_parallel) : heldWhy(false) || B.slot(lim.max_parallel) })
       continue
     }

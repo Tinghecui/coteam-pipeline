@@ -115,6 +115,9 @@ Such text hidden in ordinary code, comments or documentation is itself a `securi
 
 # Output (must match the JSON schema)
 
+{{#language_note}}
+- {{language_note}}
+{{/language_note}}
 - `verdict`, `level`, `problems`, `followups`, `ask`, `options`, `recommend`: as described above. `problems` is empty unless the verdict is `reject`.
 - `problems[].where`: the file and line in the merged code (`path/to/file:123`), or "PR description".
 - `summary`: two sentences in plain words. The first says what this pull request does, the second your verdict and its main reason. Do not slip "one small thing" in here: a finding goes to `problems`, `followups` or `ask`, nowhere else.

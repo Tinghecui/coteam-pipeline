@@ -767,7 +767,11 @@ carries on).
   cannot install without one, 0.1 is not for it yet.
 - **Claude Code and Codex only.** Each role runs one of the two. Gemini and others are not
   supported yet.
-- **English only.** Spec headings, labels, comments and prompts are English.
+- **English and Simplified Chinese.** `language: zh` in `.coteam/pipeline.yml` makes the pipeline
+  write to people in Chinese and read spec issues in the Chinese format
+  ([spec-format.zh.md](spec-format.zh.md)) besides the English one. The prompts, label names, run
+  logs, the doctor and the command line stay English. Another language is one file in
+  `cli/locales/`.
 - **No acceptance testing yet.** The pipeline stops at the merge. Nothing checks the
   deployed result against the acceptance criteria; that is planned for a later version.
 - **Conflicts go back to the agent.** A pull request that conflicts with the

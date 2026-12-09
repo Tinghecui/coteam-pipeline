@@ -12,8 +12,9 @@ run by its test suite so far: not yet against the real GitHub API or the real ag
 - `cli/core/*` is pure: no network, no child processes, no `process.env`, no file reads
   except where a function takes text as an argument. Everything there is unit-tested.
 - `cli/io/*` wraps `gh`, `git`, `claude`. `cli/roles/*` wires core + io into one command each.
-- Code, comments, prompts, labels, comment templates: English. Every user-visible string
-  comes from `cli/core/text.mjs` so another language can be added later.
+- Code, comments, prompts, labels: English. Every user-visible string comes from a language
+  pack in `cli/locales/` through `cli/core/text.mjs` (`language` in the config; English is the
+  base pack, and its spec format is read whatever the language is).
 - Nothing may name a specific repository, owner, product, stack or model vendor outside
   `presets/` and `docs/`.
 - State lives in the user's GitHub: labels, hidden HTML marks in comments
@@ -216,7 +217,7 @@ An answer is a comment on the decision item starting with an option letter (`A`,
 ## Not in 0.1
 
 Red-check, responder and rule learning, follow-up digest, acceptance on preview URLs,
-project boards, a second reviewer model, conflict auto-merge without the agent (a rework with a conflict leaves it to the agent and records a real merge commit), other languages.
+project boards, a second reviewer model, conflict auto-merge without the agent (a rework with a conflict leaves it to the agent and records a real merge commit), languages other than English and Simplified Chinese.
 
 ## Three jobs (added in `v0.2.0`)
 

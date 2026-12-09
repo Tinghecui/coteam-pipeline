@@ -5,6 +5,7 @@
 // Every problem is collected and reported in one Error, so the owner fixes the file in one
 // go instead of one failed CI run per typo.
 import { globMatch } from "./release.mjs"
+import { LOCALES, useLocale } from "./text.mjs"
 import { parseYaml } from "./yaml.mjs"
 
 const isMap = (v) => v !== null && typeof v === "object" && !Array.isArray(v)
@@ -22,6 +23,9 @@ export const DEFAULTS = deepFreeze({
   version: 1,
   preset: null,
   mode: "record",
+  // What the pipeline writes to people in (comments, decision items, the board, PR descriptions), and
+  // the spec issue format it reads besides the English one: a language pack of cli/locales/.
+  language: "en",
   base: "main",
   owners: [],
   // preview: a shell line that leaves screenshots in $PIPELINE_PREVIEW_DIR (core/previews.mjs); "" = none.
@@ -135,6 +139,7 @@ const SCHEMA = {
   version: (v) => (v === 1 ? "" : "must be 1"),
   preset: (v) => (v === null || (typeof v === "string" && PRESET_NAME.test(v)) ? "" : "must be a preset name (lowercase letters, digits, - and _)"),
   mode: oneOf("off", "record", "on"),
+  language: oneOf(...Object.keys(LOCALES)),
   base: str,
   owners: list,
   stack: { setup: list, test: text, check: list, ui_paths: list, preview: text },
@@ -283,5 +288,7 @@ export function loadConfig(text, presetText = null) {
     e.problems = problems
     throw e
   }
+  // Every text written from here on is in the config's language (cli/core/text.mjs).
+  useLocale(config.language)
   return config
 }

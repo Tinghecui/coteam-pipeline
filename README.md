@@ -95,8 +95,8 @@ The same installation by hand is in [docs/install.md](docs/install.md).
 A small team with its own product, one person who can say yes or no, and the habit of
 shipping small changes that can be rolled back. The code must be on GitHub and the
 repository must be allowed to run GitHub Actions on GitHub-hosted runners. Tests and
-deployment can live anywhere. The agent is Claude Code or the Codex CLI, and everything
-the pipeline writes is in English.
+deployment can live anywhere. The agent is Claude Code or the Codex CLI. What the
+pipeline writes to people is in English or, with `language: zh`, in Simplified Chinese.
 
 It is not meant for teams that need several human approvals per change, or that cannot use
 GitHub Actions.

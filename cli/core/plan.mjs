@@ -129,7 +129,7 @@ import { reviewerChain, reviewersCooldown } from "./reviewers.mjs"
 import { interpretedComment } from "./answers.mjs"
 import { ciRuns, isBaseCheck, mergeable, REVIEW_RETRIES } from "./decide.mjs"
 import { appliedWords, decisionComment, fmtTime, parseAnswer, parseItem, prAskItem, prReleaseItem, stuckItem, TEXT as ITEM_TEXT } from "./items.mjs"
-import { agentCooldown, budget, countedRuns, NOT_AN_ATTEMPT } from "./ledger.mjs"
+import { agentCooldown, agentOf, budget, countedRuns, NOT_AN_ATTEMPT } from "./ledger.mjs"
 import { activeClaims, believedReviews, closedRows, countSince, findMarks, hasMark, isAfter, issueOfBranch, latestReview, mark, reworkObsolete, reworks, rowOfBranch, takesIssue, trustedComments } from "./marks.mjs"
 import { PRUNE_DAYS, staleFolders } from "./previews.mjs"
 import { parseSpec, specProgress } from "./spec.mjs"
@@ -149,6 +149,9 @@ export const GHOST_RUN_MS = 15 * 60000
 export const UNATTRIBUTED_BLOCK_MS = 60 * 60000
 // After a cooldown one probe run is sent; once it has run this long the agent is taken to work again.
 export const PROBE_OK_MS = 20 * 60000
+// With a chain of reviewers: a review run that is still not over this many minutes past
+// limits.reviewer_minutes is cancelled (the two jobs around the agent's take a few minutes).
+export const REVIEW_STUCK_MIN = 40
 // A rework was recorded for a head, no run is going, and nothing came of it for this long
 // past the executor's time limit: the run was lost. Treated like a rework that failed.
 export const REWORK_LOST_GRACE_MS = 30 * 60000
@@ -192,6 +195,7 @@ export function emptyPlan(mode) {
     notices: [],
     closeIssues: [],
     openItems: [],
+    cancelRuns: [],
     dispatchReview: [],
     dispatchRework: [],
     dispatchFix: [],
@@ -208,6 +212,7 @@ export function emptyPlan(mode) {
     running: [],
     cooldown: null,
     reviewCooldown: null,
+    standIn: null,
     spentToday: 0,
     runsToday: 0,
     held: "",
@@ -337,6 +342,25 @@ export function planTick(state, config, now = new Date()) {
   const chain = reviewerChain(config)
   const reviewerCli = chain.map((l) => l.name).join(", ")
   const coolReview = chain.length === 1 && chain[0].name === (config.agents?.executor || "claude") ? cool : reviewersCooldown(chain, ledger, now)
+  if (chain.length > 1) {
+    // A review whose run does not end: with a reviewer on a machine of the team's own, the
+    // job waits for that machine for as long as GitHub lets it. Cancelled, its publish job
+    // still runs, finds no answer and hands the pull request to the next link.
+    for (const r of rev.live) {
+      const minutes = Math.round(age(r) / 60000)
+      if (minutes <= lim.reviewer_minutes + REVIEW_STUCK_MIN) continue
+      note(TEXT.note.reviewStuck(r.id, minutes))
+      plan.cancelRuns.push({ run: r.id, minutes, actions: [{ do: "cancelRun", run: r.id }] })
+    }
+    // The first link is out (or its time is up and nothing has shown it works again): said
+    // on the board, so that stand-ins do not review for days without anyone knowing.
+    const out = agentCooldown(ledger, now, chain[0].name)
+    if (out) {
+      const reviews = ledger.filter((e) => e.role === "reviewer" && agentOf(e) !== chain[0].name && e.outcome !== "unavailable" && Number(e.turns) > 0 && String(e.at) > String(out.since)).length
+      plan.standIn = { name: chain[0].name, reason: out.reason, since: out.since, reviews }
+      note(TEXT.note.standIn(out.agent, out.reason, out.since, reviews))
+    }
+  }
   if (coolReview?.cooling) {
     reviewsOk = false
     if (coolReview !== cool) note(TEXT.note.cooling(TEXT.note.reviewerOnly(coolReview.reason, reviewerCli), coolReview.until))

@@ -34,6 +34,8 @@ import { load as loadShots } from "./preview-store.mjs"
 // verdict on half a diff is worse than none. An owner looks instead.
 export const MAX_DIFF_BYTES = 1500000
 export const MAX_TURNS = 80
+// review.independent: the lowest level of a change that its own author's CLI reviewed.
+export const SAME_AUTHOR_LEVEL = 2
 // History the reviewer can look into with git log / git blame.
 const FETCH_DEPTH = 200
 const MERGE_REF = "refs/pipeline/merge"
@@ -135,11 +137,26 @@ function writer(io, o) {
     const { byPath } = code
     const v = validateReview(out, { pathLevel: byPath, config })
     if (v.downgraded) io.log(`review #${number}: not taken as an approval: ${v.downgraded}`)
-    const d = reviewDecision({ config, out: v.out, pathLevel: byPath })
+    let d = reviewDecision({ config, out: v.out, pathLevel: byPath })
+    let judged = v.out
+    // review.independent with a chain: a stand-in that is the CLI that wrote the change did
+    // the review. Its word is taken, but not for an unattended merge at the lowest levels:
+    // the level is at least SAME_AUTHOR_LEVEL, so the merge follows the rule for that level
+    // (with the defaults: an owner is asked, and it merges if nobody answers).
+    const sameAuthor = ran && config.review?.independent === true && Boolean(linkOf().cli) && linkOf().cli === (config.agents?.executor || "claude") ? linkOf().name : ""
+    const raised = Boolean(sameAuthor) && d.level < SAME_AUTHOR_LEVEL
+    if (raised) {
+      // An approval at that level is put to an owner as a question; the reviewer wrote none.
+      const asks = d.verdict === "approve" && !v.downgraded
+      judged = asks ? { ...v.out, ask: TEXT.sameAuthorAsk(sameAuthor), options: [], recommend: null } : v.out
+      d = { ...reviewDecision({ config, out: judged, pathLevel: SAME_AUTHOR_LEVEL }), pathLevel: d.pathLevel }
+      io.log(`review #${number}: level raised to ${d.level}: ${sameAuthor} wrote the change and reviewed it`)
+    }
     io.log(`review #${number}: ${d.verdict}, level ${d.level} (path ${d.pathLevel}, reviewer ${d.reviewerLevel}) -> ${d.state}: ${d.description}`)
 
     // comment, status, label, ledger
-    const body = reviewComment(d, v.out, {
+    const body = reviewComment(d, judged, {
+      ...(raised ? { sameAuthor } : {}),
       sha,
       base: config.base,
       baseSha: code.baseSha,

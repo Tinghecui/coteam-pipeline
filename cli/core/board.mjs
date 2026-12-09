@@ -55,6 +55,7 @@ export function renderBoard({ plan, config, now = new Date(), runUrl = "", failu
   )
   if (config.mode === "record") lines.push("", TEXT.record)
   if (plan.held) lines.push("", `> ${TEXT.held(plan.held)}`)
+  if (plan.standIn) lines.push("", `> ${TEXT.standIn(plan.standIn.name, plan.standIn.reason, plan.standIn.since, plan.standIn.reviews)}`)
   if (failures) lines.push("", `> ${TEXT.failures(failures)}`)
   if (!shown.length) lines.push("", TEXT.empty(config.labels.work))
   for (const g of GROUPS) {

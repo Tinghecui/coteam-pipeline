@@ -34,7 +34,7 @@ export { TEXT }
 // The order the lists are carried out in. Bookkeeping first, decisions next, then what
 // follows from them; dispatches last, so a round that breaks half-way starts nothing it has
 // not recorded.
-export const ORDER = ["markRows", "applyAnswers", "applyDefaults", "carry", "merge", "update", "closeItems", "refreshItems", "labels", "closeIssues", "release", "released", "openItems", "nudges", "notices", "prune", "interpret", "dispatchReview", "dispatchRework", "dispatchFix"]
+export const ORDER = ["markRows", "applyAnswers", "applyDefaults", "carry", "merge", "update", "closeItems", "refreshItems", "labels", "closeIssues", "release", "released", "openItems", "nudges", "notices", "prune", "interpret", "cancelRuns", "dispatchReview", "dispatchRework", "dispatchFix"]
 
 const names = (labels) => (labels || []).map((l) => (typeof l === "string" ? l : l?.name)).filter(Boolean)
 const firstLine = (e) => String(e?.message || e).split("\n")[0].slice(0, 300)
@@ -367,6 +367,14 @@ async function step(a, { gh, config }, before) {
       return gh.post("issues", { title: a.title, body: a.body, labels: a.labels })
     case "dispatch":
       return gh.dispatch(a.workflow, config.base, a.inputs)
+    case "cancelRun":
+      try {
+        return await gh.post(`actions/runs/${a.run}/cancel`)
+      } catch (e) {
+        // Already over or already being cancelled: that is what was wanted.
+        if (/409|Cannot cancel/i.test(String(e?.message || e))) return null
+        throw e
+      }
     case "merge":
       return gh.put(`pulls/${a.pr}/merge`, { merge_method: a.method, sha: a.sha })
     case "release":

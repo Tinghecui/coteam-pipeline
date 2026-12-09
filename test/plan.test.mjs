@@ -4,7 +4,7 @@ import { DEFAULTS } from "../cli/core/config.mjs"
 import { REVIEW_RETRIES } from "../cli/core/decide.mjs"
 import { decisionComment, parseItem, prAskItem, prReleaseItem, stuckItem } from "../cli/core/items.mjs"
 import { findMarks, mark, parseMark } from "../cli/core/marks.mjs"
-import { FIX_WORKFLOW, REVIEW_WORKFLOW, planTick } from "../cli/core/plan.mjs"
+import { FIX_WORKFLOW, REVIEW_WORKFLOW, planTick, REVIEW_STUCK_MIN } from "../cli/core/plan.mjs"
 
 // ---------- fixtures ----------
 
@@ -1581,4 +1581,27 @@ test("a chain of reviewers: reviews go on while one link is out, and wait only w
   // the executor's own CLI being out does not hold a chain that does not end in it
   const exec = plan({ ...base, ledger: [{ ...un("claude"), role: "executor" }] }, chain)
   assert.deepEqual(exec.dispatchReview.map((d) => d.pr), [40])
+})
+
+test("a chain of reviewers: a review run that does not end is cancelled; a single reviewer's is left alone", () => {
+  const chain = cfg({ agents: { executor: "claude", reviewer: [{ command: "tools/gem", name: "gem" }, { cli: "codex" }] } })
+  const limit = chain.limits.reviewer_minutes + REVIEW_STUCK_MIN
+  const runs = { fix: [], review: [run(71, "review #40", { created_at: ago(limit + 5) }), run(72, "review #41", { created_at: ago(limit - 5) }), run(73, "review #42", { status: "completed", conclusion: "success", created_at: ago(limit + 50) })] }
+  const p = plan({ runs }, chain)
+  assert.deepEqual(p.cancelRuns.map((c) => [c.run, c.actions]), [[71, [{ do: "cancelRun", run: 71 }]]])
+  assert.ok(noted(p, new RegExp(`review run 71 .*${limit + 5} min`)))
+  // one reviewer: nobody to hand over to, the run is left to GitHub's own limit
+  assert.deepEqual(plan({ runs }).cancelRuns, [])
+})
+
+test("a chain of reviewers: the plan says when the first link is out and how many reviews stand-ins did since", () => {
+  const chain = cfg({ agents: { executor: "claude", reviewer: [{ command: "tools/gem", name: "gem" }, { cli: "codex" }] } })
+  const un = { at: ago(300), role: "reviewer", agent: "gem", pr: 40, turns: 0, usd: 0, outcome: "unavailable", unavailable: "login" }
+  const by = (agent, min, o = {}) => ({ at: ago(min), role: "reviewer", agent, pr: 41, turns: 6, usd: 0.2, outcome: "approve", ...o })
+  const p = plan({ ledger: [by("codex", 400), un, by("codex", 200), by("codex", 100), by("codex", 90, { turns: 0, outcome: "unavailable", unavailable: "quota" }), { ...by("claude", 80), role: "executor" }] }, chain)
+  assert.deepEqual(p.standIn, { name: "gem", reason: "login", since: un.at, reviews: 2 })
+  assert.ok(noted(p, /the reviewer gem cannot be used \(.*\) since .*; 2 review\(s\) by a stand-in/))
+  // nothing wrong with the first link, or no chain at all: nothing is said
+  assert.equal(plan({ ledger: [by("gem", 50)] }, chain).standIn, null)
+  assert.equal(plan({ ledger: [{ ...un, agent: "claude" }] }).standIn, null)
 })

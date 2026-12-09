@@ -11,6 +11,7 @@
 import { renderBoard, sameBoard } from "../core/board.mjs"
 import { ciRuns } from "../core/decide.mjs"
 import { findMarks, issueOfBranch, latestReview, markAuthors as authorsOf, parseMark, trustedComments } from "../core/marks.mjs"
+import { parseItem } from "../core/items.mjs"
 import { GHOST_RUN_MS, FIX_WORKFLOW, REVIEW_WORKFLOW, emptyPlan, planTick } from "../core/plan.mjs"
 import { parseSpec } from "../core/spec.mjs"
 import { TICK_TEXT as TEXT } from "../core/text.mjs"
@@ -235,6 +236,22 @@ export async function gather(io) {
   const items = []
   for (const i of (await gh.list(`issues?state=open&labels=${label(L.decide)}&per_page=100`)).filter((x) => !x.pull_request)) items.push(slimItem(i, await comments(i.number)))
   for (const i of ((await gh.get(`issues?state=closed&labels=${label(L.decide)}&since=${cutoff}&per_page=100`)) || []).filter((x) => !x.pull_request)) items.push(slimItem(i, []))
+  // An open item about an issue that is not in the work list: is the issue closed, or is it
+  // open with the work label taken off? The second is a pause, and the item is kept for it.
+  // Unreadable counts as paused: an item closed by mistake is not asked again.
+  const pausedIssues = []
+  for (const it of items.filter((i) => i.state === "open")) {
+    const meta = parseItem(it)
+    const n = meta?.kind === "stuck" ? Number(meta.issue) : 0
+    if (!n || issues.some((i) => i.number === n) || pausedIssues.includes(n)) continue
+    try {
+      const i = await gh.get(`issues/${n}`)
+      if (i && !i.pull_request && i.state === "open" && !names(i.labels).includes(L.work)) pausedIssues.push(n)
+    } catch (e) {
+      pausedIssues.push(n)
+      problems.push(TEXT.noIssue(n, firstLine(e)))
+    }
+  }
 
   // ---- the ledger: without it no budget can be checked ----
   const ledger = await io.ledger.read()
@@ -313,7 +330,7 @@ export async function gather(io) {
 
   const fromEnv = String(io.env?.PIPELINE_HAS_CHECKS || "").toLowerCase()
   const repoHasChecks = ["true", "1", "yes"].includes(fromEnv) ? true : ["false", "0", "no"].includes(fromEnv) ? false : null
-  return { state: { issues, prs, otherPrs, closedPrs, items, ledger, runs, maintainers, markAuthors, repoHasChecks, refsDone, release, previews }, problems, board }
+  return { state: { issues, prs, otherPrs, closedPrs, items, pausedIssues, ledger, runs, maintainers, markAuthors, repoHasChecks, refsDone, release, previews }, problems, board }
 }
 
 // ---------- execute ----------

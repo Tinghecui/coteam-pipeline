@@ -440,6 +440,8 @@ export const PLAN_TEXT = {
   },
   comment: {
     rework: (attempt, max, why) => `Sent back to the executor (rework ${attempt} of at most ${max}): ${why}.`,
+    paused: (n, label) =>
+      `Paused: #${n} is open but no longer carries the "${label}" label. This item stays open and nothing is done about it: answers given here are not read while the label is off. Put the label back on #${n} to carry on where this stopped; close #${n} to drop it, and this item is closed with it.`,
     budgetWait: (reason) =>
       `Waiting for the daily budget: ${reason}. Nothing is wrong and nothing is lost: this starts by itself after midnight UTC. To start it sooner, an owner can raise the limit named here (\`limits.daily_usd\` or \`limits.daily_runs\`) in \`.coteam/pipeline.yml\` on the base branch.`,
     reworkAgain: (attempt, max, why, send, skipped) => `Sent back to the executor again (rework ${attempt} of at most ${max}, sent ${send} times: the run before did not start, ${skipped}): ${why}.`,
@@ -568,6 +570,7 @@ export const PLAN_TEXT = {
     labelOld: (n, label) => `PR #${n}: the "${label}" label does not release the current commit: it was put on before this commit was reviewed; remove it and put it on again after the review`,
     redoNothing: (n, label) => `#${n}: the "${label}" label is on the issue but no closed PR waits to be redone; the label is removed`,
     asked: (what) => `${what}: already asked (the item was closed without an answer); nothing more is done until someone acts`,
+    paused: (n, label, item) => `#${n}: paused (open, the "${label}" label is off); item #${item} is kept until the label is back or the issue is closed`,
     specProblem: (n, problem) => `#${n} is not dispatched: ${problem}`,
     inProgress: (n, row, pr, draft) => `#${n}${row ? ` row ${row}` : ""} is in progress: PR #${pr}${draft ? " (a draft: an owner has to release it)" : ""}`,
     blocked: (n, why) => `#${n} is not dispatched: ${why}`,
@@ -653,6 +656,7 @@ export const TICK_TEXT = {
   gatherFailed: (error) => `tick: could not read the repository state, nothing was done: ${error}`,
   noBot: "the pipeline's own login is not known (set PIPELINE_BOT): marks in comments are read whoever wrote them, and a review comment counts only when the commit status names it; merging still depends on the commit status only",
   noEvents: (n) => `could not read who labelled PR #${n}; its release label is ignored this round`,
+  noIssue: (n, error) => `could not read #${n} (${error}); the decision item about it is kept this round`,
   noTags: (error) => `could not read the release tags (${error}); nothing is released or marked released this round`,
   noCompare: (n, error) => `could not compare PR #${n} with the base branch (${error})`,
   why: {

@@ -34,6 +34,10 @@ test("approve at level 2: pending behind a decision item that defaults", () => {
   // 0 hours = wait forever, which is waiting for an owner
   const forever = decide({ level: 2 }, 0, cfg({ default_after_hours: 0 }))
   assert.deepEqual(core(forever), ["pending", 2, "owner"])
+  // merge.act_on_recommendation: nothing to wait for, the item records what is done
+  const acts = decide({ level: 2 }, 0, cfg({ default_after_hours: 0, act_on_recommendation: true }))
+  assert.deepEqual(core(acts), ["pending", 2, null])
+  assert.equal(acts.description, "Approved, level 2: the recommended option is carried out, a decision item records it")
   // the automatic range is configurable: 2 merges on its own, or nothing does
   assert.deepEqual(core(decide({ level: 2 }, 0, cfg({ auto_max_level: 2 }))), ["success", 2, null])
   assert.deepEqual(core(decide({ level: 0 }, 0, cfg({ auto_max_level: 0 }))), ["success", 0, null])

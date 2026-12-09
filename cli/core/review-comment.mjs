@@ -166,7 +166,7 @@ function render(decision, out, meta) {
   else if (decision.state === "success") next = meta.mode && meta.mode !== "on" ? N.record(meta.mode) : N.success
   else if (decision.waits === "owner") next = decision.verdict === "approve" && decision.level < 3 ? N.decision : N.owner(meta.approvedLabel || "")
   // Defaults are applied only in mode "on"; in record mode the item simply waits.
-  else next = meta.mode && meta.mode !== "on" ? N.decision : N.defaults(meta.defaultHours)
+  else next = meta.mode && meta.mode !== "on" ? N.decision : meta.actsNow ? N.acts : N.defaults(meta.defaultHours)
   if (shadow) lines.push(footer(meta, true), "", hidden)
   else lines.push(`${N.title}: ${next}`, "", footer(meta, true), "", hidden)
   return lines.join("\n")

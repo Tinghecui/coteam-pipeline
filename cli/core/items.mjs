@@ -8,7 +8,9 @@
 //
 // meta (the `item` mark):
 //   { kind, pr | issue, row, level, sha, cause, options: [{ key, what, pros, cons, action, needsText }],
-//     recommend: key | null, due: ISO time | null }
+//     recommend: key | null, due: ISO time | null, acts: true (optional) }
+//   acts:   merge.act_on_recommendation was on when the item was written: the recommended option
+//           is applied in the next round without waiting, and the item stays open afterwards
 //   kind:   "pr-ask"     an approved PR with a product trade-off (level 2): A = the reviewer's
 //                        recommended option ... last = close the PR; may apply A by default at `due`
 //           "pr-release" a PR only an owner can let through, or one the pipeline cannot move on
@@ -68,6 +70,7 @@ const quote = (text) =>
 export function renderItem(meta, parts = {}) {
   const options = meta.options || []
   const when = meta.due ? fmtTime(meta.due) : ""
+  const acts = meta.acts === true && Boolean(meta.recommend)
   const defaults = Boolean(when && meta.recommend)
   const target = meta.kind === "stuck" ? TEXT.ifNothing.issue(meta.issue) : TEXT.ifNothing.pr(meta.pr)
   const rows = options.map((o) => {
@@ -80,7 +83,7 @@ export function renderItem(meta, parts = {}) {
   const background = String(parts.background || "").trim()
   const body = [
     mark("item", meta),
-    defaults ? TEXT.heading.defaults(meta.recommend, when) : TEXT.heading.waits,
+    acts ? TEXT.heading.acts(meta.recommend) : defaults ? TEXT.heading.defaults(meta.recommend, when) : TEXT.heading.waits,
     "",
     `${TEXT.ask} ${oneLine(parts.ask)}`,
     "",
@@ -94,9 +97,9 @@ export function renderItem(meta, parts = {}) {
     "",
     meta.recommend ? TEXT.recommendLine(meta.recommend) : TEXT.noRecommend,
     "",
-    `${TEXT.howTitle} ${TEXT.how(TEXT.owners(parts.owners || []))}`,
+    `${acts ? TEXT.howActsTitle : TEXT.howTitle} ${TEXT.how(TEXT.owners(parts.owners || []))}`,
     "",
-    `${TEXT.ifNothingTitle} ${oneLine(parts.ifNothing) || (defaults ? TEXT.ifNothing.defaults(meta.recommend, when) : target)}`,
+    `${TEXT.ifNothingTitle} ${oneLine(parts.ifNothing) || (acts ? TEXT.ifNothing.acts(meta.recommend) : defaults ? TEXT.ifNothing.defaults(meta.recommend, when) : target)}`,
     ...(parts.look ? ["", `${TEXT.whereTitle} ${oneLine(parts.look)}`] : []),
     ...(background
       ? ["", "<details>", `<summary>${TEXT.background}</summary>`, "", quote(background.length > BACKGROUND_MAX ? `${background.slice(0, BACKGROUND_MAX)}\n${TEXT.backgroundCut}` : background), "", "</details>"]
@@ -121,6 +124,7 @@ export function parseItem(issue) {
     options,
     recommend: options.some((o) => o.key === meta.recommend) ? meta.recommend : null,
     due: Number.isFinite(Date.parse(meta.due)) ? meta.due : null,
+    acts: meta.acts === true && meta.kind === "pr-ask",
     row: Number(meta.row) || 0,
     sha: String(meta.sha || ""),
     cause: String(meta.cause || ""),
@@ -192,6 +196,10 @@ export function prAskItem({ pr, review = {}, config, now, issue = 0, row = 0, ow
     ]
   }
   options.push({ what: T.close(pr.number), pros: T.closePros, cons: T.closeCons, action: "close", needsText: false })
+  // merge.act_on_recommendation: the reviewer's own recommendation is carried out at once (due
+  // now), the item stays open. Without options from the reviewer there is nothing it
+  // recommended, and the item waits like any other.
+  const acts = config?.merge?.act_on_recommendation === true && Boolean(ro)
   const meta = {
     kind: "pr-ask",
     pr: pr.number,
@@ -202,7 +210,8 @@ export function prAskItem({ pr, review = {}, config, now, issue = 0, row = 0, ow
     cause: "level2",
     options: letter(options),
     recommend: "A",
-    due: dueAt(config, now),
+    due: acts ? now.toISOString() : dueAt(config, now),
+    ...(acts ? { acts: true } : {}),
     ...(asked ? { asked } : {}),
   }
   return {
@@ -288,10 +297,11 @@ export function stuckItem({ issue, row = 0, cause = "budget", reason = "", owner
 // `decision` mark (rework and run counts restart after it) and says in words what was
 // decided: the executor reads this text on its next run.
 //   how: "answer" | "default" | "label"; text: the owner's free text, or the option's own instruction
-export function decisionComment({ item = null, key = null, by = "", action, text = "", sha = "", row = 0, how = "answer", label = "" }) {
+//   acts: a default applied without waiting (merge.act_on_recommendation); the item stays open
+export function decisionComment({ item = null, key = null, by = "", action, text = "", sha = "", row = 0, how = "answer", label = "", acts = false }) {
   const S = TEXT.decision.said
   const words = action === "rework" ? S.rework(oneLine(text) || TEXT.decision.reworkAsReviewed) : action === "retry" ? S.retry(oneLine(text)) : S[action] || ""
-  const who = how === "default" ? TEXT.decision.by.default(item) : how === "label" ? TEXT.decision.by.label(by, label) : TEXT.decision.by.answer(by, item)
+  const who = how === "default" ? (acts ? TEXT.decision.by.acted(item) : TEXT.decision.by.default(item)) : how === "label" ? TEXT.decision.by.label(by, label) : TEXT.decision.by.answer(by, item)
   return [mark("decision", { item, key, by: by || null, how, action, ...(sha ? { sha } : {}), ...(row ? { row } : {}), ...(oneLine(text) ? { text: oneLine(text, 300) } : {}) }), `${TEXT.decision.title(key)} ${words}`, "", `<sub>${who}</sub>`].join("\n")
 }
 

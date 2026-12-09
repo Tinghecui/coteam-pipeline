@@ -171,6 +171,7 @@ function writer(io, o) {
       mode: config.mode,
       approvedLabel: config.labels.approved,
       defaultHours: config.merge.default_after_hours,
+      actsNow: config.merge.act_on_recommendation === true,
       paths: code.paths,
       downgraded: v.downgraded,
       model: modelOf(usage, ran),

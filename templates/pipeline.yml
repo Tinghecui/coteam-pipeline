@@ -150,6 +150,11 @@ merge:
   # A level-2 question nobody answered takes the recommended option after this many hours.
   # 0 = wait forever.
   default_after_hours: 24
+  # true: a level-2 question for which the reviewer recommends an option is not waited for.
+  # The recommended option is carried out in the next round, and the decision item stays
+  # open: an owner sees what was done and can still answer with another option (until the
+  # pull request is merged or has new commits), or simply closes the item.
+  act_on_recommendation: false
   # true: a pull request that is behind the base branch is first brought up to date (the
   # pipeline merges the base into it, like GitHub's "Update branch" button) and merged only
   # once CI is green again on the new commit. Its review carries over when the base changed

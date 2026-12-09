@@ -55,7 +55,7 @@ export const DEFAULTS = deepFreeze({
   // require_up_to_date: a pull request behind the base branch is brought up to date before
   // it is merged (GitHub's update-branch); its review carries over unless the base changed
   // files the pull request changes too.
-  merge: { method: "squash", auto_max_level: 0, default_after_hours: 0, require_up_to_date: false },
+  merge: { method: "squash", auto_max_level: 0, default_after_hours: 0, act_on_recommendation: false, require_up_to_date: false },
   // on_merge: "close" = an issue is closed once all its work is merged; "verify" = it stays
   // open with labels.verify until an owner has checked the result and closes it.
   // followups: true = when the pipeline merges a pull request whose review noted things that
@@ -173,6 +173,7 @@ const SCHEMA = {
     // Level 3 is released by an owner and nobody else, so it can never be in the automatic range.
     auto_max_level: int(0, 2),
     default_after_hours: nonNegative,
+    act_on_recommendation: yesNo,
     require_up_to_date: yesNo,
   },
   issues: { on_merge: oneOf("close", "verify"), followups: yesNo },

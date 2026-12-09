@@ -283,13 +283,42 @@ the clock alone, such as a level-2 question taking its default after
 does not promise scheduled runs: under load it starts them late and sometimes drops one,
 so "after 24 hours" can mean 24 hours and half an hour, occasionally an hour more. Nothing
 is lost when a round is dropped; the next one reads the whole state again. To run a round
-now, start `pipeline-tick` by hand from the Actions tab.
+now, start `pipeline-tick` by hand from the Actions tab. If the schedule turns out to be too
+thin for you, see [A clock of your own](#a-clock-of-your-own).
 
 **When the daily budget is used up** (`limits.daily_usd`, or `limits.daily_runs` if you set
 it), nothing new starts until midnight UTC. The pipeline says so once a day, in a comment on each issue or pull request
 that is waiting, so that waiting does not look like a pipeline that stopped.
 
 To stop everything at once, set `mode: off`, or disable the three workflows in the Actions tab.
+
+## A clock of your own
+
+On a busy day GitHub may start the half-hourly round only once or twice. Events still start
+rounds, so work that people or CI push along is not held up; what waits is everything that
+happens by the clock alone (a default after `merge.default_after_hours`, a retry after a
+pause, the next row after a quiet merge). If that matters, let any machine that is always on
+keep the time:
+
+```bash
+# crontab -e: every ten minutes, start a round unless one started in the last 20 minutes
+*/10 * * * * cd /path/to/coteam-pipeline && node cli/main.mjs clock --repo OWNER/REPO --every 20 >> "$HOME/pipeline-clock.log" 2>&1
+```
+
+- The command asks GitHub to start `pipeline-tick` (a `workflow_dispatch` on the default
+  branch) and exits. The round itself runs on GitHub as always, one at a time and with the
+  bot's own credentials; the machine runs no agent, needs no checkout of your repository and
+  keeps no state.
+- It starts nothing when a round is waiting or running, or when one started less than
+  `--every` minutes ago, whatever started it. It only fills the gaps the schedule leaves, so
+  a healthy schedule and the clock together cost no more rounds than the schedule alone.
+- The token: `PIPELINE_TOKEN` in the environment if set, else `GH_TOKEN`, else the `gh`
+  login of the user cron runs as. It must be able to read and start workflows of the
+  repository: a fine-grained token with "Actions: read and write" on this one repository is
+  enough, and is all it should have. Do not put the App's private key on this machine for it.
+- `--dry` prints what it would do. `--ref BRANCH` names the branch whose `pipeline-tick.yml`
+  runs, if that is not the default branch.
+- Keep the `schedule:` in `pipeline-tick.yml`: it is the fallback when this machine is off.
 
 ## Run the agent on your own machine
 

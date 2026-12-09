@@ -40,8 +40,10 @@ import { appLogin, mintAppToken } from "./io/app-token.mjs"
 import { checkMachine, RUNNER_TEXT } from "./io/machine.mjs"
 import { run as runProc } from "./io/proc.mjs"
 import { AGENT_NAMES, AGENTS } from "./io/agents.mjs"
-import { agentBin, HOME, makeIo } from "./io/real.mjs"
+import { makeGh } from "./io/gh.mjs"
+import { agentBin, HOME, makeIo, tokenSource } from "./io/real.mjs"
 import * as answerRole from "./roles/answer.mjs"
+import * as clockRole from "./roles/clock.mjs"
 import * as doctorRole from "./roles/doctor.mjs"
 import * as fixRole from "./roles/fix.mjs"
 import * as initRole from "./roles/init.mjs"
@@ -59,6 +61,7 @@ export const TEXT = {
     "  answer --item N --comment ID [--dry]",
     "  fix|review|answer prepare ... --order DIR | agent --order DIR --result DIR | publish --order DIR --sha256 H --result DIR",
     "  tick [--dry]",
+    "  clock [--every MINUTES] [--ref BRANCH] [--repo owner/name] [--dry]   (start a round on GitHub unless one just ran)",
     "  status [--repo owner/name] [--json]",
     "  spec check <file | - | issue number>",
     "  doctor [--fix] | doctor --runner [--cli claude,codex] [--try]",
@@ -220,13 +223,15 @@ async function rolePart(name, part, opts, flags, { env, cwd, out }) {
 // The status board, printed (cli/roles/tick.mjs status). It only reads, so on a person's machine
 // it may use what they have: the repository from --repo or the checkout's origin, the token
 // from PIPELINE_TOKEN, GH_TOKEN or their `gh` login.
-async function status(flags, { env, cwd, out }) {
+// The repository and a token for a command a person (or their cron) runs outside a workflow:
+// --repo or the checkout's origin; the pipeline's own credentials if set, else the person's `gh` login.
+function personEnv(flags, { env, cwd }, text = { noRepo: TEXT.noRepo, noToken: TEXT.noToken }) {
   const e = { ...env }
   if (typeof flags.repo === "string" && flags.repo.trim()) e.GITHUB_REPOSITORY = flags.repo.trim()
   if (!e.GITHUB_REPOSITORY) {
     const url = runProc("git", ["-C", cwd, "remote", "get-url", "origin"]).stdout.trim()
     const m = /github\.com[:/]([\w.-]+\/[\w.-]+?)(?:\.git)?\/?$/.exec(url)
-    if (!m) throw new Error(TEXT.noRepo)
+    if (!m) throw new Error(text.noRepo)
     e.GITHUB_REPOSITORY = m[1]
   }
   if (!e.PIPELINE_TOKEN && !(e.PIPELINE_APP_ID && e.PIPELINE_APP_KEY)) {
@@ -238,11 +243,28 @@ async function status(flags, { env, cwd, out }) {
         // no gh here
       }
     }
-    if (!t) throw new Error(TEXT.noToken)
+    if (!t) throw new Error(text.noToken)
     e.PIPELINE_TOKEN = t
   }
+  return e
+}
+
+async function status(flags, { env, cwd, out }) {
+  const e = personEnv(flags, { env, cwd })
   const io = makeIo({ env: e, cwd, log: out })
   const res = await tickRole.status({ json: bool(flags, "json") }, io)
+  return res?.ok ? 0 : 1
+}
+
+// A round started from a clock of your own (cli/roles/clock.mjs). No config and no checkout
+// are needed: it reads the runs of one workflow and starts one.
+async function clock(flags, { env, cwd, out }) {
+  const e = personEnv(flags, { env, cwd }, { noRepo: TEXT.noRepo.replace(/^status/, "clock"), noToken: TEXT.noToken.replace(/^status/, "clock") })
+  const repo = e.GITHUB_REPOSITORY
+  if (!/^[\w.-]+\/[\w.-]+$/.test(repo)) throw new Error(TEXT.noRepo.replace(/^status/, "clock"))
+  const token = tokenSource({ env: e, repo })
+  const gh = makeGh({ repo, token: token() })
+  const res = await clockRole.run({ every: num(flags, "every"), ref: typeof flags.ref === "string" ? flags.ref : "", dry: bool(flags, "dry") }, { gh, log: out })
   return res?.ok ? 0 : 1
 }
 
@@ -394,6 +416,8 @@ export async function main(argv, ctx = {}) {
         return await role("tick", { dry }, io)
       case "status":
         return await status(flags, io)
+      case "clock":
+        return await clock(flags, io)
       case "spec":
         if (rest[0] !== "check") throw new Error(TEXT.specUsage)
         return await specCheck(rest[1], io)

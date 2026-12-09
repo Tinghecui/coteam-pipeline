@@ -898,7 +898,8 @@ test("a tree no checkout may contain (a .git directory in it) is refused by publ
       sh(w.work, "bundle", "create", "-q", h.bundle, "refs/pipeline/out", `^${h.order.baseSha}`)
     })
     assert.equal(res.outcome, "failed", name)
-    assert.match(res.reason, /not a tree git accepts/, name)
+    // Refused either by the check of the tree, or (a newer git) already when the bundle is read.
+    assert.match(res.reason, /not a tree git accepts|could not be read/, name)
     assert.deepEqual(w.remoteBranches(), ["main"], name)
   }
 })

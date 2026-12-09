@@ -1115,3 +1115,98 @@ test("stack.preview on a rework: the new head's screenshots, in the one descript
   assert.equal(edits.length, 1)
   assert.ok(edits[0].body.includes(`${folder}/1-after.png?raw=true`))
 })
+
+// ---------- hooks.resolve_conflict ----------
+
+// A pull request that was approved and then fell behind: main changed the same line.
+function conflicted(w, { verdict = "approve" } = {}) {
+  const sha = withPr(w)
+  w.comments[50] = [{ id: 1, body: `${mark("review", { sha, verdict, level: 0 })}\nFine.`, created_at: "2026-11-15T11:00:00Z", updated_at: "2026-11-15T11:00:00Z", user: { login: BOT } }]
+  put(w.work, "src/list.js", "export const list = []\n")
+  sh(w.work, "commit", "-q", "-am", "other change")
+  sh(w.work, "push", "-q", "origin", "HEAD:main")
+  w.config.hooks = { review_extra: "", resolve_conflict: "tools/resolve" }
+  w.hooked = []
+  w.agent = (cwd) => put(cwd, "src/list.js", "export const list = [1, 2, 3] // by the agent\n")
+  return { sha, mainSha: sh(w.work, "rev-parse", "HEAD") }
+}
+
+test("hooks.resolve_conflict: a conflict the resolver resolves is pushed as a merge commit and no agent runs", async () => {
+  const w = world()
+  const { sha, mainSha } = conflicted(w)
+  w.io.hook = (name, command, input, opts) => {
+    w.hooked.push({ name, command, input })
+    put(opts.cwd, "src/list.js", "export const list = [1, 2, 3] // both\n")
+    return { answer: {} }
+  }
+  const res = await run({ pr: 50 }, w.io)
+  assert.equal(res.outcome, "rework", JSON.stringify(res))
+  assert.equal(w.prompts.length, 0, "no agent ran")
+  assert.deepEqual(w.hooked.map((h) => [h.name, h.command, h.input.pr, h.input.files, h.input.head_sha, h.input.base_sha]), [["resolve_conflict", "tools/resolve", 50, ["src/list.js"], sha, mainSha]])
+  const git = (...a) => sh(w.root, "--git-dir", w.remote, ...a)
+  const head = git("rev-parse", w.prs[50].head.ref)
+  assert.deepEqual(git("rev-list", "--parents", "-n", "1", head).split(" ").slice(1), [sha, mainSha])
+  assert.equal(git("show", `${head}:src/list.js`), "export const list = [1, 2, 3] // both")
+  assert.match(git("log", "-1", "--format=%s%n%b", head), /^Merge main into pipeline\/5-[\s\S]*resolved by the repository's resolver in: src\/list\.js/)
+  // the checks still ran on what the resolver left
+  assert.deepEqual(w.shellLines, ["install deps", "lint"])
+  // the description stands; the comment says who resolved it; the mark is a finished rework
+  assert.ok(!w.patched.some((p) => p.path === "pulls/50"))
+  const m = w.marks("rework", 50)
+  assert.deepEqual([m.length, m[0].done, m[0].hook, m[0].head], [1, true, true, head])
+  assert.ok(w.posted.some((p) => /The repository's own resolver \(hooks\.resolve_conflict\) resolved it in `src\/list\.js`; no agent ran/.test(p.body)))
+  // on the ledger, and not one of the issue's attempts
+  assert.deepEqual(w.entries.map((e) => [e.outcome, e.by, e.turns]), [["rework", "hook", 0]])
+  const { countedRuns } = await import("../cli/core/ledger.mjs")
+  assert.deepEqual(countedRuns(w.entries, { issue: 5 }), [])
+})
+
+test("hooks.resolve_conflict: what it cannot do, or may not do alone, goes to the agent", async () => {
+  const resolves = (opts) => put(opts.cwd, "src/list.js", "export const list = [1, 2, 3] // both\n")
+  const cases = [
+    // markers left in the file
+    ["left markers", {}, () => ({ answer: {} }), 1],
+    // the resolver broke
+    ["hook failed", {}, () => ({ error: "the resolve_conflict hook failed (exit 2)" }), 1],
+    ["hook threw", {}, () => { throw new Error("ENOENT") }, 1],
+    // the head was rejected: there is more to do than the conflict, the agent does all of it
+    ["rejected head", { verdict: "reject" }, (o) => (resolves(o), { answer: {} }), 1],
+  ]
+  for (const [label, o, hook, agentRuns] of cases) {
+    const w = world()
+    conflicted(w, o)
+    w.io.hook = (name, command, input, opts) => hook(opts)
+    const res = await run({ pr: 50 }, w.io)
+    assert.equal(res.outcome, "rework", `${label}: ${JSON.stringify(res)}`)
+    assert.equal(w.prompts.length, agentRuns, label)
+    assert.equal(w.marks("rework", 50)[0].hook, undefined, label)
+    assert.equal(w.entries[0].by, undefined, label)
+  }
+  // a failed check on the head: not the conflict alone either
+  const red = world()
+  conflicted(red)
+  red.checkRuns = [{ name: "unit", status: "completed", conclusion: "failure" }]
+  red.io.hook = (name, command, input, opts) => (resolves(opts), { answer: {} })
+  await run({ pr: 50 }, red.io)
+  assert.equal(red.prompts.length, 1)
+  // no hook configured: nothing is called
+  const none = world()
+  conflicted(none)
+  none.config.hooks = { review_extra: "", resolve_conflict: "" }
+  none.io.hook = () => assert.fail("no hook is configured")
+  assert.equal((await run({ pr: 50 }, none.io)).outcome, "rework")
+})
+
+test("hooks.resolve_conflict: a result without an agent's word is taken only where prepare allowed it", async () => {
+  // the agent's machine claims the resolver did it, for a head that was rejected
+  const w = world()
+  conflicted(w, { verdict: "reject" })
+  w.io.hook = (name, command, input, opts) => (put(opts.cwd, "src/list.js", "x\n"), { answer: {} })
+  const first = prepare({ pr: 50 }, w.io)
+  assert.equal(first.order.conflictOnly, undefined)
+  const bundle = join(w.root, "claimed.bundle")
+  const result = await agent(JSON.parse(JSON.stringify(first.order)), w.io, { bundle })
+  const res = publish(JSON.parse(JSON.stringify(first.order)), JSON.stringify({ ...result, output: null, resolved: "hook" }), w.io, { bundle })
+  assert.equal(res.outcome, "failed", JSON.stringify(res))
+  assert.equal(sh(w.root, "--git-dir", w.remote, "rev-parse", w.prs[50].head.ref), first.order.sha)
+})

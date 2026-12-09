@@ -580,6 +580,23 @@ merge commit; `HEAD^1` is the base, so `git diff --name-only HEAD^1` lists the f
 - A hook that exits non-zero, prints no JSON or runs longer than 5 minutes fails the
   review: nothing is approved, and the review is tried again like any review that failed.
 
+**`resolve_conflict`** runs in the executor's job when a pull request conflicts with the
+base branch, before the agent is asked. Many conflicts need no thought: two sides added
+keys to the same file of translations, or lines to the same changelog.
+
+- It runs in the checkout with the merge stopped: the conflicted files hold conflict
+  markers. stdin: `{ "hook": "resolve_conflict", "pr": 7, "base_sha": "...", "head_sha": "...",
+  "files": ["locales/en.json"] }`. It rewrites the files it can resolve and prints `{}`.
+- A file left without conflict markers counts as resolved. When that is all of them, and
+  the conflict was all that was wrong with the pull request (it was reviewed and not
+  rejected, no check failed, no owner asked for a change), the result is pushed as a merge
+  commit and **no agent runs**. `stack.check` still runs on it, the pipeline's own checks
+  of a resolved conflict apply (no markers left, nothing of the base thrown away), and the
+  new head is reviewed again. It does not count as one of the issue's runs.
+- Otherwise the agent takes over from what the hook left: the files it could not resolve,
+  or the rest of the rework. A hook that fails changes nothing: the agent resolves the
+  conflict as it does without one.
+
 **Before the commit** needs no hook: a `stack.check` command may rewrite files (a
 formatter), and what it leaves is what is committed. Each `stack.setup` and `stack.check`
 line gets `$PIPELINE_BASE_SHA`, the commit of the base branch the change stands on, so a

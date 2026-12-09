@@ -217,6 +217,7 @@ export function neededLabels(config) {
   const D = TEXT.labels.desc
   return [
     { name: L.work, color: "1d76db", description: D.work },
+    ...(L.work_also || []).map((name) => ({ name, color: "1d76db", description: D.work })),
     { name: L.decide, color: "d93f0b", description: D.decide },
     { name: L.approved, color: "0e8a16", description: D.approved },
     { name: L.redo, color: "5319e7", description: D.redo },

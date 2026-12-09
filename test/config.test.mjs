@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { readFileSync } from "node:fs"
 import { test } from "node:test"
-import { DEFAULTS, loadConfig, presetOf } from "../cli/core/config.mjs"
+import { DEFAULTS, hasWorkLabel, loadConfig, presetOf, workLabels } from "../cli/core/config.mjs"
 
 const root = new URL("..", import.meta.url)
 const startup = readFileSync(new URL("presets/startup.yml", root), "utf8")
@@ -201,4 +201,14 @@ test("v0.4 keys: which CLI writes and which reviews; a preset's Claude models ar
   assert.match(problemsOf("review:\n  independent: true\n")[0], /^review\.independent: the executor and the reviewer are both claude/)
   assert.equal(loadConfig("version: 1\nreview:\n  independent: true\nagents:\n  reviewer: codex\n").review.independent, true)
   assert.match(problemsOf("review:\n  independent: maybe\n")[0], /^review\.independent: must be true or false/)
+})
+
+test("labels.work_also: more labels that mean the same as labels.work", () => {
+  const config = loadConfig("labels:\n  work_also: [ready, pipeline, go]\n")
+  assert.deepEqual(workLabels(config), ["pipeline", "ready", "go"])
+  assert.equal(hasWorkLabel(["bug", "go"], config), true)
+  assert.equal(hasWorkLabel(["bug"], config), false)
+  assert.deepEqual(workLabels(DEFAULTS), ["pipeline"])
+  assert.ok(problemsOf("labels:\n  work_also: ready\n").some((p) => p.includes("labels.work_also")))
+  assert.deepEqual(problemsOf('labels:\n  work_also: ["pipeline:decide"]\n'), ['labels.work_also: "pipeline:decide" is already used by labels.decide'])
 })

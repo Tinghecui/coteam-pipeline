@@ -192,6 +192,9 @@ labels:
   # Put this on an issue to hand it to the pipeline. Only people who can label issues can
   # do that, which is what keeps issues written by strangers away from the agent.
   work: pipeline
+  # More labels that hand an issue over just as the one above does, for a repository that
+  # already marks ready issues its own way. Taking every one of them off an issue pauses it.
+  # work_also: [ready-to-build]
   # On the issues the pipeline opens when it needs a decision from an owner.
   decide: "pipeline:decide"
   # An owner puts this on a level-3 pull request to release it.

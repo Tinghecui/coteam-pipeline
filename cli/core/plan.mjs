@@ -124,6 +124,7 @@
 //   }
 // An entry that follows from an answer (`item` set on a merge or a rework) must be skipped by
 // the role when applying that answer failed.
+import { hasWorkLabel, workLabels } from "./config.mjs"
 import { interpretedComment } from "./answers.mjs"
 import { ciRuns, isBaseCheck, mergeable, REVIEW_RETRIES } from "./decide.mjs"
 import { appliedWords, decisionComment, fmtTime, parseAnswer, parseItem, prAskItem, prReleaseItem, stuckItem, TEXT as ITEM_TEXT } from "./items.mjs"
@@ -271,7 +272,7 @@ export function planTick(state, config, now = new Date()) {
   if (!ownerList.length) note(TEXT.note.noOwners)
 
   const verifyMode = config.issues?.on_merge === "verify"
-  const workIssues = (state.issues || []).map((i) => ({ ...i, labels: namesOf(i.labels), comments: trusted(i.comments) })).filter((i) => i.labels.includes(L.work) && !i.labels.includes(L.decide))
+  const workIssues = (state.issues || []).map((i) => ({ ...i, labels: namesOf(i.labels), comments: trusted(i.comments) })).filter((i) => hasWorkLabel(i.labels, config) && !i.labels.includes(L.decide))
   // Merged and labelled for an owner to verify: on the board, otherwise left alone until an
   // owner closes the issue or takes the label off (then it is work again).
   const verifying = workIssues.filter((i) => L.verify && i.labels.includes(L.verify))
@@ -457,7 +458,7 @@ export function planTick(state, config, now = new Date()) {
         : action === "close"
           ? [{ do: "closePr", pr: it.pr }]
           : action === "drop"
-            ? [{ do: "label", on: it.issue, remove: L.work }]
+            ? workLabels(config).filter((l) => (issuesByNo.get(it.issue)?.labels || [L.work]).includes(l)).map((l) => ({ do: "label", on: it.issue, remove: l }))
             : []
     return {
       item: it.number,

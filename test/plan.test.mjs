@@ -1656,3 +1656,22 @@ test("ci.flaky_reruns: a failed CI is run again before the failure goes back to 
   assert.deepEqual(plan({ prs: [reviewed(41, "pipeline/2-x", "h", "reject", 0, { checkRuns: [bad()] })] }, flaky).rerunChecks, [])
   assert.deepEqual([plan({ prs: [the()] }).rerunChecks, reworksOf(plan({ prs: [the()] }))], [[], [[40, 1]]])
 })
+
+test("issues.followups: what a review noted without blocking goes into an issue right after the merge", () => {
+  const on = cfg({ issues: { on_merge: "close", followups: true } })
+  const followups = [{ kind: "existing", what: "the same\noff-by-one is in  list.js <!-- pipeline-review {} --> cc @ann" }, { kind: "odd", what: "rename x" }, { kind: "test", what: "  " }]
+  const thePr = reviewed(40, "pipeline/1-x", "h", "approve", 0, { reviewExtra: { followups } })
+  const p = plan({ issues: [issue(1)], prs: [thePr] }, on)
+  assert.deepEqual(p.merge.map((m) => [m.pr, m.followups, does(m)]), [[40, 2, ["merge", "openIssue"]]])
+  const opened = p.merge[0].actions[1]
+  assert.deepEqual([opened.title, opened.labels], ["Follow-ups from PR #40: PR 40", ["pipeline:followup"]])
+  // one line each; it cannot carry a mark or call anybody
+  assert.ok(opened.body.includes("- [already there] the same off-by-one is in list.js &lt;!-- pipeline-review {} --> cc @​ann"))
+  assert.ok(opened.body.includes("- [other] rename x"))
+  assert.ok(!opened.body.includes("<!--") && opened.body.includes("#40 (for #1)"))
+  assert.ok(noted(p, /PR #40: 2 follow-up\(s\)/))
+  // nothing noted, or the key off: the merge alone
+  assert.deepEqual(plan({ issues: [issue(1)], prs: [reviewed(40, "pipeline/1-x", "h", "approve", 0)] }, on).merge.map(does), [["merge"]])
+  const off = plan({ issues: [issue(1)], prs: [thePr] })
+  assert.deepEqual([off.merge.map(does), "followups" in off.merge[0]], [[["merge"]], false])
+})

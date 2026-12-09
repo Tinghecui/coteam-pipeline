@@ -455,6 +455,13 @@ export const REVIEW_TEXT = {
 // ---- cli/core/plan.mjs ----
 // User-visible wording: comments the scheduler writes and the notes of a round.
 export const PLAN_TEXT = {
+  // issues.followups: the issue opened after a merge for what the review noted without blocking.
+  followup: {
+    title: (pr, title) => `Follow-ups from PR #${pr}${title ? `: ${title}` : ""}`,
+    intro: (pr, issue) => `The review of #${pr}${issue ? ` (for #${issue})` : ""} noted these. None of them kept it from being merged; somebody should decide what to do about each.`,
+    kind: { test: "tests", existing: "already there", summary: "summary", evidence: "evidence", other: "other" },
+    outro: "Opened by the pipeline after the merge. It is not picked up as work: put the work label on it, or split it into issues, if any of this should be done.",
+  },
   off: 'mode is "off": nothing is planned',
   record: {
     merge: (n, level) => `record mode: PR #${n} (level ${level}) would have been merged now`,
@@ -582,6 +589,7 @@ export const PLAN_TEXT = {
     runsUnknown: (what) => `could not read the ${what} runs: no ${what} is dispatched this round`,
     ghost: (id, minutes) => `run ${id} has been queued for ${minutes} minutes without a job (a ghost run): ignored`,
     shadow: (prs) => `second opinion (review.shadow) asked for: ${prs.map((n) => `#${n}`).join(", ")}`,
+    followups: (pr, n) => `PR #${pr}: ${n} follow-up(s) of its review go into an issue after the merge`,
     reviewStuck: (id, minutes) => `review run ${id} has not finished after ${minutes} minutes (its reviewer's machine may be off): cancelled, so that the next reviewer in the chain takes over`,
     standIn: (name, reason, since, reviews) => `the reviewer ${name} cannot be used (${unavailableWhy(reason)}) since ${since}; ${reviews} review(s) by a stand-in since then`,
     unattributed: (ids) => `nothing is dispatched this round: run ${ids.join(", ")} is queued or starting and does not say yet which issue it is for`,

@@ -161,6 +161,9 @@ issues:
   # does not close it either. An owner checks the result and closes the issue; if it is not
   # right, say what is wrong on the issue and remove the label: the pipeline takes it up again.
   on_merge: close
+  # true: what a review noted without blocking the merge ("follow-ups") is put in an issue
+  # of its own when the pipeline merges the pull request (label: labels.followup).
+  followups: false
 
 # Answers to decision items in an owner's own words.
 answers:

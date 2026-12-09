@@ -721,3 +721,12 @@ test("ci.flaky_reruns: gather names the Actions run of a check; execute runs its
   const out = await execute({ rerunChecks: [{ pr: 40, check: "unit", attempt: 1, of: 2, actions: [{ do: "comment", on: 40, body: "x" }, { do: "rerunFailed", run: 501 }] }] }, io)
   assert.deepEqual([out.failures, short(calls)], [[], ["POST issues/40/comments", "POST actions/runs/501/rerun-failed-jobs"]])
 })
+
+test("execute: a follow-up issue is opened after the merge, and not when the merge fails", async () => {
+  const entry = { pr: 40, sha: "h", actions: [{ do: "merge", pr: 40, sha: "h", method: "squash" }, { do: "openIssue", title: "Follow-ups from PR #40", body: "b", labels: ["pipeline:followup"] }] }
+  const ok = fakeIo({})
+  assert.deepEqual([(await execute({ merge: [entry] }, ok.io)).failures, short(ok.calls)], [[], ["PUT pulls/40/merge", "POST issues"]])
+  const bad = fakeIo({}, { fail: (c) => c.method === "PUT" })
+  const out = await execute({ merge: [entry] }, bad.io)
+  assert.deepEqual([out.failures.length, short(bad.calls)], [1, ["PUT pulls/40/merge"]])
+})

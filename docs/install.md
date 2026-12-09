@@ -644,6 +644,25 @@ close the issue. When it is not, write on the issue what is wrong and remove the
 is still to do). A row of another issue's PR split that depends on this issue waits until you
 close it.
 
+## Follow-ups that do not get lost
+
+A review can note things that do not block the merge: a defect that was there before, a
+test that proves less than it says. They are in the review comment, and a merged pull
+request's comments are rarely read again. With
+
+```yaml
+issues:
+  followups: true
+```
+
+the dispatcher opens one issue per merged pull request that has such notes, right after it
+merges it, with the label `labels.followup` (`pipeline:followup`). The issue lists the
+notes, one line each. It is not work for the pipeline: a person reads it and puts the work
+label on it, splits it, or closes it.
+
+Only pull requests the pipeline merges itself get one; a pull request a person merged by
+hand does not.
+
 ## Releases
 
 The pipeline can follow your releases and make them.

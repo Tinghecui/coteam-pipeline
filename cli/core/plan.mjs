@@ -153,6 +153,10 @@ export const PROBE_OK_MS = 20 * 60000
 // With a chain of reviewers: a review run that is still not over this many minutes past
 // limits.reviewer_minutes is cancelled (the two jobs around the agent's take a few minutes).
 export const REVIEW_STUCK_MIN = 40
+// issues.followups: how many of a review's notes go into the issue, and how they are written
+// there: one line each, not able to carry a mark or to mention anyone.
+export const MAX_FOLLOWUPS = 20
+const followupText = (s, max = 1000) => String(s ?? "").replace(/\s+/g, " ").replace(/<!--/g, "&lt;!--").replace(/@(?=\w)/g, "@\u200b").trim().slice(0, max)
 // ci.flaky_reruns: after the failed jobs were started again, the checks on the head still
 // show the old failure for a moment. The failure is not looked at again for this long.
 export const RERUN_SETTLE_MS = 10 * 60000
@@ -842,7 +846,7 @@ export function planTick(state, config, now = new Date()) {
           return out
         }
         out.update = { pr: n, sha: head, behind: pr.behind, issue: issueNo, row, again: Boolean(asked) }
-      } else if (m.ok) out.merge = { pr: n, sha: head, method: config.merge.method, issue: issueNo, row, level }
+      } else if (m.ok) out.merge = { pr: n, sha: head, method: config.merge.method, issue: issueNo, row, level, followups: Array.isArray(reviewMark?.followups) ? reviewMark.followups : [] }
       else {
         out.notes.push(TEXT.note.notMerged(n, m.why))
         out.show = { state: "checks", text: B.notMerged(m.why) }
@@ -974,7 +978,16 @@ export function planTick(state, config, now = new Date()) {
     else if (it) closeStale(it, TEXT.stale.notNeeded(n))
     const tie = v?.item ? { item: v.item } : {}
     if (res.merge) {
-      plan.merge.push({ ...res.merge, by, ...tie, actions: [{ do: "merge", pr: n, sha: res.merge.sha, method: res.merge.method }] })
+      // issues.followups: what the review noted without blocking goes into an issue of its own,
+      // opened right after the merge (not at all when the merge fails: the next round tries both).
+      const { followups, ...merge } = res.merge
+      const notes = config.issues?.followups === true ? followups.map((f) => ({ kind: String(f?.kind || "other"), what: followupText(f?.what) })).filter((f) => f.what).slice(0, MAX_FOLLOWUPS) : []
+      const F = TEXT.followup
+      const after = notes.length
+        ? [{ do: "openIssue", title: F.title(n, followupText(pr.title, 120)), body: [F.intro(n, merge.issue || 0), "", ...notes.map((f) => `- [${F.kind[f.kind] || F.kind.other}] ${f.what}`), "", F.outro].join("\n"), labels: [L.followup] }]
+        : []
+      if (after.length) note(TEXT.note.followups(n, notes.length))
+      plan.merge.push({ ...merge, by, ...tie, ...(after.length ? { followups: notes.length } : {}), actions: [{ do: "merge", pr: n, sha: merge.sha, method: merge.method }, ...after] })
       if (config.mode !== "on") note(TEXT.record.merge(n, res.merge.level))
     }
     // A release label on the issue goes on the PR too: the issue may be closed by the time the release is made.

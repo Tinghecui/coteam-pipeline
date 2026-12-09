@@ -58,7 +58,9 @@ export const DEFAULTS = deepFreeze({
   merge: { method: "squash", auto_max_level: 0, default_after_hours: 0, require_up_to_date: false },
   // on_merge: "close" = an issue is closed once all its work is merged; "verify" = it stays
   // open with labels.verify until an owner has checked the result and closes it.
-  issues: { on_merge: "close" },
+  // followups: true = when the pipeline merges a pull request whose review noted things that
+  // did not block it, they are put in an issue of their own (labels.followup) for a person to sort.
+  issues: { on_merge: "close", followups: false },
   // tag: after a round that merged pipeline pull requests, tag the newest merge commit
   // <prefix><next version> and publish a GitHub Release. track: the tag pattern whose newest
   // version counts as "released" on the board ("" = "<prefix>*" when tag is on, else off).
@@ -173,7 +175,7 @@ const SCHEMA = {
     default_after_hours: nonNegative,
     require_up_to_date: yesNo,
   },
-  issues: { on_merge: oneOf("close", "verify") },
+  issues: { on_merge: oneOf("close", "verify"), followups: yesNo },
   answers: { agent: yesNo, apply_after_minutes: int(5, 10080) },
   release: {
     tag: yesNo,

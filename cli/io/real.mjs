@@ -13,6 +13,7 @@ import { loadConfig, presetOf } from "../core/config.mjs"
 import { agentEnv, runAgent } from "./agent.mjs"
 import { AGENTS } from "./agents.mjs"
 import { sandboxWorks } from "./codex.mjs"
+import { HOOK_MS, hookResult } from "../core/hooks.mjs"
 import { commandAdapter, commandOf } from "./command.mjs"
 import { makeGh } from "./gh.mjs"
 import { makeGit } from "./git.mjs"
@@ -261,6 +262,13 @@ export function makeIo({ env = process.env, cwd = process.cwd(), log = (line) =>
     log,
     gh,
     makeGit: git,
+    // A hook (cli/core/hooks.mjs): the repository's own command, from the base branch's
+    // checkout, with the input on stdin. The environment is the one a check line gets: no
+    // token of the code host, no model credential.
+    hook: (name, command, input, { cwd, timeoutMs = HOOK_MS } = {}) => {
+      const c = commandOf(command, repoDir, `the ${name} hook`)
+      return hookResult(name, run(c.bin, c.args, { cwd, input: JSON.stringify(input), env: shellEnv, timeoutMs }))
+    },
     proc: { run, must, shell: (line, { env: more, ...opts } = {}) => shell(line, { ...opts, env: { ...shellEnv, ...(more || {}) } }) },
     fs: {
       read: (path) => readFileSync(path, "utf8"),

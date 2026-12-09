@@ -47,6 +47,8 @@ stack:
   # How to run the tests. The agent is told this command and may narrow it to single files.
   test: "npm test"
   # Every command here must pass before a pull request is opened or updated.
+  # A command may rewrite files (a formatter): what it leaves is what gets committed.
+  # $PIPELINE_BASE_SHA is the commit of the base branch the change stands on.
   check: ["npm run lint"]
   # Files that change what users see. A change that touches them is treated as visible.
   ui_paths: ["src/**/*.tsx", "src/**/*.css"]
@@ -85,6 +87,11 @@ stack:
 #   # Pull requests the pipeline did not open, on these branch prefixes, get its review too:
 #   # as a comment, a second opinion. Nothing is merged, labelled or sent back because of it.
 #   shadow: [team/]
+
+# Commands of your own that the pipeline runs at fixed moments (docs/install.md, "Hooks").
+# hooks:
+#   # After the reviewer answered: may raise the level or add problems, nothing else.
+#   review_extra: .coteam/hooks/review-extra
 
 # Risk by path. A pull request's level is the highest level of any file it touches, or the
 # level the reviewer gives it, whichever is higher. Patterns are globs (`*` within a

@@ -732,3 +732,42 @@ test("review.shadow: a pull request on one of its prefixes gets a comment and a 
   await run({ pr: 7 }, own.io)
   assert.ok(parseMark("review", own.comments()[0].body) && own.statuses().length > 0)
 })
+
+// ---------- hooks.review_extra ----------
+
+test("hooks.review_extra: the repository's own rules can reject what the reviewer approved, and raise the level", async () => {
+  const hooked = (answer) => {
+    const f = fake({ cfg: config({ hooks: { review_extra: ".coteam/hooks/extra" } }), claude: { ok: true, output: good(), usage: { turns: 4, usd: 0.1, models: ["m"] }, rc: 0 } })
+    f.asked = []
+    f.io.hook = (name, command, input, opts) => (f.asked.push({ name, command, input, opts }), typeof answer === "function" ? answer() : answer)
+    return f
+  }
+  const no = hooked({ answer: { problems: [{ where: "e2e/", what: "no regression case for a P0 fix" }] } })
+  const r = await run({ pr: 7 }, no.io)
+  assert.deepEqual([r.verdict, r.state], ["reject", "failure"])
+  assert.deepEqual(no.asked.map((a) => [a.name, a.command, a.input.pr, a.input.review.verdict, a.input.merge_sha.length > 0, a.opts.cwd]), [["review_extra", ".coteam/hooks/extra", 7, "approve", true, "/tmp/pipeline-review-x1"]])
+  assert.match(no.comments()[0].body, /\[project rule\] `e2e\/`: no regression case for a P0 fix/)
+  assert.deepEqual(parseMark("review", no.comments()[0].body).problems, [{ kind: "project", where: "e2e/", what: "no regression case for a P0 fix" }])
+  // a higher level
+  const up = hooked({ answer: { level: 3, why: "billing" } })
+  assert.deepEqual([(await run({ pr: 7 }, up.io)).level, parseMark("review", up.comments()[0].body).reviewerLevel], [3, 3])
+  // nothing to add: the reviewer's answer stands
+  const same = hooked({ answer: {} })
+  assert.deepEqual([(await run({ pr: 7 }, same.io)).verdict, same.statuses().at(-1).state], ["approve", "success"])
+  // the hook failed: the review did not happen (a counted attempt, paid for), nothing is approved
+  for (const broken of [hooked({ error: "the review_extra hook failed (exit 2): boom" }), hooked(() => { throw new Error("spawn ENOENT") })]) {
+    const bad = await run({ pr: 7 }, broken.io)
+    assert.deepEqual([bad.outcome, bad.attempt, bad.state, bad.unavailable], ["failed", 1, "pending", null])
+    assert.match(bad.reason, /the repository's own check of the review did not run: the review_extra hook (failed \(exit 2\): boom|could not be started: spawn ENOENT)/)
+    assert.deepEqual([broken.calls.ledger[0].outcome, broken.calls.ledger[0].usd], ["failed", 0.1])
+  }
+  // in a chain a broken hook is not the reviewer's fault: no hand-over, no cooldown record
+  const chainBroken = hooked({ error: "the review_extra hook failed (exit 2)" })
+  chainBroken.io.config = chained({ hooks: { review_extra: "x" } })
+  const cb = await run({ pr: 7 }, chainBroken.io)
+  assert.deepEqual([cb.unavailable, chainBroken.calls.ledger[0].outcome], [null, "failed"])
+  // no hook configured: nothing is run
+  const none = fake({ claude: { ok: true, output: good(), usage: { turns: 1, usd: 0, models: [] }, rc: 0 } })
+  none.io.hook = () => assert.fail("no hook is configured")
+  assert.equal((await run({ pr: 7 }, none.io)).verdict, "approve")
+})

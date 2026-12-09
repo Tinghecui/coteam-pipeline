@@ -61,6 +61,7 @@ function world(over = {}) {
     patched: [],
     created: [],
     shellLines: [],
+    shellEnvs: [],
     prompts: [],
     logs: [],
     nextId: 100,
@@ -144,6 +145,7 @@ function world(over = {}) {
       },
       shell: (line, opts) => {
         w.shellLines.push(line)
+        w.shellEnvs.push(opts.env || null)
         assert.equal(opts.cwd, work)
         return w.shell(line, opts)
       },
@@ -230,6 +232,8 @@ test("happy path: branch, agent, checks, commit by the role, push, PR, ledger, c
 
   // setup before the agent, checks after it
   assert.deepEqual(w.shellLines, ["install deps", "lint"])
+  // each line is told the commit of the base branch the work stands on
+  assert.ok(w.shellEnvs.every((e) => /^[0-9a-f]{40}$/.test(e?.PIPELINE_BASE_SHA || "")), JSON.stringify(w.shellEnvs))
   const call = w.prompts[0]
   assert.equal(call.tools, "all")
   assert.equal(call.tag, "executor")

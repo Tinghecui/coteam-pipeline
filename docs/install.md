@@ -548,6 +548,43 @@ review:
 - A prefix may not overlap `branch_prefix`. Take the key out and the reviews stop; the
   comments stay.
 
+## Hooks: rules of your own
+
+A hook is a command of your repository that the pipeline runs at a fixed moment. It gets a
+JSON document on stdin and prints a JSON object as its answer (the last line of stdout that
+is one). A hook can make the pipeline slower or stricter, never looser: none of them can
+approve, lower a level or answer for a person.
+
+A hook's command is written like a reviewer's command: a program and its arguments, no
+shell. A relative path is a file of your repository **as it is on the base branch**, so a
+pull request cannot change the hook that judges it. It runs in the agent's job: no key of
+the bot, no model credential, the same environment as a `stack.check` line.
+
+```yaml
+hooks:
+  review_extra: .coteam/hooks/review-extra
+```
+
+**`review_extra`** runs after the reviewer answered, in the checkout of the change (the
+merge commit; `HEAD^1` is the base, so `git diff --name-only HEAD^1` lists the files).
+
+- stdin: `{ "hook": "review_extra", "pr": 7, "issue": 12, "base_sha": "...", "merge_sha": "...",
+  "review": { "verdict": "approve", "level": 0, "problems": [], "summary": "..." } }`
+- stdout: `{ "level": 2, "why": "touches the price list", "problems": [{ "where": "e2e/",
+  "what": "a fix of a P0 bug needs a regression case" }] }`, every key optional. `{}` adds
+  nothing.
+- A `level` above the reviewer's is taken; a lower one is ignored. `problems` turn an
+  approval into a rejection that goes back to the executor like the reviewer's own (shown
+  as "project rule" in the comment). When the reviewer already asked for a person, the
+  question stands and the problems are listed next to it.
+- A hook that exits non-zero, prints no JSON or runs longer than 5 minutes fails the
+  review: nothing is approved, and the review is tried again like any review that failed.
+
+**Before the commit** needs no hook: a `stack.check` command may rewrite files (a
+formatter), and what it leaves is what is committed. Each `stack.setup` and `stack.check`
+line gets `$PIPELINE_BASE_SHA`, the commit of the base branch the change stands on, so a
+line can work on the change alone: `git diff --name-only "$PIPELINE_BASE_SHA" -- '*.rs'`.
+
 ## Merge only what is up to date
 
 By default the pipeline merges an approved pull request as soon as its CI is green, even

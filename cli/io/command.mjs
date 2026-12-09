@@ -29,13 +29,13 @@ const lastLine = (text) => String(text || "").trim().split("\n").pop().replace(/
 // "program arg arg" -> { bin, args }. A relative program is a file of the repository (as
 // checked out from the base branch in `baseDir`) and must stay inside it; an absolute one is
 // a program of the machine. No shell reads the line: no quoting, no variables.
-export function commandOf(command, baseDir) {
+export function commandOf(command, baseDir, what = "the reviewer's command") {
   const [program, ...args] = String(command || "").trim().split(/\s+/)
-  if (!program) throw new Error("the reviewer's command is empty")
+  if (!program) throw new Error(`${what} is empty`)
   if (isAbsolute(program)) return { bin: program, args }
   const bin = resolve(baseDir, program)
   const rel = relative(resolve(baseDir), bin)
-  if (!rel || rel.startsWith("..") || isAbsolute(rel)) throw new Error(`the reviewer's command ${JSON.stringify(program)} is outside the repository`)
+  if (!rel || rel.startsWith("..") || isAbsolute(rel)) throw new Error(`${what} ${JSON.stringify(program)} is outside the repository`)
   return { bin, args }
 }
 

@@ -22,6 +22,7 @@ import { REVIEW_RETRIES, reviewDecision, validateReview } from "../core/decide.m
 import { cleanResult, orderId } from "../core/handoff.mjs"
 import { budget } from "../core/ledger.mjs"
 import { shadowPrefix } from "../core/config.mjs"
+import { applyReviewExtra } from "../core/hooks.mjs"
 import { believedReviews, findMarks, issueOfBranch, latestReview, markAuthors, rowOfBranch, trustedComments } from "../core/marks.mjs"
 import { classifyPaths, pathLevel, withPatches } from "../core/policy.mjs"
 import { cleanPreviews, PREVIEW_DIR, previewBranch, previewFolder } from "../core/previews.mjs"
@@ -456,7 +457,26 @@ export async function agent(order, io) {
     } catch (e) {
       return { v: 1, order: orderId(order), error: "crashed", reason: firstLine(e) }
     }
-    return { v: 1, order: orderId(order), rc: Number.isInteger(res?.rc) ? res.rc : null, output: res?.output && typeof res.output === "object" && !Array.isArray(res.output) ? res.output : null, usage: res?.usage || null }
+    let output = res?.output && typeof res.output === "object" && !Array.isArray(res.output) ? res.output : null
+    // hooks.review_extra: the repository's own rules on top of the reviewer's answer. It can
+    // raise the level and add problems, nothing else (cli/core/hooks.mjs).
+    const extra = String(config.hooks?.review_extra || "").trim()
+    if (output && extra && io.hook) {
+      let h
+      try {
+        h = io.hook("review_extra", extra, { hook: "review_extra", pr: order.pr, issue: order.issue || null, base_sha: order.baseSha, merge_sha: order.mergeSha, review: { verdict: output.verdict, level: output.level, problems: output.problems || [], summary: output.summary || "" } }, { cwd: dir })
+      } catch (e) {
+        h = { error: `the review_extra hook could not be started: ${firstLine(e)}` }
+      }
+      if (h.error) {
+        io.log(h.error)
+        return { v: 1, order: orderId(order), error: "hook", reason: h.error, usage: res?.usage || null }
+      }
+      const applied = applyReviewExtra(output, h.answer)
+      output = applied.out
+      io.log(`review_extra: ${applied.notes.join(", ") || "nothing added"}`)
+    }
+    return { v: 1, order: orderId(order), rc: Number.isInteger(res?.rc) ? res.rc : null, output, usage: res?.usage || null }
   } finally {
     if (String(dir).includes("pipeline-review-")) io.proc.run("rm", ["-rf", dir])
   }
@@ -480,6 +500,13 @@ export function publish(order, result, io) {
   const r = cleaned && cleaned.order === orderId(order) ? cleaned : null
   if (!r && !handsOver) return x.fail(TEXT.failure.noResult, { level })
   if (r?.error === "checkout") return x.fail(TEXT.failure.checkout(plain(r.reason)))
+  // The reviewer answered and the repository's hook failed: not the reviewer's doing, so no
+  // hand-over. The review did not happen; it is tried again like any failed review.
+  if (r?.error === "hook") {
+    const res = x.fail(TEXT.failure.hook(plain(r.reason)), { level, usage: r.usage })
+    x.ledger("failed", r.usage)
+    return { ...res, ok: !x.errors.length, errors: x.errors }
+  }
   if (r?.error && !handsOver) return x.fail(TEXT.failure.crashed(plain(r.reason)), { level })
   const usage = r?.usage || { turns: 0, usd: 0, models: [] }
   let failure = ""

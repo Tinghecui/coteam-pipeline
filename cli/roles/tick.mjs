@@ -8,7 +8,7 @@
 // `--dry` prints the plan as JSON and changes nothing. In mode "record" everything is done
 // except merging and applying defaults. One action that fails does not stop the others: the
 // role goes on, lists what failed and returns ok = false.
-import { hasWorkLabel, workLabels } from "../core/config.mjs"
+import { hasWorkLabel, shadowPrefix, workLabels } from "../core/config.mjs"
 import { renderBoard, sameBoard } from "../core/board.mjs"
 import { ciRuns } from "../core/decide.mjs"
 import { findMarks, issueOfBranch, latestReview, markAuthors as authorsOf, parseMark, trustedComments } from "../core/marks.mjs"
@@ -129,6 +129,14 @@ export async function gather(io) {
   // Everybody else's open pull requests, from the same list: the plan reads their title and
   // body for "Fixes #n" of a work issue (a person has taken it). No call of their own.
   const otherPrs = openPrs.filter((p) => !ours(p)).map((p) => ({ number: p.number, title: p.title || "", body: p.body || "", head: { ref: p.head?.ref || "" } }))
+  // review.shadow: pull requests on those prefixes get a review as a second opinion. Their
+  // comments say whether this head has one.
+  const shadowPrs = []
+  for (const p of openPrs) {
+    if (ours(p) || p.draft || !shadowPrefix(p.head?.ref, config) || p.base?.ref !== config.base) continue
+    if (p.head?.repo && p.base?.repo && p.head.repo.full_name !== p.base.repo.full_name) continue
+    shadowPrs.push({ number: p.number, head: { ref: p.head.ref, sha: p.head.sha || "" }, comments: await comments(p.number) })
+  }
   for (const p of openPrs.filter(ours)) {
     // The list does not say whether the PR can be merged; the single PR does.
     // `mergeable` is null while GitHub computes it in the background, which it starts on
@@ -334,7 +342,7 @@ export async function gather(io) {
 
   const fromEnv = String(io.env?.PIPELINE_HAS_CHECKS || "").toLowerCase()
   const repoHasChecks = ["true", "1", "yes"].includes(fromEnv) ? true : ["false", "0", "no"].includes(fromEnv) ? false : null
-  return { state: { issues, prs, otherPrs, closedPrs, items, pausedIssues, ledger, runs, maintainers, markAuthors, repoHasChecks, refsDone, release, previews }, problems, board }
+  return { state: { issues, prs, otherPrs, shadowPrs, closedPrs, items, pausedIssues, ledger, runs, maintainers, markAuthors, repoHasChecks, refsDone, release, previews }, problems, board }
 }
 
 // ---------- execute ----------

@@ -4,7 +4,7 @@ import { DEFAULTS } from "../cli/core/config.mjs"
 import { REVIEW_RETRIES } from "../cli/core/decide.mjs"
 import { decisionComment, parseItem, prAskItem, prReleaseItem, stuckItem } from "../cli/core/items.mjs"
 import { findMarks, mark, parseMark } from "../cli/core/marks.mjs"
-import { FIX_WORKFLOW, REVIEW_WORKFLOW, planTick, REVIEW_STUCK_MIN } from "../cli/core/plan.mjs"
+import { FIX_WORKFLOW, REVIEW_WORKFLOW, planTick, REVIEW_STUCK_MIN, SHADOW_GAP_MS } from "../cli/core/plan.mjs"
 
 // ---------- fixtures ----------
 
@@ -1604,4 +1604,25 @@ test("a chain of reviewers: the plan says when the first link is out and how man
   // nothing wrong with the first link, or no chain at all: nothing is said
   assert.equal(plan({ ledger: [by("gem", 50)] }, chain).standIn, null)
   assert.equal(plan({ ledger: [{ ...un, agent: "claude" }] }).standIn, null)
+})
+
+test("review.shadow: a second opinion is asked once for a head, a few a round, and not while reviews are held", () => {
+  const shadowMark = (sha, o = {}) => c(mark("shadow", { sha, ...o }))
+  const sp = (number, sha = `s${number}`, comments = []) => ({ number, head: { ref: `team/${number}-x`, sha }, comments })
+  const asked = (p) => p.dispatchReview.filter((d) => d.shadow).map((d) => [d.pr, d.attempt])
+  const shadowPrs = [sp(64), sp(60), sp(61, "s61", [shadowMark("s61", { verdict: "approve" })]), sp(62, "s62", [shadowMark("old", { verdict: "reject" }), shadowMark("s62", { failed: true })]), sp(63, "s63", [shadowMark("s63", { failed: true }), shadowMark("s63", { failed: true })]), sp(65), sp(66)]
+  const p = plan({ shadowPrs })
+  // lowest number first; a head with an opinion or two failed tries is left; three a round
+  assert.deepEqual(asked(p), [[60, 1], [62, 2], [64, 1]])
+  assert.deepEqual(p.dispatchReview[0].actions, [{ do: "dispatch", workflow: REVIEW_WORKFLOW, inputs: { pr: "60" } }])
+  assert.ok(noted(p, /second opinion \(review\.shadow\) asked for: #60, #62, #64/))
+  assert.deepEqual(p.board, [])
+  // a run for the pull request that is going, or ended less than two hours ago: not yet
+  const runs = { fix: [], review: [run(1, "review #60"), run(2, "review #62", { status: "completed", conclusion: "success", created_at: ago(30) }), run(3, "review #64", { status: "completed", conclusion: "success", created_at: ago(SHADOW_GAP_MS / 60000 + 5) })] }
+  assert.deepEqual(asked(plan({ shadowPrs, runs })), [[64, 1], [65, 1], [66, 1]])
+  // a mark anybody typed is not believed
+  assert.deepEqual(asked(plan({ shadowPrs: [sp(61, "s61", [c(mark("shadow", { sha: "s61", verdict: "approve" }), { by: "mallory" })])] })), [[61, 1]])
+  // the reviewer cannot be used: nothing is asked
+  const un = { at: ago(10), role: "reviewer", agent: "claude", pr: 40, turns: 0, usd: 0, outcome: "unavailable", unavailable: "quota" }
+  assert.deepEqual(asked(plan({ shadowPrs, ledger: [un] })), [])
 })

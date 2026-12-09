@@ -36,7 +36,9 @@ export const DEFAULTS = deepFreeze({
   // "" = let the agent CLI use its own default model.
   models: { executor: "", reviewer: "" },
   // independent: true = refuse a configuration in which one CLI both writes and reviews.
-  review: { independent: false },
+  // shadow: branch prefixes of pull requests that are not the pipeline's and still get its
+  // review, as a comment and nothing else (no status, no label, no merge, no rework).
+  review: { independent: false, shadow: [] },
   // forbidden_except_new: files the executor may add under `forbidden` (not change or delete).
   risk: { forbidden: [".github/**", ".coteam/**"], forbidden_except_new: [], level3: [], level2: [], level1: [] },
   // base_checks: checks and commit statuses that tell how the base branch is doing, not the
@@ -138,6 +140,8 @@ const riskList = (v) => {
 // The agent CLIs the engine has an adapter for (cli/io/agents.mjs).
 // Every label that hands an issue to the pipeline: labels.work first, then labels.work_also.
 export const workLabels = (config) => [...new Set([config?.labels?.work, ...(config?.labels?.work_also || [])].filter(Boolean))]
+// The prefix of review.shadow a branch is on ("" = none): a pull request that gets the review as a second opinion.
+export const shadowPrefix = (ref, config) => (String(ref || "").startsWith(config?.branch_prefix || "\0") ? "" : (config?.review?.shadow || []).find((s) => s && String(ref || "").startsWith(s)) || "")
 export const hasWorkLabel = (names, config) => workLabels(config).some((l) => (names || []).includes(l))
 
 export const AGENT_CLIS = ["claude", "codex"]
@@ -153,7 +157,7 @@ const SCHEMA = {
   // reviewer: one CLI, or a chain of reviewers tried in order (cli/core/reviewers.mjs).
   agents: { executor: oneOf(...AGENT_CLIS), reviewer: (v) => reviewerProblem(v, AGENT_CLIS) },
   models: { executor: text, reviewer: text },
-  review: { independent: yesNo },
+  review: { independent: yesNo, shadow: (v) => list(v) || (v.every((x) => /^[A-Za-z0-9][A-Za-z0-9._/-]*$/.test(x)) ? "" : "must be a list of branch name prefixes such as team/") },
   risk: { forbidden: list, forbidden_except_new: list, level3: riskList, level2: riskList, level1: riskList },
   ci: { base_checks: list, log_repos: (v) => list(v) || (v.every((x) => /^[\w.-]+\/[\w.-]+$/.test(x)) ? "" : "must be a list of owner/name") },
   merge: {
@@ -241,6 +245,9 @@ function crossChecks(c, problems) {
         problems.push(`models.${role}: "${models[role]}" is a Claude model, and agents.${role} is ${agents[role]}; name one of its models, or "" for its default`)
   // A chain is judged by its first link: the ones after it only stand in while that one cannot be used.
   const firstReviewer = isMap(agents) && Array.isArray(agents.reviewer) ? (isMap(agents.reviewer[0]) ? agents.reviewer[0].cli : undefined) : agents?.reviewer
+  // A branch on both prefixes would be the pipeline's own and a stranger's at once.
+  if (isMap(review) && Array.isArray(review.shadow) && typeof c.branch_prefix === "string")
+    for (const s of review.shadow) if (typeof s === "string" && s && (s.startsWith(c.branch_prefix) || c.branch_prefix.startsWith(s))) problems.push(`review.shadow: "${s}" and branch_prefix "${c.branch_prefix}" cover the same branches`)
   if (isMap(review) && review.independent === true && isMap(agents) && agents.executor === firstReviewer)
     problems.push(`review.independent: the executor and the reviewer are both ${agents.executor}; set agents.reviewer to another CLI, or independent to false`)
   if (isMap(agents) && Array.isArray(agents.reviewer) && c.answers?.agent === true && !agents.reviewer.some((e) => isMap(e) && e.cli !== undefined))

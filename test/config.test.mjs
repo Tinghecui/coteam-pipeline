@@ -185,7 +185,7 @@ test("v0.3 keys: daily_runs, the status board and its label, self-hosted runners
 
 test("v0.4 keys: which CLI writes and which reviews; a preset's Claude models are not carried to Codex", () => {
   const c = loadConfig("version: 1\n")
-  assert.deepEqual([c.agents, c.review], [{ executor: "claude", reviewer: "claude" }, { independent: false }])
+  assert.deepEqual([c.agents, c.review], [{ executor: "claude", reviewer: "claude" }, { independent: false, shadow: [] }])
   // the startup preset names Claude models; moving the reviewer to Codex drops its model, not the executor's
   const split = loadConfig("version: 1\npreset: startup\nagents:\n  reviewer: codex\n", startup)
   assert.deepEqual(split.agents, { executor: "claude", reviewer: "codex" })
@@ -211,4 +211,12 @@ test("labels.work_also: more labels that mean the same as labels.work", () => {
   assert.deepEqual(workLabels(DEFAULTS), ["pipeline"])
   assert.ok(problemsOf("labels:\n  work_also: ready\n").some((p) => p.includes("labels.work_also")))
   assert.deepEqual(problemsOf('labels:\n  work_also: ["pipeline:decide"]\n'), ['labels.work_also: "pipeline:decide" is already used by labels.decide'])
+})
+
+test("review.shadow: a list of branch prefixes, none of them the pipeline's own", () => {
+  assert.deepEqual(loadConfig("version: 1\nreview:\n  shadow: [team/, bots/x-]\n").review.shadow, ["team/", "bots/x-"])
+  assert.match(problemsOf("review:\n  shadow: team/\n")[0], /^review\.shadow: /)
+  assert.match(problemsOf("review:\n  shadow: [\"bad prefix\"]\n")[0], /^review\.shadow: must be a list of branch name prefixes/)
+  assert.match(problemsOf("review:\n  shadow: [pipeline/x]\n")[0], /^review\.shadow: "pipeline\/x" and branch_prefix "pipeline\/" cover the same branches/)
+  assert.match(problemsOf("review:\n  shadow: [pipe]\n")[0], /cover the same branches/)
 })

@@ -87,5 +87,11 @@ jobs:
       app_id: ${{ vars.PIPELINE_APP_ID }}
       bot_login: ${{ vars.PIPELINE_BOT }}
       dry: ${{ inputs.dry == true }}
+      # true: run hooks.round_before and hooks.round_after of .coteam/pipeline.yml, in jobs of
+      # their own that never see the App's key (docs/install.md, "Hooks"). One more job a round.
+      # round_hooks: true
     secrets:
       PIPELINE_APP_KEY: ${{ secrets.PIPELINE_APP_KEY }}
+      # Optional, for the hooks of a round only: a credential of your own that they need
+      # (the token of a board or a chat). They get it as $PIPELINE_HOOK_SECRET.
+      # PIPELINE_HOOK_SECRET: ${{ secrets.PIPELINE_HOOK_SECRET }}

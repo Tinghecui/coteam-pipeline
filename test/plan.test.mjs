@@ -813,6 +813,49 @@ test("merge.act_on_recommendation: the recommended option is carried out in the 
   assert.deepEqual([plain.acts, plain.due], [false, null])
 })
 
+test("hooks.round_before: a hold keeps a PR from merging, an outside failure becomes a failed status, a broken hook holds everything", () => {
+  const ok = reviewed(40, "pipeline/1-x", "h40", "approve", 0)
+  const other = reviewed(41, "pipeline/2-y", "h41", "approve", 0)
+  const base = { prs: [ok, other] }
+  const none = { hold: [], fail: [], answers: [] }
+  assert.deepEqual(plan({ ...base, round: none }).merge.map((x) => x.pr), [40, 41])
+  // held: not merged, said on the board and in the log; the other PR is not touched
+  const held = plan({ ...base, round: { ...none, hold: [{ pr: 40, why: "deploy freeze" }] } })
+  assert.deepEqual(held.merge.map((x) => x.pr), [41])
+  assert.ok(noted(held, /PR #40 is approved but not merged yet: held by the round_before hook: deploy freeze/))
+  // failed outside, for this very commit: a failed status of its own now, no merge this round
+  const failed = plan({ ...base, round: { ...none, fail: [{ pr: 40, sha: "h40", name: "canary", why: "error rate up" }, { pr: 41, sha: "an-older-commit", name: "canary", why: "x" }] } })
+  assert.deepEqual(failed.merge.map((x) => x.pr), [41])
+  assert.deepEqual(failed.notices.map((x) => [x.on, x.kind, x.actions]), [[40, "hookFail", [{ do: "status", sha: "h40", state: "failure", context: "hook/canary", description: "error rate up" }]]])
+  // next round the status is there: a failed check like any other, back to the executor; not written twice
+  const again = plan({ prs: [reviewed(40, "pipeline/1-x", "h40", "approve", 0, { statuses: [{ context: "hook/canary", state: "failure", created_at: ago(3), updated_at: ago(3) }] })], round: { ...none, fail: [{ pr: 40, sha: "h40", name: "canary", why: "error rate up" }] } })
+  assert.deepEqual([again.notices, again.merge, again.dispatchRework.map((r) => [r.pr, r.why])], [[], [], [[40, 'check "hook/canary" failed']]])
+  // a name cannot be made to look like the review's own status
+  assert.deepEqual(plan({ ...base, round: { ...none, fail: [{ pr: 40, sha: "h40", name: "x", why: "y" }] } }, cfg({ status_context: "hook/x" })).notices, [])
+  // the hook gave no answer: nothing is merged; everything else goes on
+  const broken = plan({ prs: [ok, pr(42, "pipeline/3-z", "h42")], round: { error: "the round_before hook failed (exit 2)" } })
+  assert.deepEqual([broken.merge, broken.dispatchReview.map((r) => r.pr)], [[], [42]])
+  assert.ok(noted(broken, /PR #40 is approved but not merged yet: the round_before hook gave no answer, so nothing is merged this round \(the round_before hook failed \(exit 2\)\)/))
+})
+
+test("hooks.round_before: an owner's choice read elsewhere counts like a comment, and no more than one", () => {
+  const three = reviewed(41, "pipeline/1-x", "h1", "approve", 3)
+  const item = (o = {}) => releaseItem(900, three, "level3", o)
+  const round = (a) => ({ hold: [], fail: [], answers: [{ item: 900, key: "A", by: "ann", at: ago(5), text: "", ...a }] })
+  const p = plan({ prs: [three], items: [item()], round: round() })
+  assert.deepEqual(p.applyAnswers.map((a) => [a.item, a.key, a.by, a.effect]), [[900, "A", "ann", "merge"]])
+  assert.deepEqual(p.merge.map((x) => x.pr), [41])
+  // not an owner; an option that does not exist; an option that needs a sentence and has none
+  assert.deepEqual(plan({ prs: [three], items: [item()], round: round({ by: "mallory" }) }).applyAnswers, [])
+  assert.deepEqual(plan({ prs: [three], items: [item()], round: round({ key: "Z" }) }).applyAnswers, [])
+  assert.deepEqual(plan({ prs: [three], items: [item()], round: round({ key: "B" }) }).applyAnswers, [])
+  assert.deepEqual(plan({ prs: [three], items: [item()], round: round({ key: "B", text: "keep the old default" }) }).applyAnswers.map((a) => [a.key, a.effect]), [["B", "rework"]])
+  // chosen before the question was written (the item is two hours old): about something else
+  assert.deepEqual(plan({ prs: [three], items: [item()], round: round({ at: ago(500) }) }).applyAnswers, [])
+  // an answer on the item itself comes first
+  assert.deepEqual(plan({ prs: [three], items: [item({ comments: [answer("C")] })], round: round() }).applyAnswers.map((a) => a.key), ["C"])
+})
+
 test("level 3, needs_human, a draft: a pr-release item, once, that never defaults", () => {
   const p = plan({
     prs: [

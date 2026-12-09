@@ -553,12 +553,14 @@ review:
 A hook is a command of your repository that the pipeline runs at a fixed moment. It gets a
 JSON document on stdin and prints a JSON object as its answer (the last line of stdout that
 is one). A hook can make the pipeline slower or stricter, never looser: none of them can
-approve, lower a level or answer for a person.
+approve or lower a level, and none can answer for a person (one may pass on a choice an
+owner made elsewhere, and that is held to everything a comment by that owner is held to).
 
 A hook's command is written like a reviewer's command: a program and its arguments, no
 shell. A relative path is a file of your repository **as it is on the base branch**, so a
-pull request cannot change the hook that judges it. It runs in the agent's job: no key of
-the bot, no model credential, the same environment as a `stack.check` line.
+pull request cannot change the hook that judges it. A hook never runs where the bot's key
+is: the first two below run in an agent's job (no model credential either, the same
+environment as a `stack.check` line), the hooks of a round in jobs of their own.
 
 ```yaml
 hooks:
@@ -596,6 +598,76 @@ keys to the same file of translations, or lines to the same changelog.
 - Otherwise the agent takes over from what the hook left: the files it could not resolve,
   or the rest of the rework. A hook that fails changes nothing: the agent resolves the
   conflict as it does without one.
+
+### Hooks of a round
+
+Two hooks run next to the dispatcher rather than next to an agent. The dispatcher's job
+holds the App's key, and for that reason runs no code of your repository; so these two run
+in **jobs of their own, without that key**, and what they say reaches the dispatcher as
+data that it checks field by field. They are off until you ask for them in
+`.github/workflows/pipeline-tick.yml`:
+
+```yaml
+    with:
+      round_hooks: true
+    secrets:
+      PIPELINE_APP_KEY: ${{ secrets.PIPELINE_APP_KEY }}
+      PIPELINE_HOOK_SECRET: ${{ secrets.PIPELINE_HOOK_SECRET }}   # optional
+```
+
+and name them in the config (the file on the default branch is the one that runs):
+
+```yaml
+hooks:
+  round_before: .coteam/hooks/round-before
+  round_after: .coteam/hooks/round-after
+```
+
+`round_hooks: true` adds one short job to every round (and a second one to rounds that did
+something), which on a private repository is billed like any job. A hook runs in a checkout
+of the default branch and gets two things besides an ordinary environment:
+`$PIPELINE_HOOK_SECRET`, if you pass that secret (a credential of your own, for the board
+or chat the hook talks to), and `$GH_TOKEN`, the job's own token, which can read this
+repository's contents and, on a public repository, its issues and pull requests.
+
+**`round_before`** runs before the dispatcher looks at the repository.
+
+- stdin: `{ "hook": "round_before", "repo": "owner/name" }`
+- stdout, every key optional:
+
+  ```json
+  { "hold":    [{ "pr": 7, "why": "deploy freeze until Monday" }],
+    "fail":    [{ "pr": 8, "sha": "<the full head commit>", "name": "canary", "why": "error rate up after the preview deploy" }],
+    "answers": [{ "item": 31, "key": "B", "by": "ann", "at": "2026-12-09T10:00:00Z", "text": "keep the old default" }] }
+  ```
+
+- `hold`: the pull request is not merged, and not brought up to date, in this round,
+  whatever else is true of it; the board says why. It holds for as long as the hook says so.
+- `fail`: something outside GitHub failed for that very commit. The dispatcher records it
+  as a failed commit status `hook/<name>` with your `why` as its description, and from then
+  on it is a failed check like any other: the pull request goes back to the executor, which
+  reads the description. An entry for a commit that is no longer the head is ignored. A
+  system that can write commit statuses itself needs no hook for this.
+- `answers`: an owner's choice on a decision item, made somewhere else (a tick box on a
+  board of your own, a button in a chat). It counts like a comment on the item and no more:
+  `by` must be an owner, `key` an option of that item, an option that needs a sentence needs
+  `text`, and `at` (when the person chose) must be later than the question, so that a choice
+  made about an earlier commit is not applied to a new one. A comment on the item itself
+  comes first.
+- A hook that exits non-zero, prints no JSON or runs longer than 5 minutes, and a job that
+  hands nothing over: **nothing is merged in that round**. Everything else goes on.
+
+**`round_after`** runs after a round that did something.
+
+- stdin: `{ "hook": "round_after", "repo": "owner/name", "round": { "mode": "on", "done":
+  ["merge PR #40", ...], "failed": [...], "planned": { "merge": [{ "pr": 40, "issue": 12 }],
+  "answers": [{ "item": 31, "key": "B", "by": "ann", "how": "answer", "effect": "rework", "pr": 8 }],
+  "items_opened": [...], "items_closed": [...], "waiting": [...], "fix": [...], "rework": [...],
+  "review": [...] } } }`. `planned` is what the round set out to do; `done` and `failed`
+  say, in the words of the log, what came of it.
+- Its output is ignored, and a hook that fails is a line in the log: the round it is told
+  about is over. Use it to bring a board of your own up to date or to send a message when
+  an answer was applied.
 
 **Before the commit** needs no hook: a `stack.check` command may rewrite files (a
 formatter), and what it leaves is what is committed. Each `stack.setup` and `stack.check`
@@ -800,6 +872,7 @@ still runs each of them as one job. See "Known gaps" below for what that means.)
 | What | Where it runs | What it holds |
 |---|---|---|
 | Dispatcher (`pipeline-tick`) | A GitHub-hosted runner in your repository's Actions | The App key. No model key. Never runs the agent and never checks out a pull request's code. |
+| Hooks of a round (`pipeline-tick-before`, `-after`; only with `round_hooks: true`) | GitHub-hosted runners, jobs of their own | No App key, no model key. Your hook's code from the default branch, the job's read-only token and, if you pass it, `PIPELINE_HOOK_SECRET`. |
 | Executor and reviewer, job 1: `prepare` | Its own runner | The App key. No model key. Reads the issue and the pull request, decides whether the run may start, writes the work order (the prompt, the commits to start from). Runs the engine and git; nothing from your repository is executed. |
 | Executor and reviewer, job 2: the agent | Its own runner: GitHub's, or one of yours (`PIPELINE_AGENT_RUNS_ON`) | The model credential of the CLI the role runs (the Anthropic key or subscription token, the OpenAI key, or the login of your machine's CLI), and the workflow's built-in token limited to reading this repository's contents (that is how it fetches the code). **No App key**: this job has nothing it could push, comment or merge with. Runs `stack.setup`, the agent, `stack.check` and `stack.preview`. |
 | Executor and reviewer, job 3: `publish` | Its own runner | The App key. No model key. Takes what job 2 left, checks it, and writes to GitHub. Runs the engine and git; never the agent, never your code. |

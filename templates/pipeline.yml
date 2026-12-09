@@ -94,6 +94,11 @@ stack:
 #   review_extra: .coteam/hooks/review-extra
 #   # A pull request conflicts with the base branch: try this before an agent is asked.
 #   resolve_conflict: .coteam/hooks/resolve-conflict
+#   # Before every round: may hold pull requests back, report a failure from outside GitHub,
+#   # or pass on an owner's choice made elsewhere. Needs `round_hooks: true` in pipeline-tick.yml.
+#   round_before: .coteam/hooks/round-before
+#   # After a round that did something: is told what it did (a board of your own, a message).
+#   round_after: .coteam/hooks/round-after
 
 # Risk by path. A pull request's level is the highest level of any file it touches, or the
 # level the reviewer gives it, whichever is higher. Patterns are globs (`*` within a

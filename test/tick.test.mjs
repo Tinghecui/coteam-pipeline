@@ -730,3 +730,40 @@ test("execute: a follow-up issue is opened after the merge, and not when the mer
   const out = await execute({ merge: [entry] }, bad.io)
   assert.deepEqual([out.failures.length, short(bad.calls)], [1, ["PUT pulls/40/merge"]])
 })
+
+test("the hooks of a round: what round_before said is read from the environment as data, and round_after is left a summary", async () => {
+  const w = (sha = "h40") => ({ issues: [issue(2)], prs: [pull(40, "pipeline/2-ok", sha)], comments: { 40: [review(sha, "approve", 0)] }, status: { [sha]: ownStatus("success") } })
+  const merges = (f) => short(f.calls).filter((c) => c.startsWith("PUT"))
+  // no hooks: the PR merges, nothing is written anywhere
+  const plain = fakeIo(w())
+  await run({ dry: false }, plain.io)
+  assert.deepEqual(merges(plain), ["PUT pulls/40/merge"])
+  // held by the hook: no merge
+  const held = fakeIo(w(), { env: { PIPELINE_ROUND_HOOKS: "true", PIPELINE_ROUND: '{"ok":true,"hold":[{"pr":40,"why":"deploy freeze"}]}' } })
+  const res = await run({ dry: false }, held.io)
+  assert.deepEqual(merges(held), [])
+  assert.ok(res.notes.some((n) => /held by the round_before hook: deploy freeze/.test(n)))
+  // the hooks' job ran and handed nothing over (it broke, or its output was withheld): no merge
+  const lost = fakeIo(w(), { env: { PIPELINE_ROUND_HOOKS: "true", PIPELINE_ROUND: "" } })
+  await run({ dry: false }, lost.io)
+  assert.deepEqual(merges(lost), [])
+  // an outside failure for the head: written as a status of its own, and no merge on top of it
+  const failed = fakeIo(w("abc1234"), { env: { PIPELINE_ROUND_HOOKS: "true", PIPELINE_ROUND: '{"ok":true,"fail":[{"pr":40,"sha":"abc1234","name":"canary","why":"errors up"}]}' } })
+  await run({ dry: false }, failed.io)
+  const st = failed.calls.find((c) => c.method === "POST" && c.path === "statuses/abc1234")
+  assert.deepEqual([st?.body.state, st?.body.context, st?.body.description], ["failure", "hook/canary", "errors up"])
+  assert.deepEqual(merges(failed), [])
+
+  // round_after: a summary only when the hook is configured, a place is given and something was done
+  const files = {}
+  const fs = { write: (path, text) => (files[path] = text) }
+  const quiet = fakeIo(w(), { env: { PIPELINE_ROUND_OUT: "/tmp/s.json" } })
+  quiet.io.fs = fs
+  await run({ dry: false }, quiet.io)
+  assert.deepEqual(files, {})
+  const told = fakeIo(w(), { config: cfg({ hooks: { round_after: "bin/after" } }), env: { PIPELINE_ROUND_OUT: "/tmp/s.json" } })
+  told.io.fs = fs
+  await run({ dry: false }, told.io)
+  const summary = JSON.parse(files["/tmp/s.json"])
+  assert.deepEqual([summary.mode, summary.planned.merge.map((m) => m.pr), summary.done.length > 0], ["on", [40], true])
+})

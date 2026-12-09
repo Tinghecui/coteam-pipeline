@@ -12,6 +12,7 @@ import { hasWorkLabel, shadowPrefix, workLabels } from "../core/config.mjs"
 import { renderBoard, sameBoard } from "../core/board.mjs"
 import { ciRuns } from "../core/decide.mjs"
 import { findMarks, issueOfBranch, latestReview, markAuthors as authorsOf, parseMark, trustedComments } from "../core/marks.mjs"
+import { parseRound, roundSummary } from "../core/hooks.mjs"
 import { parseItem } from "../core/items.mjs"
 import { GHOST_RUN_MS, FIX_WORKFLOW, REVIEW_WORKFLOW, emptyPlan, planTick } from "../core/plan.mjs"
 import { parseSpec } from "../core/spec.mjs"
@@ -348,7 +349,9 @@ export async function gather(io) {
 
   const fromEnv = String(io.env?.PIPELINE_HAS_CHECKS || "").toLowerCase()
   const repoHasChecks = ["true", "1", "yes"].includes(fromEnv) ? true : ["false", "0", "no"].includes(fromEnv) ? false : null
-  return { state: { issues, prs, otherPrs, shadowPrs, closedPrs, items, pausedIssues, ledger, runs, maintainers, markAuthors, repoHasChecks, refsDone, release, previews }, problems, board }
+  // What the round_before hook said, handed over by its job as data (never run here).
+  const round = parseRound(io.env?.PIPELINE_ROUND, { expected: /^true$/i.test(String(io.env?.PIPELINE_ROUND_HOOKS || "")) })
+  return { state: { issues, prs, otherPrs, shadowPrs, closedPrs, items, pausedIssues, ledger, runs, maintainers, markAuthors, repoHasChecks, refsDone, release, previews, round }, problems, board }
 }
 
 // ---------- execute ----------
@@ -547,6 +550,16 @@ export async function run(opts, io) {
   for (const line of notes) io.log(TEXT.note(line))
   const { done, failures, skipped } = await execute(plan, io)
   io.log(TEXT.result(done.length, failures.length))
+  // hooks.round_after: what this round did, for the job that runs the hook (no key there).
+  // Written only when there is something to tell, so that a quiet round starts no job.
+  const tell = String(io.env?.PIPELINE_ROUND_OUT || "")
+  if (tell && config.hooks?.round_after && (done.length || failures.length)) {
+    try {
+      io.fs.write(tell, roundSummary(plan, { mode: config.mode, done, failures }))
+    } catch (e) {
+      io.log(TEXT.failed("write the summary for the round_after hook", firstLine(e)))
+    }
+  }
   const boardWritten = await writeBoard({ ...plan, notes }, board, io, { failures: failures.length })
   if (boardWritten !== "off") io.log(TEXT.board(boardWritten))
   return { ok: failures.length === 0, mode: config.mode, dry, counts, done, failures, skipped, notes, board: boardWritten }

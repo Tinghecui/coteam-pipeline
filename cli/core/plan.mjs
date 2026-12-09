@@ -325,6 +325,11 @@ export function planTick(state, config, now = new Date()) {
   // Open issues an open item is about, with the work label taken off (gathered by the tick).
   const pausedIssues = new Set((state.pausedIssues || []).map(Number))
   const prsByNo = new Map(prs.map((p) => [p.number, p]))
+  // What the round_before hook said, as the tick read it (core/hooks.mjs parseRound): null
+  // when no hooks run, { error } when the hook failed, or { hold, fail, answers }.
+  const round = state.round || null
+  const roundHolds = new Map((round?.hold || []).map((h) => [h.pr, h.why]))
+  const roundAnswers = new Map((round?.answers || []).map((a) => [a.item, a]))
   const issueOf = (pr) => issueOfBranch(pr.head?.ref, prefix)
   const rowOf = (pr) => rowOfBranch(pr.head?.ref, prefix)?.row || 0
 
@@ -500,6 +505,16 @@ export function planTick(state, config, now = new Date()) {
         return { nudge: !nudged.has(String(c.id)), key: a.key, comment: c.id }
       }
       return { ...a, by: login, comment: c.id }
+    }
+    // Nothing on the item itself: an owner's choice that the round_before hook read somewhere
+    // else. It is held to what a comment is held to: an owner, an option of this item, and
+    // made after the question was (last) written.
+    const ext = roundAnswers.get(it.number)
+    if (ext && ext.at > (it.asked || it.created_at || "")) {
+      const opt = it.options.find((o) => o.key === ext.key)
+      if (!isOwner(ext.by)) note(TEXT.note.notOwner(it.number, ext.by))
+      else if (opt?.needsText && !ext.text) note(TEXT.note.needsText(it.number, ext.key))
+      else if (opt) return { key: ext.key, text: ext.text || "", by: ext.by, comment: null }
     }
     return null
   }
@@ -990,6 +1005,18 @@ export function planTick(state, config, now = new Date()) {
         by = "default"
         res = evalPr(pr, v)
       } else note(TEXT.record.default(it.number, it.recommend))
+    }
+    // hooks.round_before: an outside failure for this very commit becomes a failed status of
+    // its own (from the next round on it is a failed check like any other); a hold, a failure
+    // written just now, or a hook that did not answer keep the PR from merging this round.
+    const outside = (round?.fail || []).filter((f) => f.pr === n && f.sha === head && `hook/${f.name}` !== context)
+    const fresh = outside.filter((f) => !(pr.statuses || []).some((s) => s.context === `hook/${f.name}` && (s.state === "failure" || s.state === "error")))
+    for (const f of fresh) plan.notices.push({ on: n, kind: "hookFail", name: f.name, actions: [{ do: "status", sha: head, state: "failure", context: `hook/${f.name}`, description: f.why.slice(0, 140) }] })
+    if (res.merge || res.update) {
+      const why = round?.error ? TEXT.hold.error(round.error) : outside.length ? TEXT.hold.failed(outside[0].name, outside[0].why) : roundHolds.has(n) ? TEXT.hold.held(roundHolds.get(n)) : ""
+      if (why) {
+        res = { ...res, merge: null, update: null, show: { state: "checks", text: B.notMerged(why) }, notes: [...res.notes, TEXT.note.notMerged(n, why)] }
+      }
     }
     for (const line of res.notes) note(line)
     if (v) it = null

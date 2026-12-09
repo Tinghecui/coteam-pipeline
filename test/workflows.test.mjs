@@ -56,7 +56,7 @@ test("runScripts finds one-line and block scripts", () => {
 })
 
 test("the files the task names are all there, and nothing else is in the workflow directories", () => {
-  assert.deepEqual(readdirSync(join(ROOT, ".github/workflows")).sort(), ["answer.yml", "fix.yml", "review.yml", "tick.yml"])
+  assert.deepEqual(readdirSync(join(ROOT, ".github/workflows")).sort(), ["answer.yml", "ci.yml", "fix.yml", "review.yml", "tick.yml"])
   assert.deepEqual(readdirSync(join(ROOT, "templates/workflows")).sort(), ["pipeline-answer.yml", "pipeline-fix.yml", "pipeline-review.yml", "pipeline-tick.yml"])
 })
 

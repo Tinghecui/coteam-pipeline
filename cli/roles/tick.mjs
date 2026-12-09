@@ -8,6 +8,7 @@
 // `--dry` prints the plan as JSON and changes nothing. In mode "record" everything is done
 // except merging and applying defaults. One action that fails does not stop the others: the
 // role goes on, lists what failed and returns ok = false.
+import { hasWorkLabel, workLabels } from "../core/config.mjs"
 import { renderBoard, sameBoard } from "../core/board.mjs"
 import { ciRuns } from "../core/decide.mjs"
 import { findMarks, issueOfBranch, latestReview, markAuthors as authorsOf, parseMark, trustedComments } from "../core/marks.mjs"
@@ -103,7 +104,10 @@ export async function gather(io) {
 
   // ---- work issues ----
   const issues = []
-  for (const i of (await gh.list(`issues?state=open&labels=${label(L.work)}&per_page=100`)).filter((x) => !x.pull_request)) {
+  // One list per work label (GitHub's `labels=a,b` means both), an issue carrying two counted once.
+  const labelled = new Map()
+  for (const l of workLabels(config)) for (const i of await gh.list(`issues?state=open&labels=${label(l)}&per_page=100`)) if (!i.pull_request) labelled.set(i.number, i)
+  for (const i of labelled.values()) {
     const issue = { number: i.number, title: i.title || "", body: i.body || "", labels: names(i.labels), state_reason: i.state_reason || null, created_at: i.created_at, comments: await comments(i.number) }
     // issues.on_merge "verify": finished before, the label not on. Did a person take it off?
     if (config.issues?.on_merge === "verify" && !issue.labels.includes(L.verify) && findMarks("finished", trustedComments(issue.comments, markAuthors)).some((k) => k.verify === true)) {
@@ -246,7 +250,7 @@ export async function gather(io) {
     if (!n || issues.some((i) => i.number === n) || pausedIssues.includes(n)) continue
     try {
       const i = await gh.get(`issues/${n}`)
-      if (i && !i.pull_request && i.state === "open" && !names(i.labels).includes(L.work)) pausedIssues.push(n)
+      if (i && !i.pull_request && i.state === "open" && !hasWorkLabel(names(i.labels), config)) pausedIssues.push(n)
     } catch (e) {
       pausedIssues.push(n)
       problems.push(TEXT.noIssue(n, firstLine(e)))

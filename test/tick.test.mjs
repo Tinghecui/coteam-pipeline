@@ -55,6 +55,7 @@ function fakeIo(world, { config = cfg(), fail = () => false, env = {}, botLogin 
     if (path.startsWith("issues?state=open&labels=pipeline%3Aboard")) return w.boards || []
     if (path.startsWith("issues?state=closed&labels=pipeline%3Adecide")) return w.closedItems
     if (path.startsWith("issues?state=open&labels=pipeline&")) return w.issues
+    if ((m = /^issues\?state=open&labels=([^&%]+)&/.exec(path)) && w.also?.[m[1]]) return w.also[m[1]]
     if ((m = /^issues\/(\d+)\/comments/.exec(path))) return w.comments[m[1]] || []
     if ((m = /^issues\/(\d+)\/events/.exec(path))) return w.events[m[1]] || []
     if ((m = /^issues\/(\d+)$/.exec(path))) return [...w.issues, ...(w.others || [])].find((i) => i.number === Number(m[1])) || { number: Number(m[1]), state: "open" }
@@ -669,4 +670,16 @@ test("stack.preview: the round reads the folders on the screenshots branch and p
   const { state: s2, problems } = await gather(broken.io)
   assert.equal(s2.previews, null)
   assert.ok(problems.some((p) => /the screenshots branch pipeline\/previews could not be read/.test(p)))
+})
+
+test("gather: labels.work_also is read label by label, an issue with two of them once", async () => {
+  const w = world()
+  const first = w.issues[0]
+  w.also = { ready: [{ ...first, labels: [label("pipeline"), label("ready")] }, { number: 91, title: "Extra", body: "x", labels: [label("ready")], created_at: ago(50) }] }
+  const { io, reads } = fakeIo(w, { config: cfg({ labels: { ...cfg().labels, work_also: ["ready"] } }) })
+  const { state } = await gather(io)
+  const numbers = state.issues.map((i) => i.number)
+  assert.equal(numbers.filter((n) => n === first.number).length, 1)
+  assert.ok(numbers.includes(91))
+  assert.ok(reads.some((p) => p.startsWith("issues?state=open&labels=ready&")))
 })

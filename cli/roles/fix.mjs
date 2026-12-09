@@ -20,6 +20,7 @@
 //   - refused before starting  -> a `skip` mark on the issue (or on the PR in rework mode)
 //   - started                  -> a ledger line with the outcome, the claim released, and a
 //                                 `result` mark on the issue (plus a `rework` mark on the PR)
+import { hasWorkLabel } from "../core/config.mjs"
 import { actionsRef, logTail } from "../core/ci-log.mjs"
 import { ciRuns, isBaseCheck } from "../core/decide.mjs"
 import { cleanResult, orderId } from "../core/handoff.mjs"
@@ -156,7 +157,7 @@ function precheck(c) {
   const issue = gh.get(`issues/${n}`)
   if (issue.pull_request) return skip("not_issue", TEXT.notIssue(n))
   if (issue.state !== "open") return skip("closed", TEXT.closed(n))
-  if (!labelsOf(issue).includes(config.labels.work)) return skip("no_label", TEXT.noLabel(n, config.labels.work))
+  if (!hasWorkLabel(labelsOf(issue), config)) return skip("no_label", TEXT.noLabel(n, config.labels.work))
   const comments = commentsOf(c, n)
   const spec = parseSpec(issue.body)
   let row = null

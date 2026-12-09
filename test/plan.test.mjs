@@ -903,6 +903,10 @@ test("stuck item: A lets the executor try again with fresh counts (and the owner
   const drop = plan({ issues: [issue(1)], ledger: five, items: [itemIssue(900, built, { comments: [answer("B")] })] })
   assert.deepEqual(does(drop.applyAnswers[0]), ["label", "comment", "closeIssue", "comment"])
   assert.deepEqual(drop.applyAnswers[0].actions[0], { do: "label", on: 1, remove: "pipeline" })
+  // labels.work_also: every work label the issue carries comes off, and only those
+  const also = cfg({ labels: { ...DEFAULTS.labels, work_also: ["ready", "go"] } })
+  const dropAlso = plan({ issues: [issue(1, { labels: ["ready", "pipeline", "bug"] })], ledger: five, items: [itemIssue(900, built, { comments: [answer("B")] })] }, also)
+  assert.deepEqual(dropAlso.applyAnswers[0].actions.filter((x) => x.do === "label"), [{ do: "label", on: 1, remove: "pipeline" }, { do: "label", on: 1, remove: "ready" }])
   assert.deepEqual([fixes(drop), opened(drop)], [[], []])
 })
 
@@ -1553,4 +1557,10 @@ test("stack.preview: the screenshots of PRs closed more than 7 days ago are prun
   assert.deepEqual(plan({ previews: { branch: "pipeline/previews", folders: [] } }).prune, [])
   assert.deepEqual(plan({ previews: null }).prune, [])
   assert.deepEqual(plan({}).prune, [])
+})
+
+test("labels.work_also: an issue carrying one of them is work like any other", () => {
+  const also = cfg({ labels: { ...DEFAULTS.labels, work_also: ["ready"] } })
+  assert.deepEqual(fixes(plan({ issues: [issue(1, { labels: ["ready"] }), issue(2, { labels: ["bug"] })] }, also)), [[1, 0]])
+  assert.deepEqual(fixes(plan({ issues: [issue(1, { labels: ["ready"] })] })), [])
 })

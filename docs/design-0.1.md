@@ -62,6 +62,7 @@ limits:
   reviewer_minutes: 20
 labels:
   work: pipeline             # put on an issue = hand it to the pipeline
+  # work_also: [ready]       # more labels that mean the same
   decide: "pipeline:decide"  # decision items
   approved: "pipeline:approved"   # owner puts it on a level-3 PR to release it
   redo: "pipeline:redo"

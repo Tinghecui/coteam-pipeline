@@ -72,6 +72,8 @@ export const DEFAULTS = deepFreeze({
   },
   labels: {
     work: "pipeline",
+    // More labels that hand an issue to the pipeline exactly as labels.work does.
+    work_also: [],
     decide: "pipeline:decide",
     approved: "pipeline:approved",
     redo: "pipeline:redo",
@@ -133,6 +135,10 @@ const riskList = (v) => {
 }
 
 // The agent CLIs the engine has an adapter for (cli/io/agents.mjs).
+// Every label that hands an issue to the pipeline: labels.work first, then labels.work_also.
+export const workLabels = (config) => [...new Set([config?.labels?.work, ...(config?.labels?.work_also || [])].filter(Boolean))]
+export const hasWorkLabel = (names, config) => workLabels(config).some((l) => (names || []).includes(l))
+
 export const AGENT_CLIS = ["claude", "codex"]
 
 const SCHEMA = {
@@ -172,7 +178,7 @@ const SCHEMA = {
     executor_minutes: int(1),
     reviewer_minutes: int(1),
   },
-  labels: { work: str, decide: str, approved: str, redo: str, followup: str, level_prefix: str, board: str, verify: str, released: str, release_minor: str, release_major: str },
+  labels: { work: str, work_also: list, decide: str, approved: str, redo: str, followup: str, level_prefix: str, board: str, verify: str, released: str, release_minor: str, release_major: str },
   status_context: str,
   branch_prefix: (v) => (typeof v === "string" && /^[A-Za-z0-9][A-Za-z0-9._/-]*$/.test(v) ? "" : "must be a branch name prefix such as pipeline/"),
   board: yesNo,
@@ -246,6 +252,9 @@ function crossChecks(c, problems) {
       if (seen.has(labels[k])) problems.push(`labels.${k}: "${labels[k]}" is already used by labels.${seen.get(labels[k])}`)
       else seen.set(labels[k], k)
     }
+    // A second work label that is also, say, the label of decision items would hand those to the executor.
+    for (const l of Array.isArray(labels.work_also) ? labels.work_also : [])
+      if (filled(l) && seen.has(l) && seen.get(l) !== "work") problems.push(`labels.work_also: "${l}" is already used by labels.${seen.get(l)}`)
   }
 }
 

@@ -269,6 +269,7 @@ const stripMarks = (s) => String(s || "").replace(/<!--[\s\S]*?-->/g, "").trim()
 function collectFeedback(c, pre, mergedBase) {
   const { gh, config } = c
   const parts = []
+  let clean = false
   const review = latestReview(pre.reviews)
   if (review?.sha === c.sha) parts.push(`${TEXT.fb.review(review.verdict)}\n\n${stripMarks(pre.reviews.find((x) => x.id === review.id)?.body)}`)
   else parts.push(TEXT.fb.noReview(review?.sha || ""))
@@ -283,9 +284,15 @@ function collectFeedback(c, pre, mergedBase) {
       ...statuses.slice(0, 6).map((s) => `${TEXT.fb.check(s.context, s.state)}\n\n${[s.description, s.target_url, logs(s.target_url)].filter(Boolean).join("\n\n")}`),
     ]
     parts.push(lines.length ? `${TEXT.fb.checks}\n\n${lines.join("\n\n")}` : TEXT.fb.noFailed)
+    clean = !lines.length
   } catch {
     parts.push(TEXT.fb.unreadable)
   }
+  // The conflict is all that is wrong with this head: it was reviewed and not rejected, no
+  // check failed, and no owner asked for a change since. Then hooks.resolve_conflict may do
+  // the whole rework (the agent part), and no agent runs.
+  const asked = findMarks("decision", pre.prComments).some((d) => d.action === "rework" && (!review || isAfter(d, review)))
+  c.conflictOnly = Boolean(c.conflict) && review?.sha === c.sha && review.verdict !== "reject" && clean && !asked
   if (mergedBase) parts.push(TEXT.fb.merged(config.base))
   if (c.conflict) parts.unshift(TEXT.fb.conflict(config.base, c.conflict.files))
   return parts.join("\n\n")
@@ -468,6 +475,7 @@ function plan(c, pre, order) {
     baseSha,
     shape,
     conflict: c.conflict,
+    ...(c.conflictOnly ? { conflictOnly: true } : {}),
     prompt,
     pull: pr ? { title: String(pr.title || ""), body: String(pr.body || ""), draft: Boolean(pr.draft) } : null,
     spec: row ? { rows: spec.rows.length, summary: spec.summary } : null,
@@ -568,20 +576,43 @@ export async function agent(order, io, { bundle }) {
       if (r.rc !== 0) return failed(TEXT.setupFailed(line), tail(r))
     }
 
+    // hooks.resolve_conflict: the repository's own resolver looks at the conflicted files
+    // first (a file of translations both sides added keys to, say). A file it leaves without
+    // conflict markers is resolved. When that is all of them and the conflict is all that
+    // was wrong, the tree is handed over as it is and no agent runs; otherwise the agent
+    // goes on from what the resolver left. What is handed over is checked like an agent's.
+    const resolver = String(config.hooks?.resolve_conflict || "").trim()
+    let byHook = false
+    if (order.shape === "conflict" && resolver && io.hook) {
+      let h
+      try {
+        h = io.hook("resolve_conflict", resolver, { hook: "resolve_conflict", pr: order.pr, base_sha: order.baseSha, head_sha: order.sha, files: order.conflict.files }, { cwd: io.repoDir })
+      } catch (e) {
+        h = { error: `the resolve_conflict hook could not be started: ${String(e?.message || e).split("\n")[0]}` }
+      }
+      const left = order.conflict.files.filter((f) => io.fs.exists(`${io.repoDir}/${f}`) && /^(<{7}|>{7}|={7})( |$)/m.test(io.fs.read(`${io.repoDir}/${f}`)))
+      if (h.error) io.log(`${h.error}; the agent resolves the conflict`)
+      else io.log(`resolve_conflict: ${order.conflict.files.length - left.length} of ${order.conflict.files.length} file(s) resolved`)
+      byHook = !h.error && !left.length && order.conflictOnly === true
+    }
+
     const schema = io.fs.read(`${io.home}/prompts/executor.schema.json`)
     // The repository's git config as it is now; put back after the agent, whatever it did to it
     // (a rewritten remote or a credential helper would otherwise be used by our own git calls).
     const gitConfig = `${io.repoDir}/.git/config`
     const savedConfig = io.fs.exists(gitConfig) ? io.fs.read(gitConfig) : null
-    const res = await io.agent({ cli, tag: "executor", prompt: order.prompt, cwd: io.repoDir, model: config.models.executor, minutes: config.limits.executor_minutes, schema, tools: "all", maxTurns: MAX_TURNS })
-    if (savedConfig !== null) io.fs.write(gitConfig, savedConfig)
-    usage = res?.usage || null
-    if (usage?.unavailable) return { outcome: "unavailable" }
-    const out = res?.output
-    if (!out || typeof out !== "object") return failed(TEXT.noOutput(res?.rc ?? "?", res?.note || ""))
-    const bad = schemaProblems(out, JSON.parse(schema))
-    if (bad.length) return failed(TEXT.badOutput(bad))
-    if (String(out.cannot_fix?.reason || "").trim()) return { outcome: "cannot_fix", reason: String(out.cannot_fix.reason).trim() }
+    let out = null
+    if (!byHook) {
+      const res = await io.agent({ cli, tag: "executor", prompt: order.prompt, cwd: io.repoDir, model: config.models.executor, minutes: config.limits.executor_minutes, schema, tools: "all", maxTurns: MAX_TURNS })
+      if (savedConfig !== null) io.fs.write(gitConfig, savedConfig)
+      usage = res?.usage || null
+      if (usage?.unavailable) return { outcome: "unavailable" }
+      out = res?.output
+      if (!out || typeof out !== "object") return failed(TEXT.noOutput(res?.rc ?? "?", res?.note || ""))
+      const bad = schemaProblems(out, JSON.parse(schema))
+      if (bad.length) return failed(TEXT.badOutput(bad))
+      if (String(out.cannot_fix?.reason || "").trim()) return { outcome: "cannot_fix", reason: String(out.cannot_fix.reason).trim() }
+    }
 
     // What is handed over is the tree, not a commit: whatever the agent committed, and whatever
     // it left uncommitted, is in the working tree, and the working tree is what gets staged.
@@ -613,7 +644,7 @@ export async function agent(order, io, { bundle }) {
     G(["update-ref", OUT_REF, carrier])
     G(["bundle", "create", "-q", bundle, OUT_REF, `^${order.baseSha}`])
     const previews = shoot(tree)
-    return { outcome: "staged", output: out, ...(previews.length ? { previews } : {}) }
+    return { outcome: "staged", output: out, ...(byHook ? { resolved: "hook" } : {}), ...(previews.length ? { previews } : {}) }
   }
 
   // Screenshots (stack.preview) of a change that touches stack.ui_paths, taken once the tree
@@ -712,9 +743,9 @@ function land(c, order, out, bundle, dir) {
   const mayClose = !row && !verify
   const own = (text) => (mayClose ? text : noClosing(text, n))
   const title = pull ? pull.title : own(titleOf(out, n))
-  const subject = pull ? TEXT.reworkTitle(order.attempt, textOnly) : title
+  const subject = !out ? TEXT.mergeTitle(base, branch) : pull ? TEXT.reworkTitle(order.attempt, textOnly) : title
   const ref = row ? CORE.pr.partOf(n, row, order.spec.rows) : verify ? CORE.pr.refs(n) : CORE.pr.fixes(n)
-  const message = [subject, "", pull ? `${ref} (PR #${c.prNo})` : ref, "", own(stripMarks(out.summary)), "", TEXT.commitNote, ""].join("\n")
+  const message = [subject, "", pull ? `${ref} (PR #${c.prNo})` : ref, "", out ? own(stripMarks(out.summary)) : TEXT.resolvedSummary(base, order.conflict.files), "", TEXT.commitNote, ""].join("\n")
   // A resolved conflict is one commit with two parents (the PR head and the base), so the
   // pull request contains the base and GitHub sees no conflict any more.
   const parents = order.shape === "conflict" ? [order.sha, baseSha] : [start]
@@ -734,7 +765,7 @@ function land(c, order, out, bundle, dir) {
   }
   const level = pathLevel(config.risk, withPatches(config.risk, files, diffOf))
   const draft = pull ? pull.draft : level === 3
-  const body = own(prBody(out, {
+  const body = !out ? "" : own(prBody(out, {
     verify,
     issue: n,
     row,
@@ -767,6 +798,15 @@ function land(c, order, out, bundle, dir) {
     }
   }
 
+  if (pull && !out) {
+    // Resolved by the repository's own resolver: the description stands, the comment says what happened.
+    try {
+      comment(gh, c.prNo, `${mark("rework", { attempt: order.attempt, sha: c.sha, head, run: c.run, done: true, hook: true })}\n${TEXT.resolved(base, order.conflict.files)}`)
+    } catch (e) {
+      io.log(`the rework comment was not posted: ${e.message}`)
+    }
+    return { outcome: "rework", pr: c.prNo, ...done }
+  }
   if (pull) {
     try {
       gh.patch(`pulls/${c.prNo}`, { body: body + shots(c.prNo) })
@@ -824,11 +864,17 @@ function judge(c, order, result, bundle) {
   if (r.outcome === "skipped") return order.pull && r.why === "head_moved" ? headMoved(c) : failed(TEXT.noResult)
   if (r.outcome !== "staged") return { outcome: r.outcome, reason: r.reason || TEXT.noReason, detail: r.detail }
 
-  const out = r.output
-  if (!out) return failed(TEXT.noOutput("?", ""))
-  const bad = schemaProblems(out, JSON.parse(io.fs.read(`${io.home}/prompts/executor.schema.json`)))
-  if (bad.length) return failed(TEXT.badOutput(bad))
-  if (String(out.cannot_fix?.reason || "").trim()) return { outcome: "cannot_fix", reason: String(out.cannot_fix.reason).trim() }
+  // No agent's word, a tree alone: only for a conflict that hooks.resolve_conflict resolved,
+  // and only where `prepare` said the conflict was all there was to do.
+  const byHook = r.resolved === "hook" && order.shape === "conflict" && order.conflictOnly === true && Boolean(String(c.config.hooks?.resolve_conflict || "").trim())
+  const out = byHook ? null : r.output
+  if (!out && !byHook) return failed(TEXT.noOutput("?", ""))
+  if (out) {
+    const bad = schemaProblems(out, JSON.parse(io.fs.read(`${io.home}/prompts/executor.schema.json`)))
+    if (bad.length) return failed(TEXT.badOutput(bad))
+    if (String(out.cannot_fix?.reason || "").trim()) return { outcome: "cannot_fix", reason: String(out.cannot_fix.reason).trim() }
+  }
+  c.byHook = byHook
   if (!bundle || !io.fs.exists(bundle)) return failed(TEXT.noBundle)
   const dir = io.fs.mkdtemp("pipeline-publish-")
   try {
@@ -895,6 +941,8 @@ function finish(c, order, res) {
     pr: res.pr || c.prNo || null,
     run: c.run,
     outcome,
+    // hooks.resolve_conflict did the work: no agent ran, and it is not one of the issue's attempts.
+    ...(c.byHook && outcome === "rework" ? { by: "hook" } : {}),
     turns: usage.turns || 0,
     usd: usage.usd || 0,
     model: usage.models?.[0] || c.config.models.executor || "",

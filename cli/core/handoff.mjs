@@ -77,6 +77,7 @@ export function cleanResult(raw) {
     reason: text(r.reason, 6000),
     detail: text(r.detail, 4000),
     error: text(r.error, 400),
+    resolved: text(r.resolved, 20),
     rc: Number.isInteger(r.rc) ? r.rc : null,
     output: r.output && typeof r.output === "object" && !Array.isArray(r.output) ? r.output : null,
     usage: cleanUsage(r.usage),

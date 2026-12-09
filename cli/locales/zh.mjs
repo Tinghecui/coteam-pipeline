@@ -778,6 +778,8 @@ export const FIX_TEXT = {
   output: "输出（末尾）：",
   run: (url) => `运行记录：${url}`,
   reworked: (attempt, max, summary) => `管线的执行员返工了这个 PR（第 ${attempt} 次，最多 ${max} 次）：${summary}`,
+  resolved: (base, files) => `这个 PR 和 \`${base}\` 冲突了。仓库自己的解决器（hooks.resolve_conflict）在 ${files.map((f) => `\`${f}\``).join("、")} 里解决了冲突，没有动用智能体。新的提交会重新审查。`,
+  resolvedSummary: (base, files) => `和 ${base} 的冲突由仓库的解决器解决：${files.join("、")}`,
   reworkedNote: "说明是按整个 PR 重写的。",
   previousBody: "上一版的说明",
   reworkFailed: (attempt, max, reason) => `第 ${attempt} 次返工（最多 ${max} 次）什么都没推，这次算次数：${reason}`,

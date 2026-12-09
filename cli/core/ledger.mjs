@@ -44,6 +44,7 @@ export function countedRuns(entries, { issue, row = null, since = "" }) {
     (e) =>
       e.role === "executor" &&
       !NOT_AN_ATTEMPT.includes(e.outcome) &&
+      e.by !== "hook" &&
       Number(e.issue) === Number(issue) &&
       (row === null || row === undefined || Number(e.row || 0) === Number(row)) &&
       !(Number.isFinite(after) && Date.parse(e.at) <= after),

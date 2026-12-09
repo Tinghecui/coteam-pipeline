@@ -14,7 +14,15 @@
 //                  A higher level is taken (a lower one is not); problems turn an approval
 //                  into a rejection, sent back to the executor like the reviewer's own.
 //                  A hook that fails (exit code, no JSON, time) fails the review: it is tried again.
-export const HOOKS = ["review_extra"]
+//
+//   resolve_conflict  in the executor's job, when a pull request conflicts with the base and
+//                  before the agent is asked (cli/roles/fix.mjs).
+//                  stdin:  { hook, pr, base_sha, head_sha, files: [the conflicted paths] }
+//                  cwd:    the checkout with the merge stopped, conflict markers in the files
+//                  stdout: {} (the answer is the files: one left without markers is resolved)
+//                  All resolved and nothing else wrong with the head: no agent runs. A hook
+//                  that fails or leaves markers: the agent resolves, as without the hook.
+export const HOOKS = ["review_extra", "resolve_conflict"]
 export const HOOK_MS = 5 * 60000
 // The kind a hook's problem carries in the review comment and the mark.
 export const HOOK_KIND = "project"

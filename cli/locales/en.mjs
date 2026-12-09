@@ -826,6 +826,8 @@ export const FIX_TEXT = {
   output: "Output (end):",
   run: (url) => `Run: ${url}`,
   reworked: (attempt, max, summary) => `The pipeline executor reworked this pull request (attempt ${attempt} of at most ${max}): ${summary}`,
+  resolved: (base, files) => `This pull request conflicted with \`${base}\`. The repository's own resolver (hooks.resolve_conflict) resolved it in ${files.map((f) => `\`${f}\``).join(", ")}; no agent ran. The new head is reviewed again.`,
+  resolvedSummary: (base, files) => `Conflicts with ${base} resolved by the repository's resolver in: ${files.join(", ")}`,
   reworkedNote: "The description was rewritten for the whole pull request.",
   previousBody: "Previous description",
   reworkFailed: (attempt, max, reason) => `Rework attempt ${attempt} (of at most ${max}) pushed nothing, and it counts: ${reason}`,

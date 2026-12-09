@@ -132,6 +132,10 @@ ci:
   # back here (a mirror, say) is read only when that repository ("owner/name") is listed,
   # because whoever can set a commit status could otherwise point at any public log.
   log_repos: []
+  # A CI that fails now and then for no reason of the change: its failed jobs are run again
+  # this many times before the failure is sent back to the executor (0 = never). Only for
+  # checks that are GitHub Actions runs of this repository, and only when nothing else failed.
+  flaky_reruns: 0
 
 # How and when pull requests are merged (only in mode "on").
 merge:

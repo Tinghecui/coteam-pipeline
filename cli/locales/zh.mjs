@@ -457,6 +457,7 @@ export const PLAN_TEXT = {
     released: (tag) => `已随 ${tag} 发布。`,
     releaseTry: (tag) => `正在发 ${tag}，里面有这个 PR。`,
     issueReleased: (pr, tag) => `PR #${pr} 已随 ${tag} 发布。`,
+    rerun: (check, attempt, of) => `检查「${check}」失败了。先把失败的 job 重跑一遍（第 ${attempt} 次，最多 ${of} 次），再决定要不要打回给执行员。`,
     carried: (from, head, base) => `对 ${from} 的审查沿用到 ${head}：这个提交只是把 \`${base}\` 合进来，而 \`${base}\` 没动这个 PR 改的任何文件。`,
   },
   status: {
@@ -492,6 +493,7 @@ export const PLAN_TEXT = {
     updating: (behind, base) => `通过了；比 ${base} 落后 ${behind} 个提交：已更新到最新，CI 再绿就合并`,
     behindUnknown: "通过了；读不出它是不是落后于基础分支",
     updateFailed: (base) => `通过了，但没法更新到 ${base} 的最新；要有人来（点「Update branch」按钮），之后它自己接着走`,
+    rerun: (check, attempt, of) => `检查「${check}」失败了；正在重跑失败的 job（第 ${attempt} 次，最多 ${of} 次）`,
     carried: (from) => `沿用 ${from} 的审查（只是合进了基础分支）；在等 CI`,
     statusLag: "通过了；在等审查的状态跟上",
     item: (n, due) => `等负责人：待定卡 #${n}${due ? `；到 ${due} 按推荐的选项做` : ""}`,
@@ -684,6 +686,7 @@ export const TICK_TEXT = {
     merge: (e) => `合并 PR #${e.pr}（${e.by}）`,
     carry: (e) => `把 ${e.from.slice(0, 7)} 的审查沿用到 PR #${e.pr} 的 ${e.sha.slice(0, 7)}`,
     update: (e) => `把 PR #${e.pr} 更新到最新（落后 ${e.behind} 个提交）`,
+    rerunChecks: (e) => `重跑 PR #${e.pr} 上「${e.check}」失败的 job（第 ${e.attempt} 次，最多 ${e.of} 次）`,
     cancelRuns: (e) => `取消审查运行 ${e.run}（${e.minutes} 分钟还没结束）`,
     dispatchReview: (e) => `派审查员审 PR #${e.pr}（第 ${e.attempt} 次）`,
     dispatchRework: (e) => `派 PR #${e.pr} 的第 ${e.attempt} 次返工：${e.why}`,

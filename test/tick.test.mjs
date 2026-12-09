@@ -9,7 +9,7 @@ import { prReleaseItem, stuckItem } from "../cli/core/items.mjs"
 import { mark, parseMark } from "../cli/core/marks.mjs"
 import { cleanPreviews } from "../cli/core/previews.mjs"
 import { save } from "../cli/roles/preview-store.mjs"
-import { ORDER, execute, gather, run } from "../cli/roles/tick.mjs"
+import { actionsRun, ORDER, execute, gather, run } from "../cli/roles/tick.mjs"
 import { gitData, PNG } from "./fake-git-data.mjs"
 
 // ---------- a fake GitHub ----------
@@ -133,7 +133,7 @@ test("one round, end to end: reads the state, carries the plan out in a safe ord
   const res = await run({ dry: false }, io)
   assert.equal(res.ok, true, JSON.stringify(res.failures))
   assert.deepEqual(res.failures, [])
-  assert.deepEqual(res.counts, { markRows: 1, applyAnswers: 1, applyDefaults: 0, cancelRuns: 0, carry: 0, merge: 2, update: 0, closeItems: 0, refreshItems: 0, labels: 0, closeIssues: 1, release: 0, released: 0, openItems: 1, nudges: 0, notices: 0, prune: 0, interpret: 0, dispatchReview: 1, dispatchRework: 1, dispatchFix: 1 })
+  assert.deepEqual(res.counts, { markRows: 1, applyAnswers: 1, applyDefaults: 0, cancelRuns: 0, rerunChecks: 0, carry: 0, merge: 2, update: 0, closeItems: 0, refreshItems: 0, labels: 0, closeIssues: 1, release: 0, released: 0, openItems: 1, nudges: 0, notices: 0, prune: 0, interpret: 0, dispatchReview: 1, dispatchRework: 1, dispatchFix: 1 })
   assert.deepEqual(short(calls), [
     // bookkeeping first: the merged PR is recorded on its issue
     "POST issues/6/comments",
@@ -430,7 +430,7 @@ test("gather: what cannot be read. Runs unreadable = nothing dispatched; the cor
 })
 
 test("the lists are carried out in the documented order and every list has its wording", async () => {
-  assert.deepEqual(ORDER, ["markRows", "applyAnswers", "applyDefaults", "carry", "merge", "update", "closeItems", "refreshItems", "labels", "closeIssues", "release", "released", "openItems", "nudges", "notices", "prune", "interpret", "cancelRuns", "dispatchReview", "dispatchRework", "dispatchFix"])
+  assert.deepEqual(ORDER, ["markRows", "applyAnswers", "applyDefaults", "carry", "merge", "update", "closeItems", "refreshItems", "labels", "closeIssues", "release", "released", "openItems", "nudges", "notices", "prune", "interpret", "rerunChecks", "cancelRuns", "dispatchReview", "dispatchRework", "dispatchFix"])
   const { TEXT } = await import("../cli/roles/tick.mjs")
   const { emptyPlan } = await import("../cli/core/plan.mjs")
   for (const list of ORDER) {
@@ -709,4 +709,15 @@ test("gather: review.shadow lists the open pull requests on its prefixes, with t
   const off = fakeIo(w)
   assert.deepEqual((await gather(off.io)).state.shadowPrs, [])
   assert.ok(!off.reads.includes("issues/60/comments?per_page=100"))
+})
+
+test("ci.flaky_reruns: gather names the Actions run of a check; execute runs its failed jobs again", async () => {
+  assert.equal(actionsRun({ details_url: `https://github.com/${REPO}/actions/runs/123/job/9` }, REPO), 123)
+  assert.equal(actionsRun({ details_url: `https://github.com/${REPO.toUpperCase()}/actions/runs/124` }, REPO), 124)
+  assert.equal(actionsRun({ details_url: "https://github.com/else/where/actions/runs/123/job/9" }, REPO), 0)
+  assert.equal(actionsRun({ details_url: "https://ci.example.test/builds/7" }, REPO), 0)
+  assert.equal(actionsRun({}, REPO), 0)
+  const { io, calls } = fakeIo({})
+  const out = await execute({ rerunChecks: [{ pr: 40, check: "unit", attempt: 1, of: 2, actions: [{ do: "comment", on: 40, body: "x" }, { do: "rerunFailed", run: 501 }] }] }, io)
+  assert.deepEqual([out.failures, short(calls)], [[], ["POST issues/40/comments", "POST actions/runs/501/rerun-failed-jobs"]])
 })

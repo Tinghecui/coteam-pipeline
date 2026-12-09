@@ -34,8 +34,14 @@ export { TEXT }
 // The order the lists are carried out in. Bookkeeping first, decisions next, then what
 // follows from them; dispatches last, so a round that breaks half-way starts nothing it has
 // not recorded.
-export const ORDER = ["markRows", "applyAnswers", "applyDefaults", "carry", "merge", "update", "closeItems", "refreshItems", "labels", "closeIssues", "release", "released", "openItems", "nudges", "notices", "prune", "interpret", "cancelRuns", "dispatchReview", "dispatchRework", "dispatchFix"]
+export const ORDER = ["markRows", "applyAnswers", "applyDefaults", "carry", "merge", "update", "closeItems", "refreshItems", "labels", "closeIssues", "release", "released", "openItems", "nudges", "notices", "prune", "interpret", "rerunChecks", "cancelRuns", "dispatchReview", "dispatchRework", "dispatchFix"]
 
+// The GitHub Actions run of this repository a check run belongs to (0 = not one): what
+// ci.flaky_reruns can run again.
+export function actionsRun(check, repo) {
+  const m = /^https:\/\/[^/]+\/([^/]+\/[^/]+)\/actions\/runs\/(\d+)(?:\/|$)/.exec(String(check?.details_url || ""))
+  return m && repo && m[1].toLowerCase() === String(repo).toLowerCase() ? Number(m[2]) : 0
+}
 const names = (labels) => (labels || []).map((l) => (typeof l === "string" ? l : l?.name)).filter(Boolean)
 const firstLine = (e) => String(e?.message || e).split("\n")[0].slice(0, 300)
 const slimComment = (c) => ({ id: c.id, body: c.body || "", created_at: c.created_at, updated_at: c.updated_at || c.created_at, user: { login: c.user?.login || "" } })
@@ -192,7 +198,7 @@ export async function gather(io) {
       statuses: (status?.statuses || []).map((s) => ({ context: s.context, state: s.state, description: s.description || "", target_url: s.target_url || "", created_at: s.created_at, updated_at: s.updated_at })),
       // Without the pipeline's own jobs: this very round's check run sits on the head when a
       // pull request event started it, and it is not the repository's CI.
-      checkRuns: ciRuns(checks?.check_runs).map((r) => ({ name: r.name, status: r.status, conclusion: r.conclusion || null })),
+      checkRuns: ciRuns(checks?.check_runs).map((r) => ({ name: r.name, status: r.status, conclusion: r.conclusion || null, ...(actionsRun(r, gh.repo) ? { run: actionsRun(r, gh.repo) } : {}) })),
       approved,
       ...upToDate,
     })
@@ -375,6 +381,8 @@ async function step(a, { gh, config }, before) {
       return gh.post("issues", { title: a.title, body: a.body, labels: a.labels })
     case "dispatch":
       return gh.dispatch(a.workflow, config.base, a.inputs)
+    case "rerunFailed":
+      return gh.post(`actions/runs/${a.run}/rerun-failed-jobs`)
     case "cancelRun":
       try {
         return await gh.post(`actions/runs/${a.run}/cancel`)

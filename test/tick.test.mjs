@@ -699,3 +699,14 @@ test("execute: a review run to cancel is cancelled; one that is already over is 
   }
   assert.match((await execute({ cancelRuns: [{ run: 71, actions: [{ do: "cancelRun", run: 71 }] }] }, broken.io)).failures[0].error, /403/)
 })
+
+test("gather: review.shadow lists the open pull requests on its prefixes, with their comments, and nothing without it", async () => {
+  const w = world()
+  w.prs.push(pull(60, "team/60-thing", "h60"), { ...pull(61, "team/draft", "h61"), draft: true }, { ...pull(62, "team/other-base", "h62"), base: { ref: "next" } }, pull(63, "teams/not-it", "h63"))
+  w.comments = { ...(w.comments || {}), 60: [comment("hello")] }
+  const on = await gather(fakeIo(w, { config: cfg({ review: { independent: false, shadow: ["team/"] } }) }).io)
+  assert.deepEqual(on.state.shadowPrs.map((p) => [p.number, p.head, p.comments.length]), [[60, { ref: "team/60-thing", sha: "h60" }, 1]])
+  const off = fakeIo(w)
+  assert.deepEqual((await gather(off.io)).state.shadowPrs, [])
+  assert.ok(!off.reads.includes("issues/60/comments?per_page=100"))
+})

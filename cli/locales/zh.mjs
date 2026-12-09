@@ -324,6 +324,11 @@ export const ITEMS_TEXT = {
 // 审查评论上的字，和这个角色在评论以外说的话（它自己设的 commit status 说明、为什么跳过）。
 export const REVIEW_TEXT = {
   title: "管线审查",
+  shadow: {
+    title: "管线审查（第二意见）",
+    note: "**只是第二意见。** 这个 PR 不是管线开的：不会因为这条评论合并、打回或者找人定。",
+    again: "这个 PR 推了新提交会再给一次第二意见。",
+  },
   verdict: { approve: "通过", reject: "要改", needs_human: "要负责人看" },
   heading: (verdict, level) => `${verdict}，${level} 级`,
   failedHeading: "没审成",
@@ -531,6 +536,7 @@ export const PLAN_TEXT = {
     needsText: (item, key) => `待定卡 #${item}：选项 ${key} 要带一句话；已经请他补`,
     runsUnknown: (what) => `读不出 ${what} 的运行记录：这一轮不派 ${what}`,
     ghost: (id, minutes) => `运行 ${id} 排了 ${minutes} 分钟还没有 job（空壳运行）：不管它`,
+    shadow: (prs) => `派了第二意见审查（review.shadow）：${prs.map((n) => `#${n}`).join("、")}`,
     reviewStuck: (id, minutes) => `审查运行 ${id} 过了 ${minutes} 分钟还没结束（审查员那台机器可能没开）：取消它，让链上的下一个审查员接手`,
     standIn: (name, reason, since, reviews) => `审查员 ${name} 用不了（${unavailableWhy(reason)}），从 ${since} 起；这之后替补审了 ${reviews} 次`,
     unattributed: (ids) => `这一轮什么都不派：运行 ${ids.join("、")} 在排队或者正在起，还没说是给哪个 issue 的`,

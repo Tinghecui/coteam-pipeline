@@ -21,6 +21,7 @@
 import { REVIEW_RETRIES, reviewDecision, validateReview } from "../core/decide.mjs"
 import { cleanResult, orderId } from "../core/handoff.mjs"
 import { budget } from "../core/ledger.mjs"
+import { shadowPrefix } from "../core/config.mjs"
 import { believedReviews, findMarks, issueOfBranch, latestReview, markAuthors, rowOfBranch, trustedComments } from "../core/marks.mjs"
 import { classifyPaths, pathLevel, withPatches } from "../core/policy.mjs"
 import { cleanPreviews, PREVIEW_DIR, previewBranch, previewFolder } from "../core/previews.mjs"
@@ -39,6 +40,8 @@ export const SAME_AUTHOR_LEVEL = 2
 // History the reviewer can look into with git log / git blame.
 const FETCH_DEPTH = 200
 const MERGE_REF = "refs/pipeline/merge"
+// "Fixes #12" in a pull request's description: the issue a second opinion is checked against.
+const CLOSES = /\b(?:fix(?:e[sd])?|close[sd]?|resolve[sd]?):?\s+#(\d+)\b/i
 const MERGE_TRIES = 4
 const LEVEL_COLORS = ["0e8a16", "fbca04", "d93f0b", "b60205"]
 
@@ -92,8 +95,10 @@ function writer(io, o) {
       return null
     }
   }
+  // A second opinion (review.shadow): the comment and the ledger line, nothing else.
+  const shadow = Boolean(o.shadow)
   const setStatus = (state, description, url) =>
-    write("commit status", () => gh.post(`statuses/${sha}`, { state, context: config.status_context, description: String(description).slice(0, 140), ...(url ? { target_url: url } : {}) }))
+    shadow ? null : write("commit status", () => gh.post(`statuses/${sha}`, { state, context: config.status_context, description: String(description).slice(0, 140), ...(url ? { target_url: url } : {}) }))
   const postComment = (body) => {
     if (dry) io.log(body)
     return write("comment", () => gh.post(`issues/${number}/comments`, { body }))?.html_url || ""
@@ -104,7 +109,8 @@ function writer(io, o) {
         at: io.now().toISOString(),
         role: "reviewer",
         agent: linkOf().name,
-        issue: o.issue || null,
+        ...(shadow ? { shadow: true } : {}),
+        issue: shadow ? null : o.issue || null,
         row: o.row,
         pr: number,
         sha,
@@ -124,7 +130,7 @@ function writer(io, o) {
   const fail = (reason, { level = null, usage = null, unavailable = "" } = {}) => {
     const attempt = o.failedBefore + (unavailable ? 0 : 1)
     const d = reviewDecision({ config, out: null, pathLevel: level, failure: reason })
-    const body = reviewComment(d, null, { sha, failure: reason, unavailable, attempt, retries: REVIEW_RETRIES, model: modelOf(usage), turns: usage?.turns, usd: usage?.usd, run, runUrl, ...who() })
+    const body = reviewComment(d, null, { sha, failure: reason, unavailable, attempt, retries: REVIEW_RETRIES, model: modelOf(usage), turns: usage?.turns, usd: usage?.usd, run, runUrl, shadow, ...who() })
     io.log(`review #${number}: ${d.description}`)
     const comment = postComment(body)
     setStatus(d.state, d.description, comment)
@@ -157,6 +163,7 @@ function writer(io, o) {
     // comment, status, label, ledger
     const body = reviewComment(d, judged, {
       ...(raised ? { sameAuthor } : {}),
+      shadow,
       sha,
       base: config.base,
       baseSha: code.baseSha,
@@ -177,7 +184,7 @@ function writer(io, o) {
     const prefix = config.labels.level_prefix
     const label = `${prefix}${d.level}`
     const have = code.have
-    write("label", () => {
+    if (!shadow) write("label", () => {
       try {
         gh.get(`labels/${encodeURIComponent(label)}`)
       } catch {
@@ -231,7 +238,9 @@ export function prepare(opts, io) {
   const sha = String(pr.head?.sha || "")
   const ref = String(pr.head?.ref || "")
   if (pr.state !== "open") return skip(TEXT.skip.notOpen(pr.merged_at ? "merged" : pr.state))
-  if (!ref.startsWith(config.branch_prefix)) return skip(TEXT.skip.notOurs(ref, config.branch_prefix))
+  // Somebody else's pull request on a prefix of review.shadow: reviewed as a second opinion.
+  const shadowOn = shadowPrefix(ref, config)
+  if (!ref.startsWith(config.branch_prefix) && !shadowOn) return skip(TEXT.skip.notOurs(ref, config.branch_prefix))
   // A fork can name its branch anything. Only branches of this repository are the pipeline's.
   const [headRepo, baseRepo] = [pr.head?.repo?.full_name, pr.base?.repo?.full_name]
   const same = (x, y) => String(x).toLowerCase() === String(y).toLowerCase()
@@ -254,7 +263,8 @@ export function prepare(opts, io) {
     }
     believed = believedReviews(comments, { authors: null, status })
   }
-  const done = latestReview(believed)
+  const opinions = shadowOn ? findMarks("shadow", comments) : []
+  const done = shadowOn ? opinions.filter((m) => m.verdict && m.sha === sha).pop() || null : latestReview(believed)
   if (done && done.sha === sha && !opts?.force) return skip(TEXT.skip.reviewed(short(sha), done.verdict), { sha, verdict: done.verdict })
 
   const run = String(io.env.GITHUB_RUN_ID || "")
@@ -264,12 +274,14 @@ export function prepare(opts, io) {
     cli: "",
     pr: number,
     sha,
-    issue: issueOfBranch(ref, config.branch_prefix),
-    row: rowOfBranch(ref, config.branch_prefix)?.row || 0,
+    // A second opinion is checked against the issue its branch or its description names.
+    issue: shadowOn ? issueOfBranch(ref, shadowOn) || Number(CLOSES.exec(String(pr.body || ""))?.[1]) || 0 : issueOfBranch(ref, config.branch_prefix),
+    row: shadowOn ? 0 : rowOfBranch(ref, config.branch_prefix)?.row || 0,
+    ...(shadowOn ? { shadow: true } : {}),
     dry,
     run,
     runUrl: run && io.env.GITHUB_REPOSITORY ? `${io.env.GITHUB_SERVER_URL || "https://github.com"}/${io.env.GITHUB_REPOSITORY}/actions/runs/${run}` : "",
-    failedBefore: findMarks("review", comments).filter((m) => m.failed === true && m.sha === sha && !m.unavailable).length,
+    failedBefore: findMarks(shadowOn ? "shadow" : "review", comments).filter((m) => m.failed === true && m.sha === sha && !m.unavailable).length,
     have: labelNames(pr),
   }
   const { issue, row } = order
@@ -292,6 +304,7 @@ export function prepare(opts, io) {
   order.skipped = pick.skipped
   if (pick.skipped.length) io.log(`review #${number}: ${pick.link.name} reviews; not usable now: ${pick.skipped.map((k) => `${k.name} (${k.reason}, until ${k.until})`).join(", ")}`)
   const b = budget(entries, { issue: -1, limits: config.limits, now: io.now() })
+  if (!b.ok && shadowOn) return skip(TEXT.failure.budget(b.reason), { sha })
   if (!b.ok) return stop(x.fail(TEXT.failure.budget(b.reason), { unavailable: "budget" }))
 
   x.setStatus("pending", TEXT.status.reviewing)

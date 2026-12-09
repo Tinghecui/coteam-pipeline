@@ -74,7 +74,7 @@ function footer(meta, reviewed) {
   if (meta.model) parts.push(F.model(oneLine(meta.model, 80)))
   if (meta.turns != null && Number.isFinite(Number(meta.usd))) parts.push(F.cost(meta.turns, Number(meta.usd) > 0 ? F.about(money(meta.usd)) : F.noCost))
   if (meta.runUrl) parts.push(F.run(meta.runUrl))
-  return `<sub>${parts.join("; ")}. ${F.again}</sub>`
+  return `<sub>${parts.join("; ")}. ${meta.shadow ? TEXT.shadow.again : F.again}</sub>`
 }
 
 // decision: reviewDecision() of this review; out: the reviewer's structured output as it was
@@ -98,20 +98,25 @@ export function reviewComment(decision, out, meta = {}) {
 
 function render(decision, out, meta) {
   const lines = []
-  const hidden = mark("review", reviewMark(decision, out, meta))
+  // A second opinion (review.shadow) is not a review the dispatcher acts on: a mark of its own.
+  const shadow = Boolean(meta.shadow)
+  const title = shadow ? TEXT.shadow.title : TEXT.title
+  const hidden = mark(shadow ? "shadow" : "review", reviewMark(decision, out, meta))
   if (decision.failed) {
     const retries = meta.retries ?? REVIEW_RETRIES
     const attempt = Number(meta.attempt) || 0
-    lines.push(`### ${TEXT.title}: ${TEXT.failedHeading}`, "", safeText(meta.failure) || TEXT.failure.noOutput("?"), "")
-    if (meta.unavailable) lines.push(TEXT.failed.unavailable)
+    lines.push(`### ${title}: ${TEXT.failedHeading}`, "", safeText(meta.failure) || TEXT.failure.noOutput("?"), "")
+    if (shadow) lines.push(TEXT.shadow.note)
+    else if (meta.unavailable) lines.push(TEXT.failed.unavailable)
     else lines.push(`${TEXT.failed.attempt(attempt)} ${attempt <= retries ? TEXT.failed.retry(retries) : TEXT.failed.noRetry(retries)}`)
     lines.push("", footer(meta, false), "", hidden)
     return lines.join("\n")
   }
   const o = out && typeof out === "object" ? out : {}
   const N = TEXT.next
-  lines.push(`### ${TEXT.title}: ${TEXT.heading(TEXT.verdict[decision.verdict] || String(decision.verdict), decision.level)}`, "")
+  lines.push(`### ${title}: ${TEXT.heading(TEXT.verdict[decision.verdict] || String(decision.verdict), decision.level)}`, "")
   lines.push(...(safeText(o.summary) || TEXT.noSummary).split("\n").map((l) => `> ${l}`), "")
+  if (shadow) lines.push(TEXT.shadow.note, "")
   if (meta.downgraded) lines.push(TEXT.downgraded(oneLine(meta.downgraded, 400)), "")
   if (meta.sameAuthor) lines.push(TEXT.sameAuthor(oneLine(meta.sameAuthor, 40), decision.level), "")
   if (meta.reviewer && (meta.skipped || []).length)
@@ -162,6 +167,7 @@ function render(decision, out, meta) {
   else if (decision.waits === "owner") next = decision.verdict === "approve" && decision.level < 3 ? N.decision : N.owner(meta.approvedLabel || "")
   // Defaults are applied only in mode "on"; in record mode the item simply waits.
   else next = meta.mode && meta.mode !== "on" ? N.decision : N.defaults(meta.defaultHours)
-  lines.push(`${N.title}: ${next}`, "", footer(meta, true), "", hidden)
+  if (shadow) lines.push(footer(meta, true), "", hidden)
+  else lines.push(`${N.title}: ${next}`, "", footer(meta, true), "", hidden)
   return lines.join("\n")
 }

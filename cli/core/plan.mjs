@@ -37,6 +37,7 @@
 //                              commit status { state, description, target_url }
 //                open PRs whose head branch is <branch_prefix><issue>-..., from this repository (not a fork)
 //     otherPrs:  [{ number, title, body, head: { ref } }]
+//     shadowPrs: [{ number, head: { ref, sha }, comments }]  open, not drafts, on a prefix of review.shadow
 //                every other open PR (a person's own branch, a fork). Read for one thing: a PR that
 //                says it closes a work issue ("Fixes #n") means a person has taken that issue
 //     closedPrs: [{ number, title, head: { ref, sha }, merged_at, merge_commit_sha, closed_at, labels: [name] }]
@@ -152,6 +153,12 @@ export const PROBE_OK_MS = 20 * 60000
 // With a chain of reviewers: a review run that is still not over this many minutes past
 // limits.reviewer_minutes is cancelled (the two jobs around the agent's take a few minutes).
 export const REVIEW_STUCK_MIN = 40
+// review.shadow: second opinions asked for in one round at most, tries for one head, and how
+// long after a review run for a pull request the next one is asked for (a run can end
+// without leaving a comment: a conflict with the base, the day's limit).
+export const SHADOW_PER_ROUND = 3
+export const SHADOW_TRIES = 2
+export const SHADOW_GAP_MS = 2 * 3600000
 // A rework was recorded for a head, no run is going, and nothing came of it for this long
 // past the executor's time limit: the run was lost. Treated like a rework that failed.
 export const REWORK_LOST_GRACE_MS = 30 * 60000
@@ -1292,6 +1299,19 @@ export function planTick(state, config, now = new Date()) {
     plan.dispatchReview.push({ ...r, actions: [{ do: "dispatch", workflow: REVIEW_WORKFLOW, inputs: { pr: String(r.pr) } }] })
     show(`pr:${r.pr}`, { ...prEntry(r.pr), state: "working", text: B.reviewSent(r.attempt) })
   }
+  // Second opinions (review.shadow), after the pipeline's own reviews. Nothing of them is on
+  // the board: these pull requests are not the pipeline's work.
+  const asked = []
+  for (const p of [...(state.shadowPrs || [])].sort((a, b) => a.number - b.number)) {
+    if (!reviewsOk || overDaily || asked.length >= SHADOW_PER_ROUND) break
+    const mine = findMarks("shadow", trusted(p.comments)).filter((m) => m.sha === p.head?.sha)
+    const failed = mine.filter((m) => m.failed === true && !m.unavailable).length
+    if (mine.some((m) => m.verdict) || failed >= SHADOW_TRIES) continue
+    if (reviewRunsOf(p.number).some((r) => r.status !== "completed" || age(r) < SHADOW_GAP_MS)) continue
+    asked.push(p.number)
+    plan.dispatchReview.push({ pr: p.number, attempt: failed + 1, shadow: true, actions: [{ do: "dispatch", workflow: REVIEW_WORKFLOW, inputs: { pr: String(p.number) } }] })
+  }
+  if (asked.length) note(TEXT.note.shadow(asked))
   const full = !overDaily && !cool?.cooling && fixKnown && !fix.unknown.length
   // Reworks first: the PR is already open, and the longer it waits the likelier it conflicts.
   for (const r of reworkCands) {

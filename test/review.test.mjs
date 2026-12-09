@@ -696,3 +696,39 @@ test("review.independent with a chain: a stand-in that wrote the change raises t
   const no = fake({ cfg: independent(true), ledger: [gemUnavailable], claude: { ...answer, output: good({ verdict: "reject", problems: [{ file: "a.js", line: 1, what: "wrong" }] }) } })
   assert.equal((await run({ pr: 7 }, no.io)).verdict, "reject")
 })
+
+// ---------- review.shadow: a second opinion on somebody else's pull request ----------
+
+test("review.shadow: a pull request on one of its prefixes gets a comment and a ledger line, and nothing else", async () => {
+  const shadowCfg = config({ review: { independent: false, shadow: ["team/"] } })
+  const theirs = pull({ head: { sha: HEAD, ref: "team/paging", repo: { full_name: REPO } } })
+  const f = fake({ cfg: shadowCfg, pr: theirs, claude: { ok: true, output: good(), usage: { turns: 4, usd: 0.1, models: ["m"] }, rc: 0 } })
+  const r = await run({ pr: 7 }, f.io)
+  assert.deepEqual([r.outcome, r.verdict, r.ok], ["reviewed", "approve", true])
+  assert.deepEqual([f.statuses(), f.labelCalls()], [[], []])
+  assert.deepEqual(f.calls.writes.map(([m, p]) => `${m} ${p}`), ["POST issues/7/comments"])
+  const body = f.comments()[0].body
+  assert.match(body, /^### Pipeline review \(second opinion\): approved, level 0/)
+  assert.ok(body.includes("**A second opinion only.**"))
+  assert.ok(!/What happens next|decision item/i.test(body))
+  // a mark of its own: the dispatcher does not take it for a review of the pipeline's
+  assert.equal(parseMark("review", body), null)
+  assert.deepEqual([parseMark("shadow", body).sha, parseMark("shadow", body).verdict], [HEAD, "approve"])
+  assert.deepEqual([f.calls.ledger[0].shadow, f.calls.ledger[0].issue, f.calls.ledger[0].pr], [true, null, 7])
+  // the issue its description names is what it is checked against
+  assert.ok(f.calls.claude[0].prompt.includes("Paging skips the last page"))
+  // this head has its opinion: not asked again
+  const again = fake({ cfg: shadowCfg, pr: theirs, comments: [comment(1, body)] })
+  assert.match((await run({ pr: 7 }, again.io)).reason, /already reviewed/)
+  // a review that did not happen says so in a comment, and leaves no status either
+  const broken = fake({ cfg: shadowCfg, pr: theirs, claude: { ok: false, output: null, usage: { turns: 1, usd: 0, models: [] }, rc: 1 } })
+  const bad = await run({ pr: 7 }, broken.io)
+  assert.deepEqual([bad.outcome, broken.statuses()], ["failed", []])
+  assert.deepEqual([parseMark("shadow", bad.body).failed, parseMark("review", bad.body)], [true, null])
+  // without the key that pull request is nobody's
+  assert.match((await run({ pr: 7 }, fake({ pr: theirs }).io)).reason, /not a pipeline PR/)
+  // the pipeline's own pull requests are reviewed as ever
+  const own = fake({ cfg: shadowCfg })
+  await run({ pr: 7 }, own.io)
+  assert.ok(parseMark("review", own.comments()[0].body) && own.statuses().length > 0)
+})

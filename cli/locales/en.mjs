@@ -352,6 +352,12 @@ export const ITEMS_TEXT = {
 // (commit status descriptions it sets itself, why a run was skipped).
 export const REVIEW_TEXT = {
   title: "Pipeline review",
+  // review.shadow: the review of a pull request that is not the pipeline's.
+  shadow: {
+    title: "Pipeline review (second opinion)",
+    note: "**A second opinion only.** This pull request is not the pipeline's: nothing is merged, sent back or asked of anyone because of this comment.",
+    again: "A new commit on this PR gets a new second opinion.",
+  },
   verdict: { approve: "approved", reject: "changes needed", needs_human: "an owner has to look" },
   heading: (verdict, level) => `${verdict}, level ${level}`,
   failedHeading: "did not run",
@@ -572,6 +578,7 @@ export const PLAN_TEXT = {
     needsText: (item, key) => `item #${item}: option ${key} needs a sentence; asked for one`,
     runsUnknown: (what) => `could not read the ${what} runs: no ${what} is dispatched this round`,
     ghost: (id, minutes) => `run ${id} has been queued for ${minutes} minutes without a job (a ghost run): ignored`,
+    shadow: (prs) => `second opinion (review.shadow) asked for: ${prs.map((n) => `#${n}`).join(", ")}`,
     reviewStuck: (id, minutes) => `review run ${id} has not finished after ${minutes} minutes (its reviewer's machine may be off): cancelled, so that the next reviewer in the chain takes over`,
     standIn: (name, reason, since, reviews) => `the reviewer ${name} cannot be used (${unavailableWhy(reason)}) since ${since}; ${reviews} review(s) by a stand-in since then`,
     unattributed: (ids) => `nothing is dispatched this round: run ${ids.join(", ")} is queued or starting and does not say yet which issue it is for`,

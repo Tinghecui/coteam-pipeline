@@ -522,6 +522,32 @@ vendor's tool, say.
 some-tool --read-only --json-schema "$1" || exit 75
 ```
 
+## A second opinion on pull requests that are not the pipeline's
+
+To see what the pipeline's reviewer makes of pull requests that people (or another tool)
+open, before any of your work goes through the pipeline, name their branch prefixes:
+
+```yaml
+review:
+  shadow: [team/, feature/]
+```
+
+- Each open pull request on those prefixes, from this repository, into the base branch and
+  not a draft, gets one review per head commit. It is the same review as for the pipeline's
+  own pull requests: the same prompt, the same reviewers, the same risk levels by path.
+- It leaves **one comment**, headed "Pipeline review (second opinion)", and a line in the
+  ledger. No commit status, no level label, no decision item; the dispatcher never merges
+  such a pull request and never sends it back to an executor. A required check of yours is
+  not touched.
+- The review is checked against the issue the branch names (`team/12-...`) or the one the
+  description closes ("Fixes #12"), when there is one.
+- It costs what a review costs and counts toward `limits.daily_usd`. The dispatcher asks
+  for three a round at most, tries a head twice, and waits two hours after a run for a pull
+  request before asking again (a run can end without a comment, on a conflict with the
+  base, say).
+- A prefix may not overlap `branch_prefix`. Take the key out and the reviews stop; the
+  comments stay.
+
 ## Merge only what is up to date
 
 By default the pipeline merges an approved pull request as soon as its CI is green, even

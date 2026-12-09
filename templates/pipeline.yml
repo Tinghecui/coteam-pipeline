@@ -82,6 +82,9 @@ stack:
 # true: refuse to run with the same CLI on both sides.
 # review:
 #   independent: false
+#   # Pull requests the pipeline did not open, on these branch prefixes, get its review too:
+#   # as a comment, a second opinion. Nothing is merged, labelled or sent back because of it.
+#   shadow: [team/]
 
 # Risk by path. A pull request's level is the highest level of any file it touches, or the
 # level the reviewer gives it, whichever is higher. Patterns are globs (`*` within a

@@ -156,6 +156,7 @@ export const DECIDE_TEXT = {
   waitsOwner: (level, label) => `通过，${level} 级：等负责人（打「${label}」标签放行）`,
   waitsDefault: (level, hours) => `通过，${level} 级：开了待定卡，${hours} 小时没人答就按推荐的做`,
   waitsDecision: (level) => `通过，${level} 级：开了待定卡，等负责人`,
+  actsNow: (level) => `通过，${level} 级：直接按推荐的做，开一张待定卡留作记录`,
   reviewFailed: (reason) => `没审成：${reason}`,
   invalid: {
     intro: (level) => `审查员判了通过、${level} 级（要负责人来选），但是`,
@@ -187,6 +188,7 @@ export const ITEMS_TEXT = {
   heading: {
     defaults: (key, when) => `**要你定一下。** 到 ${when} 还没人回答，就按选项 ${key}（推荐的那个）做。`,
     waits: "**要你定一下。** 负责人不回答就什么都不会发生：这张卡不会自己过去。",
+    acts: (key) => `**给你过目，不用等你。** 选项 ${key}（推荐的那个）马上就照做。这张卡留着不关，方便你看做了什么、不对就改；看过了关掉就行。`,
   },
   ask: "**要定的是什么：**",
   why: "**为什么要问你：**",
@@ -197,12 +199,14 @@ export const ITEMS_TEXT = {
   recommendLine: (key) => `**推荐：** ${key}。`,
   noRecommend: "**推荐：** 没有。这件事管线没有依据说哪个更好。",
   howTitle: "**怎么回答：**",
+  howActsTitle: "**想改主意：**",
   how: (who) => `在这个 issue 下评论一个选项的字母，比如 \`A\`。想加一句交代，写在冒号后面：\`B：保留原来的默认值\`。小写也行。只有 ${who} 的回答算数，别人的评论不看。`,
   needsTextNote: "冒号后面写要怎么做",
   owners: (list) => (list.length ? list.map((o) => `@${o}`).join("、") : "仓库的管理员或维护者"),
   ifNothingTitle: "**没人回答会怎样：**",
   ifNothing: {
     defaults: (key, when) => `到 ${when} 就按选项 ${key} 做。`,
+    acts: (key) => `就按选项 ${key} 做下去。回答别的字母，只要还来得及就照你的改：关掉 PR 在合并前都行，别的选项要在合并前、而且 PR 还没有新提交。来不及了的话，另开一个 issue 说要怎么改。`,
     pr: (n) => `PR #${n} 一直开着、不合并；什么都不会丢。`,
     issue: (n) => `#${n} 一直开着，执行员不再碰它。`,
   },
@@ -301,7 +305,7 @@ export const ITEMS_TEXT = {
   },
   decision: {
     title: (key) => `**定了${key ? `（选项 ${key}）` : ""}：**`,
-    by: { answer: (who, item) => `@${who} 在 #${item} 里答的。`, default: (item) => `#${item} 到时间没人回答，按推荐的选项做了。`, label: (who, label) => `@${who} 给这个 PR 打了「${label}」标签。` },
+    by: { answer: (who, item) => `@${who} 在 #${item} 里答的。`, default: (item) => `#${item} 到时间没人回答，按推荐的选项做了。`, acted: (item) => `没等回答，直接按 #${item} 推荐的选项做了（merge.act_on_recommendation）。#${item} 还开着：想改主意就在那里回答。`, label: (who, label) => `@${who} 给这个 PR 打了「${label}」标签。` },
     said: {
       merge: "放行：检查全绿以后合并。",
       rework: (text) => `返工。${text}`,
@@ -315,6 +319,8 @@ export const ITEMS_TEXT = {
   receipt: {
     applied: (key, what) => `已按选项 ${key} 做：${what} 这张卡关掉了。要推翻它，直接在那个 PR 或 issue 上说。`,
     stale: (why) => `不用定了：${why}。这张卡关掉了。`,
+    acted: (key, what) => `没等回答，已按选项 ${key} 做：${what} 这张卡留着不关。想改主意就回答别的字母；看过了关掉就行。`,
+    late: (why) => `在这里已经改不了了：${why}。这张卡关掉了。要撤回或者改，另开一个 issue 说。`,
     refreshed: (pr, sha, when) => `PR #${pr} 有了新提交（现在是 \`${sha}\`），重新审过了。上面的问题已经按新提交重写：请再读一遍。这条评论之前的回答说的是旧提交，不算数。${when ? `到 ${when} 还没人回答，就按推荐的选项做。` : ""}`,
     needsText: (key) => `选项 ${key} 要带一句话说怎么做。请重新回答：\`${key}：<要改什么>\`。`,
   },
@@ -360,6 +366,7 @@ export const REVIEW_TEXT = {
     failure: "带着上面的问题退给执行员返工。",
     defaults: (hours) => `给负责人开一张待定卡。没人回答的话，${hours} 小时以后按推荐的选项做。`,
     decision: "开一张待定卡，一直等到负责人回答。",
+    acts: "直接按推荐的选项做。同时开一张待定卡留着不关，负责人可以事后看、不对就改。",
     owner: (label) => `等负责人：回答待定卡，或者给这个 PR 打「${label}」标签放行。它不会自己往下走。`,
   },
   failed: {
@@ -531,6 +538,7 @@ export const PLAN_TEXT = {
   stale: {
     prGone: (n, merged) => `PR #${n} ${merged ? "合并了" : "关掉了"}`,
     prMissing: (n) => `PR #${n} 已经不是开着的了`,
+    movedOn: (n, sha) => `PR #${n} 之后又有了新提交（现在是 \`${sha}\`）`,
     newHead: (n) => `PR #${n} 推了新提交；从头重新看`,
     applied: "回答已经照做了",
     duplicate: (other) => `#${other} 问的是同一件事`,

@@ -180,6 +180,7 @@ export const DECIDE_TEXT = {
   waitsOwner: (level, label) => `Approved, level ${level}: waiting for an owner (label "${label}" releases it)`,
   waitsDefault: (level, hours) => `Approved, level ${level}: decision item opened, the recommended option applies after ${hours} h`,
   waitsDecision: (level) => `Approved, level ${level}: decision item opened, waiting for an owner`,
+  actsNow: (level) => `Approved, level ${level}: the recommended option is carried out, a decision item records it`,
   reviewFailed: (reason) => `Review did not run: ${reason}`,
   // Why an approval was not taken as written (validateReview).
   invalid: {
@@ -212,6 +213,7 @@ export const ITEMS_TEXT = {
   heading: {
     defaults: (key, when) => `**Needs a decision.** If nobody answers, option ${key} (the recommended one) is applied after ${when}.`,
     waits: "**Needs a decision.** Nothing happens until an owner answers: this never resolves on its own.",
+    acts: (key) => `**For you to look at, nothing is waiting.** Option ${key} (the recommended one) is carried out right away. This issue stays open so that you can see what was done and change course; close it when you have seen it.`,
   },
   ask: "**What is being asked:**",
   why: "**Why you are asked:**",
@@ -222,6 +224,7 @@ export const ITEMS_TEXT = {
   recommendLine: (key) => `**Recommended:** ${key}.`,
   noRecommend: "**Recommended:** none: the pipeline has no basis to prefer one option here.",
   howTitle: "**How to answer:**",
+  howActsTitle: "**To change course:**",
   how: (who) =>
     `comment on this issue with the letter of an option, for example \`A\`. To add an instruction, write it after a colon: \`B: keep the old default\`. Lower case works too. Only an answer from ${who} counts; any other comment is ignored.`,
   needsTextNote: "write what to do after the colon",
@@ -229,6 +232,8 @@ export const ITEMS_TEXT = {
   ifNothingTitle: "**If nobody answers:**",
   ifNothing: {
     defaults: (key, when) => `option ${key} is applied after ${when}.`,
+    acts: (key) =>
+      `option ${key} stands. An answer with another letter is followed as long as there is something left to change: closing the pull request works until it is merged, the other options until it is merged or has new commits. After that, say what you want in a new issue.`,
     pr: (n) => `PR #${n} stays open and is not merged; nothing is lost.`,
     issue: (n) => `#${n} stays open and the executor does not touch it again.`,
   },
@@ -327,7 +332,7 @@ export const ITEMS_TEXT = {
   },
   decision: {
     title: (key) => `**Decided${key ? ` (option ${key})` : ""}:**`,
-    by: { answer: (who, item) => `Answered by @${who} in #${item}.`, default: (item) => `Nobody answered #${item} in time, so its recommended option was applied.`, label: (who, label) => `@${who} put the "${label}" label on this pull request.` },
+    by: { answer: (who, item) => `Answered by @${who} in #${item}.`, default: (item) => `Nobody answered #${item} in time, so its recommended option was applied.`, acted: (item) => `The recommended option of #${item} was applied without waiting (merge.act_on_recommendation). #${item} stays open: answer there to change course.`, label: (who, label) => `@${who} put the "${label}" label on this pull request.` },
     said: {
       merge: "release it: merge once the checks are green.",
       rework: (text) => `rework it. ${text}`,
@@ -341,6 +346,8 @@ export const ITEMS_TEXT = {
   receipt: {
     applied: (key, what) => `Option ${key} applied: ${what} Closing this item. To overrule it, say so on the pull request or issue itself.`,
     stale: (why) => `No decision is needed any more: ${why}. Closing this item.`,
+    acted: (key, what) => `Option ${key} applied without waiting: ${what} This item stays open. To change course, answer with another letter; close it when you have seen it.`,
+    late: (why) => `This can no longer be changed from here: ${why}. Closing this item. If something should be undone or changed, say so in a new issue.`,
     refreshed: (pr, sha, when) =>
       `PR #${pr} has new commits (now at \`${sha}\`) and was reviewed again. The question above was rewritten for them: please read it again. An answer given before this comment was about the old commits and does not count.${when ? ` Without an answer, the recommended option applies ${when}.` : ""}`,
     needsText: (key) => `Option ${key} needs a sentence saying what to do. Answer again as \`${key}: <what to change>\`.`,
@@ -391,6 +398,7 @@ export const REVIEW_TEXT = {
     failure: "goes back to the executor for a rework with the problems above.",
     defaults: (hours) => `a decision item is opened for the owner. Without an answer, the recommended option applies after ${hours} h.`,
     decision: "a decision item is opened; it waits until an owner answers it.",
+    acts: "the recommended option is carried out right away. A decision item is opened and stays open, so that an owner can see it and change course.",
     owner: (label) => `waits for an owner: answer the decision item, or put the label "${label}" on this PR to release it. It never proceeds on its own.`,
   },
   failed: {
@@ -574,6 +582,7 @@ export const PLAN_TEXT = {
   stale: {
     prGone: (n, merged) => `PR #${n} was ${merged ? "merged" : "closed"}`,
     prMissing: (n) => `PR #${n} is no longer open`,
+    movedOn: (n, sha) => `PR #${n} has new commits since (now at \`${sha}\`)`,
     newHead: (n) => `new commits were pushed to PR #${n}; it is looked at again from scratch`,
     applied: "the answer was already applied",
     duplicate: (other) => `#${other} asks the same thing`,

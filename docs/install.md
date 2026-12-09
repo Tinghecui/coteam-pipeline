@@ -710,6 +710,34 @@ on by itself (`<prefix>*`); a `track` of your own must match the tags the pipeli
 If GitHub refuses a release twice (a tag rule, say), the board asks you to look. Create the
 labels first, or let the doctor's `--fix` do it.
 
+## Level 2 without waiting
+
+A level-2 change is one the reviewer approves but sees a choice in: it writes the question,
+the options and which one it recommends into a decision item. By default that item waits
+for an owner (or for `merge.default_after_hours`). A team that reads its decisions after
+the fact rather than before can turn the order around:
+
+```yaml
+merge:
+  act_on_recommendation: true
+```
+
+The item is still opened, and in the next round (seconds later: opening it starts one) the
+recommended option is carried out: the pull request is released for merging, or sent back
+to the executor with the recommended change. The item says so and **stays open**. Nothing
+closes it but you: close it when you have seen it, or answer it with another letter to
+change course. Such an answer is followed while there is something left to change: "close
+the pull request" until the pull request is merged; the other options until it is merged or
+has new commits (they were written about the commit the item names). After that the item
+tells you it is too late and closes; what should be undone then is a new issue.
+
+When a rework that was carried out this way leads to a new commit with a level-2 question
+again, the same item is rewritten for it and carried out again: one item per pull request.
+Level 3, `needs_human` and drafts are not touched by this key: they wait for an owner. In
+`record` mode nothing is carried out, as with every default. The difference to
+`merge.auto_max_level: 2` is the item: there level 2 merges with nothing to look at
+afterwards, and a recommended rework is never made.
+
 ## Answer decision items in your own words
 
 By default only an option letter is an answer to a decision item (`A`, or

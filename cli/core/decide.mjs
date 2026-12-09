@@ -18,10 +18,11 @@ const levelOr3 = (v) => (Number.isInteger(v) && v >= 0 && v <= 3 ? v : 3)
 // failure: why the reviewer did not run, if it did not.
 // Returns { state, level, waits, description } plus { verdict, pathLevel, reviewerLevel, problems, failed }.
 //   waits: "owner" = only a human moves this on, it never defaults; null = nothing to wait
-//   for, or a decision item that takes its recommended option after merge.default_after_hours.
+//   for, or a decision item that takes its recommended option after merge.default_after_hours
+//   (at once with merge.act_on_recommendation).
 // The state does not depend on `mode`: record mode is enforced where merging is decided (mergeable).
 export function reviewDecision({ config, out, pathLevel, failure = "" }) {
-  const { auto_max_level: autoMax, default_after_hours: hours } = config.merge
+  const { auto_max_level: autoMax, default_after_hours: hours, act_on_recommendation: acts } = config.merge
   const byPath = levelOr3(pathLevel)
   if (failure || !out || typeof out !== "object") {
     // Not approved and not rejected: the tick dispatches the reviewer again (REVIEW_RETRIES).
@@ -57,6 +58,7 @@ export function reviewDecision({ config, out, pathLevel, failure = "" }) {
   else if (verdict === "needs_human") [waits, description] = ["owner", TEXT.needsHuman]
   else if (level >= 3) [waits, description] = ["owner", TEXT.waitsOwner(level, config.labels.approved)]
   else if (level <= autoMax) [state, description] = ["success", TEXT.approved(level)]
+  else if (acts === true) description = TEXT.actsNow(level)
   else if (hours > 0) description = TEXT.waitsDefault(level, hours)
   // default_after_hours 0 = wait forever, which is the same as waiting for an owner.
   else [waits, description] = ["owner", TEXT.waitsDecision(level)]

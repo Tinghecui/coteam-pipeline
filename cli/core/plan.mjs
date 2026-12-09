@@ -442,6 +442,8 @@ export function planTick(state, config, now = new Date()) {
     { do: "comment", on: item, body: `${mark("receipt", { item })}\n${text}` },
   ]
   const closeStale = (it, why) => plan.closeItems.push({ item: it.number, why, actions: closeItemActions(it.number, ITEM_TEXT.receipt.stale(why), "not_planned") })
+  // An answer on an item that was carried out already, given when nothing can be changed any more.
+  const closeLate = (it, why) => plan.closeItems.push({ item: it.number, why, actions: closeItemActions(it.number, ITEM_TEXT.receipt.late(why)) })
 
   // answers.agent: an owner's answer in plain words is read by an agent (core/answers.mjs).
   const readWords = Boolean(config.answers?.agent)
@@ -504,12 +506,17 @@ export function planTick(state, config, now = new Date()) {
 
   // Turn "option `key` of item `it`" into the steps that record it. The dispatch or merge
   // that follows is planned by the ordinary rules below, which see the decision as made.
-  const applyEntry = (it, { key, text = "", by = "", how }) => {
+  //   keep: the item stays open (merge.act_on_recommendation): it gets an `acted` mark instead
+  //   of being closed, and an owner can still answer it to change course.
+  const applyEntry = (it, { key, text = "", by = "", how, keep = false }) => {
     const opt = it.options.find((o) => o.key === key)
     const action = opt.action
     const pr = it.kind === "stuck" ? null : prsByNo.get(it.pr)
     const said = action === "rework" ? [opt.instruction, text].filter(Boolean).join(" ") : text
-    const decision = decisionComment({ item: it.number, key, by, action, text: said, sha: pr?.head?.sha || "", row: it.row, how })
+    const decision = decisionComment({ item: it.number, key, by, action, text: said, sha: pr?.head?.sha || "", row: it.row, how, acts: keep })
+    const last = keep
+      ? [{ do: "comment", on: it.number, body: `${mark("acted", { key, sha: pr?.head?.sha || "" })}\n${ITEM_TEXT.receipt.acted(key, appliedWords(action, said))}` }]
+      : closeItemActions(it.number, ITEM_TEXT.receipt.applied(key, appliedWords(action, said)))
     const target = it.kind === "stuck" ? it.issue : it.pr
     const first =
       action === "merge"
@@ -527,7 +534,8 @@ export function planTick(state, config, now = new Date()) {
       how,
       effect: action,
       ...(it.kind === "stuck" ? { issue: it.issue } : { pr: it.pr }),
-      actions: [...first, { do: "comment", on: target, body: decision }, ...closeItemActions(it.number, ITEM_TEXT.receipt.applied(key, appliedWords(action, said)))],
+      ...(keep ? { kept: true } : {}),
+      actions: [...first, { do: "comment", on: target, body: decision }, ...last],
       virtual: { virtual: true, at: nowIso, id: Infinity, payload: { item: it.number, action, sha: pr?.head?.sha || "" }, text: said, by, how, item: it.number },
     }
   }
@@ -539,9 +547,27 @@ export function planTick(state, config, now = new Date()) {
   // Open items by what they are about. Items that can be settled without looking further are settled here.
   const openByPr = new Map()
   const openByIssue = new Map()
+  // PR -> an item whose recommended option was carried out without waiting and that was left
+  // open (merge.act_on_recommendation). It asks nothing any more; an owner may still answer it.
+  const records = new Map()
   const answers = new Map() // item number -> answer
   const interpretCands = [] // owners' answers in plain words, to be read
   const spoke = new Map() // item number -> the owner whose plain words hold its default
+  // What an owner said on an open item, filed where the rules below look for it.
+  const heard = (it, a) => {
+    if (a && "nudge" in a) {
+      // An option that needs a sentence, answered without one: said once, then the item goes on waiting.
+      if (a.nudge) plan.nudges.push({ item: it.number, comment: a.comment, key: a.key, actions: [{ do: "comment", on: it.number, body: `${mark("nudge", { comment: a.comment })}\n${ITEM_TEXT.receipt.needsText(a.key)}` }] })
+    } else if (a?.interpret) {
+      interpretCands.push({ item: it.number, comment: a.interpret, by: a.by })
+      spoke.set(it.number, a.by)
+    } else if (a?.spoke) {
+      spoke.set(it.number, a.spoke)
+      // The owner was told their words are being read: they hear that nothing came of it, once
+      // (the failed reading's mark ends the wait).
+      if (a.lost) plan.notices.push({ on: it.number, day: nowIso.slice(0, 10), kind: "readingLost", actions: [{ do: "comment", on: it.number, body: interpretedComment({}, { comment: a.lost, by: a.spoke, why: ANSWERS_TEXT.failure.lost }) }] })
+    } else if (a && !a.waits) answers.set(it.number, a)
+  }
   for (const it of items.filter((i) => i.state === "open")) {
     const map = it.kind === "stuck" ? openByIssue : openByPr
     const target = it.kind === "stuck" ? it.issue : it.pr
@@ -567,12 +593,27 @@ export function planTick(state, config, now = new Date()) {
       }
     } else {
       const pr = prsByNo.get(target)
+      // Carried out for this very commit and left open: a record of what was done. It is not
+      // closed when the PR moves on or is gone; only its owner's answer is still looked at.
+      if (it.acts && findMarks("acted", it.comments).some((m) => m.sha === it.sha)) {
+        const a = answerOf(it)
+        if (!pr) {
+          // Nothing about a PR that is gone can be changed from here: the owner hears so.
+          const gone = closedPrs.find((p) => p.number === target)
+          if (a) closeLate(it, gone ? TEXT.stale.prGone(target, Boolean(gone.merged_at)) : TEXT.stale.prMissing(target))
+          continue
+        }
+        if (!records.has(target)) records.set(target, it)
+        heard(it, a)
+        continue
+      }
       if (!pr) {
         const gone = closedPrs.find((p) => p.number === target)
         closeStale(it, gone ? TEXT.stale.prGone(target, Boolean(gone.merged_at)) : TEXT.stale.prMissing(target))
         continue
       }
-      if (decisionsOf(pr.comments).some((d) => Number(d.payload.item) === it.number)) {
+      // (An item that was carried out for an earlier commit and rewritten for this one is asked again.)
+      if (decisionsOf(pr.comments).some((d) => Number(d.payload.item) === it.number && !(it.acts && d.payload.how === "default" && d.payload.sha !== it.sha))) {
         closeStale(it, TEXT.stale.applied)
         continue
       }
@@ -596,19 +637,7 @@ export function planTick(state, config, now = new Date()) {
     }
     map.set(target, it)
     if (it.outdated) continue
-    const a = answerOf(it)
-    if (a && "nudge" in a) {
-      // An option that needs a sentence, answered without one: said once, then the item goes on waiting.
-      if (a.nudge) plan.nudges.push({ item: it.number, comment: a.comment, key: a.key, actions: [{ do: "comment", on: it.number, body: `${mark("nudge", { comment: a.comment })}\n${ITEM_TEXT.receipt.needsText(a.key)}` }] })
-    } else if (a?.interpret) {
-      interpretCands.push({ item: it.number, comment: a.interpret, by: a.by })
-      spoke.set(it.number, a.by)
-    } else if (a?.spoke) {
-      spoke.set(it.number, a.spoke)
-      // The owner was told their words are being read: they hear that nothing came of it, once
-      // (the failed reading's mark ends the wait).
-      if (a.lost) plan.notices.push({ on: it.number, day: nowIso.slice(0, 10), kind: "readingLost", actions: [{ do: "comment", on: it.number, body: interpretedComment({}, { comment: a.lost, by: a.spoke, why: ANSWERS_TEXT.failure.lost }) }] })
-    } else if (a && !a.waits) answers.set(it.number, a)
+    heard(it, answerOf(it))
   }
   // Was this already asked? (an item, open or closed, opened after the latest decision for the same thing)
   const askedBefore = (want, target, lastD) =>
@@ -885,9 +914,26 @@ export function planTick(state, config, now = new Date()) {
     let v = null
     let by = "review"
     let a = it && answers.get(it.number)
+    // The item that was carried out already and left open, if there is one.
+    let rec = records.get(n) || null
+    if (!it && rec && answers.has(rec.number)) {
+      // Its owner answers after the fact: a change of course, as long as there is something
+      // left to change. Closing the PR always is; any other option was written about the
+      // commit the item names, and is not applied to a later one or in the middle of a rework.
+      const ra = answers.get(rec.number)
+      const closes = rec.options.find((o) => o.key === ra.key)?.action === "close"
+      if (!closes && rec.sha !== head) {
+        closeLate(rec, TEXT.stale.movedOn(n, head.slice(0, 7)))
+        rec = null
+      } else if (!closes && inFlux(evalPr(pr, null))) note(TEXT.note.heldAnswer(rec.number, n))
+      else {
+        it = rec
+        a = ra
+      }
+    }
     // An answer given while the PR is on its way to another commit is not applied to the old
     // one; it counts again if the PR comes back to the same question without a new commit.
-    if (a && aboutChange(it) && inFlux(evalPr(pr, null))) {
+    if (a && it !== rec && aboutChange(it) && inFlux(evalPr(pr, null))) {
       note(TEXT.note.heldAnswer(it.number, n))
       a = null
     }
@@ -926,11 +972,18 @@ export function planTick(state, config, now = new Date()) {
       }
     }
     let res = evalPr(pr, v)
+    // The same question again, about a new commit: the item that was left open is rewritten
+    // for it (and carried out again next round), not a second one opened next to it.
+    if (!it && !v && rec && res.want && sameAsk(rec, res.want)) {
+      it = rec
+      it.outdated = true
+    }
     // Past its time and still the question to ask: the recommended option applies (pr-ask only).
-    const defaultDue = !v && it && !it.outdated && it.kind === "pr-ask" && it.due && it.recommend && config.merge.default_after_hours > 0 && nowMs >= ms(it.due) && res.want && sameAsk(it, res.want)
+    // An item written under merge.act_on_recommendation is due at once, and stays open.
+    const defaultDue = !v && it && !it.outdated && it.kind === "pr-ask" && it.due && it.recommend && (config.merge.default_after_hours > 0 || it.acts) && nowMs >= ms(it.due) && res.want && sameAsk(it, res.want)
     if (defaultDue && spoke.has(it.number)) note(TEXT.note.spoke(it.number, spoke.get(it.number)))
     else if (defaultDue) {
-      const entry = applyEntry(it, { key: it.recommend, how: "default" })
+      const entry = applyEntry(it, { key: it.recommend, how: "default", keep: it.acts })
       plan.applyDefaults.push(strip(entry))
       if (config.mode === "on") {
         v = entry.virtual

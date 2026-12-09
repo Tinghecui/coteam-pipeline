@@ -741,6 +741,78 @@ test("level 2: a pr-ask item, once; the recommended option applies after default
   assert.deepEqual([auto.merge.map((x) => x.pr), opened(auto)], [[40], []])
 })
 
+test("merge.act_on_recommendation: the recommended option is carried out in the next round, and the item stays open", () => {
+  const on = cfg({ merge: { act_on_recommendation: true, default_after_hours: 0 } })
+  const extra = { ask: "Keep archived entries out of the export?", options: [{ what: "Leave them out", pros: "small", cons: "incomplete" }, { what: "Include them", pros: "complete", cons: "slow" }], recommend: 1 }
+  const two = reviewed(40, "pipeline/1-x", "h", "approve", 2, { reviewExtra: extra })
+  const built = (thePr = two, x = extra, more = {}) => prAskItem({ pr: thePr, review: { level: 2, ...x }, config: on, now, issue: 1, ...more })
+  const item = (o = {}, thePr = two, x = extra, more = {}) => itemIssue(900, built(thePr, x, more), o)
+  // round 1: the item is opened, due at once, and says that nothing waits for the owner
+  const p = plan({ prs: [two] }, on)
+  assert.deepEqual([opened(p), p.merge, p.applyDefaults], [[["pr-ask", "level2", 40]], [], []])
+  const meta = parseItem({ number: 900, body: p.openItems[0].actions[0].body })
+  assert.deepEqual([meta.acts, meta.due, meta.recommend], [true, now.toISOString(), "A"])
+  assert.match(p.openItems[0].actions[0].body, /nothing is waiting.*carried out right away/)
+  assert.match(p.openItems[0].actions[0].body, /\*\*To change course:\*\*/)
+  // round 2: applied without waiting; the item gets a mark instead of being closed, the PR merges
+  const act = plan({ prs: [two], items: [item()] }, on)
+  assert.deepEqual(act.applyDefaults.map((d) => [d.item, d.key, d.effect, d.pr, d.kept]), [[900, "A", "merge", 40, true]])
+  assert.deepEqual(does(act.applyDefaults[0]), ["status", "comment", "comment"])
+  assert.match(act.applyDefaults[0].actions[1].body, /applied without waiting.*#900 stays open/)
+  assert.deepEqual([act.applyDefaults[0].actions[2].on, findMarks("acted", [{ id: 1, body: act.applyDefaults[0].actions[2].body }])[0].payload], [900, { key: "A", sha: "h" }])
+  assert.deepEqual([act.merge.map((x) => [x.pr, x.by]), act.closeItems], [[[40, "default"]], []])
+  // record mode: listed with a note, nothing done
+  const rec = plan({ prs: [two], items: [item()] }, cfg({ mode: "record", merge: { act_on_recommendation: true } }))
+  assert.deepEqual([rec.applyDefaults.map((d) => d.item), rec.merge], [[900], []])
+  // the key turned off later: the item still says what it promised
+  assert.deepEqual(plan({ prs: [two], items: [item()] }).applyDefaults.map((d) => d.item), [900])
+
+  // afterwards: the PR waits for its checks, the item is a record and stays as it is
+  const acted = (sha = "h") => m("acted", { key: "A", sha }, { at: ago(20) })
+  const decided = (action, sha = "h", text) => m("decision", { item: 900, key: "A", by: null, how: "default", action, sha, ...(text ? { text } : {}) }, { at: ago(20) })
+  const released = (o = {}) => pr(40, "pipeline/1-x", "h", { comments: [review("h", "approve", 2, extra), decided("merge")], statuses: [status("success")], ...o })
+  const after = plan({ prs: [released({ checkRuns: [{ name: "test", status: "in_progress", conclusion: null }] })], items: [item({ comments: [acted()] })] }, on)
+  assert.deepEqual([after.closeItems, after.applyDefaults, opened(after), after.waiting, after.merge], [[], [], [], [], []])
+  // the owner changes course before the merge: followed like any answer, and the item closes
+  const turn = plan({ prs: [released()], items: [item({ comments: [acted(), answer("B")] })] }, on)
+  assert.deepEqual(turn.applyAnswers.map((a) => [a.item, a.key, a.effect]), [[900, "B", "rework"]])
+  assert.deepEqual(does(turn.applyAnswers[0]), ["comment", "closeIssue", "comment"])
+  assert.deepEqual([turn.merge, turn.dispatchRework.map((r) => [r.pr, r.why])], [[], [[40, "an owner asked for a change: Include them"]]])
+  // merged since: the item stays open untouched until its owner says something; then it is told it is too late
+  const gone = { closedPrs: [closed(40, "pipeline/1-x", { merged_at: ago(10) })] }
+  assert.deepEqual(plan({ ...gone, items: [item({ comments: [acted()] })] }, on).closeItems, [])
+  const late = plan({ ...gone, items: [item({ comments: [acted(), answer("B")] })] }, on)
+  assert.deepEqual(late.closeItems.map((x) => [x.item, does(x)]), [[900, ["closeIssue", "comment"]]])
+  assert.match(late.closeItems[0].actions[1].body, /can no longer be changed from here: PR #40 was merged/)
+  assert.equal(late.closeItems[0].actions[0].reason, "completed")
+
+  // the recommendation was a rework: sent back at once; the new commit raises the same question
+  // and the same item is rewritten for it, then carried out again
+  const flipped = { ...extra, recommend: 2 }
+  const other = reviewed(40, "pipeline/1-x", "h", "approve", 2, { reviewExtra: flipped })
+  const sent = plan({ prs: [other], items: [item({}, other, flipped)] }, on)
+  assert.deepEqual([sent.applyDefaults.map((d) => [d.key, d.effect, d.kept]), sent.dispatchRework.map((r) => r.pr)], [[["A", "rework", true]], [40]])
+  const next = reviewed(40, "pipeline/1-x", "h2", "approve", 2, { reviewExtra: extra, comments: [decided("rework", "h", "Include them")] })
+  const again = plan({ prs: [next], items: [item({ comments: [acted()] }, other, flipped)] }, on)
+  assert.deepEqual([opened(again), again.closeItems, again.refreshItems.map((r) => [r.item, r.pr]), again.applyDefaults], [[], [], [[900, 40]], []])
+  const rewritten = itemIssue(900, { title: "t", body: again.refreshItems[0].actions[0].body }, { comments: [acted()] })
+  assert.deepEqual(parseItem(rewritten).sha, "h2")
+  const second = plan({ prs: [next], items: [rewritten] }, on)
+  assert.deepEqual([second.closeItems, second.applyDefaults.map((d) => [d.item, d.key, d.effect, d.kept])], [[], [[900, "A", "merge", true]]])
+  // an answer other than "close" about a commit that is gone is not applied to the new one
+  const moved = pr(40, "pipeline/1-x", "h2", { comments: [review("h2", "approve", 0), decided("rework", "h", "Include them")], statuses: [status("success")], checkRuns: [{ name: "test", status: "in_progress", conclusion: null }] })
+  const stale = plan({ prs: [moved], items: [item({ comments: [acted(), answer("B")] }, other, flipped)] }, on)
+  assert.deepEqual([stale.applyAnswers, stale.closeItems.map((x) => x.item)], [[], [900]])
+  assert.match(stale.closeItems[0].actions[1].body, /PR #40 has new commits since \(now at `h2`\)/)
+  // ... closing the PR always is
+  const shut = plan({ prs: [moved], items: [item({ comments: [acted(), answer("C")] }, other, flipped)] }, on)
+  assert.deepEqual(shut.applyAnswers.map((a) => [a.key, a.effect, does(a)]), [["C", "close", ["closePr", "comment", "closeIssue", "comment"]]])
+
+  // a level-2 approval without options from the reviewer has no recommendation of its own: it waits
+  const plain = parseItem({ number: 1, body: prAskItem({ pr: two, review: { level: 2 }, config: on, now, issue: 1 }).body })
+  assert.deepEqual([plain.acts, plain.due], [false, null])
+})
+
 test("level 3, needs_human, a draft: a pr-release item, once, that never defaults", () => {
   const p = plan({
     prs: [

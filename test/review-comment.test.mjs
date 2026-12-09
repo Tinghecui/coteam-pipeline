@@ -88,6 +88,7 @@ test("level 2: the question, the options with the recommended one, and the same 
   const m = parseMark("review", body)
   assert.deepEqual([m.level, m.state, m.waits, m.ask, m.recommend], [2, "pending", null, "Which default should new users get?", 2])
   assert.deepEqual(m.options, options)
+  assert.ok(render(o, { actsNow: true }).body.includes(`**Next**: ${TEXT.next.acts}`))
   // record mode: defaults are not applied
   assert.ok(render(o, { mode: "record" }).body.includes(`**Next**: ${TEXT.next.decision}`))
 })

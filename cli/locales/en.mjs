@@ -95,6 +95,8 @@ export const T = {
     noBrief: (issue) => `(#${issue} has no "Summary" section; for the background and the reason, read #${issue}.)`,
     what: "What this PR does",
     step: (row, rows) => ` (row ${row} of ${rows})`,
+    // What follows a bold label ("**Risk**: ...").
+    colon: ": ",
     decidedTitle: "Decided by the executor",
     decidedHint: " (not in the issue; it chose these itself)",
     decidedNone: "nothing; it followed the issue as written.",

@@ -181,7 +181,7 @@ test("zh: the pull request description and a decision item are written in Chines
   inLocale("zh", () => {
     const body = prBody(out, { issue: 3, files: ["a.js"], model: "m", turns: 4, usd: 0.5 })
     assert.match(body, /^Fixes #3\n\n## 给人看的\n\n\*\*这个 PR 做了什么\*\*：?/)
-    assert.match(body, /\*\*执行员自己定的\*\*: 没有，完全照 issue 写的做。/)
+    assert.match(body, /\*\*执行员自己定的\*\*：没有，完全照 issue 写的做。/)
     assert.match(body, /> 由管线的执行员写的（m，4 轮，约 \$0\.50）。/)
     assert.match(body, /## 证据（先红后绿）/)
     assert.match(plainOf(body), /^\*\*这个 PR 做了什么\*\*/)

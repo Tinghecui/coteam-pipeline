@@ -239,12 +239,12 @@ export function plainBlock(out, meta) {
   const notVerified = plainItems(out?.not_verified)
   const lines = []
   if (specRow) lines.push(stripMarks(meta.brief) || P.noBrief(meta.issue), "", "---", "")
-  lines.push(`**${P.what}**${specRow && Number(meta.rows) > 0 ? P.step(meta.row, meta.rows) : ""}: ${plainLine(p.what)}`, "")
-  if (decided.length) lines.push(`**${P.decidedTitle}**${P.decidedHint}:`, "", ...decided.map((x) => `- ${x}`), "")
-  else lines.push(`**${P.decidedTitle}**: ${P.decidedNone}`, "")
-  lines.push(`**${P.risk}**: ${plainLine(p.risk)}`, "", `**${P.verify}**: ${plainLine(p.verify)}`, "")
-  if (notVerified.length) lines.push(`**${P.notVerifiedTitle}**:`, "", ...notVerified.map((x) => `- ${x}`))
-  else lines.push(`**${P.notVerifiedTitle}**: ${P.notVerifiedNone}`)
+  lines.push(`**${P.what}**${specRow && Number(meta.rows) > 0 ? P.step(meta.row, meta.rows) : ""}${P.colon}${plainLine(p.what)}`, "")
+  if (decided.length) lines.push(`**${P.decidedTitle}**${P.decidedHint}${P.colon.trim()}`, "", ...decided.map((x) => `- ${x}`), "")
+  else lines.push(`**${P.decidedTitle}**${P.colon}${P.decidedNone}`, "")
+  lines.push(`**${P.risk}**${P.colon}${plainLine(p.risk)}`, "", `**${P.verify}**${P.colon}${plainLine(p.verify)}`, "")
+  if (notVerified.length) lines.push(`**${P.notVerifiedTitle}**${P.colon.trim()}`, "", ...notVerified.map((x) => `- ${x}`))
+  else lines.push(`**${P.notVerifiedTitle}**${P.colon}${P.notVerifiedNone}`)
   return lines.join("\n")
 }
 

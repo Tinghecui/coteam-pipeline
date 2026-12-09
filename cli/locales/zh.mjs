@@ -81,6 +81,7 @@ export const T = {
     noBrief: (issue) => `（#${issue} 没有「给人看的」一节；背景和原因请看 #${issue}。）`,
     what: "这个 PR 做了什么",
     step: (row, rows) => `（第 ${row} 行，共 ${rows} 行）`,
+    colon: "：",
     decidedTitle: "执行员自己定的",
     decidedHint: "（issue 里没写，它自己选的）",
     decidedNone: "没有，完全照 issue 写的做。",

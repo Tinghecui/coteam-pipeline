@@ -585,6 +585,27 @@ formatter), and what it leaves is what is committed. Each `stack.setup` and `sta
 line gets `$PIPELINE_BASE_SHA`, the commit of the base branch the change stands on, so a
 line can work on the change alone: `git diff --name-only "$PIPELINE_BASE_SHA" -- '*.rs'`.
 
+## A CI that fails now and then
+
+When a check of a pull request fails, the pipeline sends the failure to the executor, which
+costs a run even when the failure had nothing to do with the change (a network hiccup, a
+test that is flaky). With
+
+```yaml
+ci:
+  flaky_reruns: 2
+```
+
+the dispatcher first runs the failed jobs again, up to that many times for one head commit,
+and only then sends the failure back. Each rerun is said in a comment on the pull request.
+
+- Only checks that are GitHub Actions runs of this repository can be run again. If anything
+  else on the head failed too (a commit status, another service's check), nothing is rerun
+  and the failure goes to the executor at once.
+- A rejection by the reviewer or a change an owner asked for is never held back by this.
+- After asking for a rerun the dispatcher leaves the pull request alone for 10 minutes: the
+  old failure stays on the head for a moment.
+
 ## Merge only what is up to date
 
 By default the pipeline merges an approved pull request as soon as its CI is green, even

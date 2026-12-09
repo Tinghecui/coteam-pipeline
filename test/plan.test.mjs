@@ -1626,3 +1626,33 @@ test("review.shadow: a second opinion is asked once for a head, a few a round, a
   const un = { at: ago(10), role: "reviewer", agent: "claude", pr: 40, turns: 0, usd: 0, outcome: "unavailable", unavailable: "quota" }
   assert.deepEqual(asked(plan({ shadowPrs, ledger: [un] })), [])
 })
+
+test("ci.flaky_reruns: a failed CI is run again before the failure goes back to the executor", () => {
+  const flaky = cfg({ ci: { base_checks: [], log_repos: [], flaky_reruns: 2 } })
+  const bad = (o = {}) => ({ name: "unit", status: "completed", conclusion: "failure", run: 501, ...o })
+  const tried = (attempt, min, sha = "h") => c(mark("rerun", { sha, attempt, check: "unit" }), { at: ago(min) })
+  const the = (comments = [], checkRuns = [bad(), bad({ name: "lint" }), bad({ name: "e2e", run: 502 })], o = {}) => reviewed(40, "pipeline/1-x", "h", "approve", 0, { checkRuns, ...o, comments: [...(o.comments || []), ...comments] })
+  // first failure: the record, then each failed run once; nothing is sent back
+  const first = plan({ prs: [the()] }, flaky)
+  assert.deepEqual(first.rerunChecks.map((r) => [r.pr, r.attempt, r.of, r.actions.map((a) => a.do), r.actions.slice(1).map((a) => a.run)]), [[40, 1, 2, ["comment", "rerunFailed", "rerunFailed"], [501, 502]]])
+  assert.deepEqual(parseMark("rerun", first.rerunChecks[0].actions[0].body), { sha: "h", attempt: 1, check: "unit" })
+  assert.deepEqual(first.dispatchRework, [])
+  assert.match(first.board.find((e) => e.pr === 40).text, /failed jobs are being run again \(1 of 2\)/)
+  // just asked for: the old failure is still shown, and is left alone
+  const settling = plan({ prs: [the([tried(1, 3)])] }, flaky)
+  assert.deepEqual([settling.rerunChecks, settling.dispatchRework], [[], []])
+  // failed again after the first rerun: the second; after the second: the executor
+  assert.deepEqual(plan({ prs: [the([tried(1, 30)])] }, flaky).rerunChecks.map((r) => r.attempt), [2])
+  const spent = plan({ prs: [the([tried(1, 60), tried(2, 30)])] }, flaky)
+  assert.deepEqual([spent.rerunChecks, reworksOf(spent)], [[], [[40, 1]]])
+  // the last rerun is given its time too
+  assert.deepEqual(reworksOf(plan({ prs: [the([tried(1, 60), tried(2, 3)])] }, flaky)), [])
+  // reruns of an earlier head do not count for this one
+  assert.deepEqual(plan({ prs: [the([tried(1, 60, "old"), tried(2, 50, "old")])] }, flaky).rerunChecks.map((r) => r.attempt), [1])
+  // a failure that is not a run of this repository's Actions cannot be run again: sent back at once
+  assert.deepEqual(reworksOf(plan({ prs: [the([], [bad(), { name: "other-ci", status: "completed", conclusion: "failure" }])] }, flaky)), [[40, 1]])
+  assert.deepEqual(reworksOf(plan({ prs: [the([], [bad()], { statuses: [{ context: "pipeline/review", state: "success" }, { context: "deploy", state: "failure" }] })] }, flaky)), [[40, 1]])
+  // a rejection is the executor's in any case, and without the key nothing is run again
+  assert.deepEqual(plan({ prs: [reviewed(41, "pipeline/2-x", "h", "reject", 0, { checkRuns: [bad()] })] }, flaky).rerunChecks, [])
+  assert.deepEqual([plan({ prs: [the()] }).rerunChecks, reworksOf(plan({ prs: [the()] }))], [[], [[40, 1]]])
+})

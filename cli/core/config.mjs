@@ -49,7 +49,9 @@ export const DEFAULTS = deepFreeze({
   // waits for them to be green; their failing is never sent back to the executor.
   // log_repos: other repositories ("owner/name") whose GitHub Actions logs a failed check may
   // link to and the executor is shown. This repository's own are always read.
-  ci: { base_checks: [], log_repos: [] },
+  // flaky_reruns: how many times the failed jobs of a pull request's CI are run again before
+  // the failure is sent back to the executor (0 = never; GitHub Actions checks only).
+  ci: { base_checks: [], log_repos: [], flaky_reruns: 0 },
   // require_up_to_date: a pull request behind the base branch is brought up to date before
   // it is merged (GitHub's update-branch); its review carries over unless the base changed
   // files the pull request changes too.
@@ -163,7 +165,7 @@ const SCHEMA = {
   hooks: { review_extra: hookProblem },
   review: { independent: yesNo, shadow: (v) => list(v) || (v.every((x) => /^[A-Za-z0-9][A-Za-z0-9._/-]*$/.test(x)) ? "" : "must be a list of branch name prefixes such as team/") },
   risk: { forbidden: list, forbidden_except_new: list, level3: riskList, level2: riskList, level1: riskList },
-  ci: { base_checks: list, log_repos: (v) => list(v) || (v.every((x) => /^[\w.-]+\/[\w.-]+$/.test(x)) ? "" : "must be a list of owner/name") },
+  ci: { base_checks: list, log_repos: (v) => list(v) || (v.every((x) => /^[\w.-]+\/[\w.-]+$/.test(x)) ? "" : "must be a list of owner/name"), flaky_reruns: int(0, 5) },
   merge: {
     method: oneOf("squash", "merge", "rebase"),
     // Level 3 is released by an owner and nobody else, so it can never be in the automatic range.

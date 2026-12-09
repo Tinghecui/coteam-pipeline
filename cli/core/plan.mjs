@@ -153,6 +153,9 @@ export const PROBE_OK_MS = 20 * 60000
 // With a chain of reviewers: a review run that is still not over this many minutes past
 // limits.reviewer_minutes is cancelled (the two jobs around the agent's take a few minutes).
 export const REVIEW_STUCK_MIN = 40
+// ci.flaky_reruns: after the failed jobs were started again, the checks on the head still
+// show the old failure for a moment. The failure is not looked at again for this long.
+export const RERUN_SETTLE_MS = 10 * 60000
 // review.shadow: second opinions asked for in one round at most, tries for one head, and how
 // long after a review run for a pull request the next one is asked for (a run can end
 // without leaving a comment: a conflict with the base, the day's limit).
@@ -202,6 +205,7 @@ export function emptyPlan(mode) {
     notices: [],
     closeIssues: [],
     openItems: [],
+    rerunChecks: [],
     cancelRuns: [],
     dispatchReview: [],
     dispatchRework: [],
@@ -240,6 +244,23 @@ const ownStatus = (pr, context) => String(ownStatusOf(pr, context)?.state || "")
 // skipped run is not a failure of the change (mergeable() still waits for it to be green).
 // The pipeline's own jobs are not checks of the change at all (decide.mjs ciRuns), and neither
 // are the checks that follow the base branch (ci.base_checks).
+// The GitHub Actions runs behind everything that failed on the head, when every failure is
+// one of them (ci.flaky_reruns can start those again): [run id, ...]. Otherwise null: a failed
+// commit status, or a check of another service, does not go away by running Actions again.
+function failedRuns(pr, config) {
+  const context = config.status_context
+  const failed = ciRuns(pr.checkRuns, context).filter((r) => !isBaseCheck(config, r.name) && r.status === "completed" && FAILED_CONCLUSIONS.includes(r.conclusion))
+  if (!failed.length || failed.some((r) => !(Number(r.run) > 0))) return null
+  const newest = new Map()
+  const t = (x) => String(x.updated_at || x.created_at || "")
+  for (const s of pr.statuses || []) {
+    if (s.context === context || isBaseCheck(config, s.context)) continue
+    const cur = newest.get(s.context)
+    if (!cur || t(s) > t(cur)) newest.set(s.context, s)
+  }
+  for (const s of newest.values()) if (s.state === "failure" || s.state === "error") return null
+  return [...new Set(failed.map((r) => Number(r.run)))]
+}
 function failedCheck(pr, config) {
   const context = config.status_context
   for (const r of ciRuns(pr.checkRuns, context)) if (!isBaseCheck(config, r.name) && r.status === "completed" && FAILED_CONCLUSIONS.includes(r.conclusion)) return { name: r.name, result: r.conclusion === "failure" ? "failed" : r.conclusion.replace(/_/g, " ") }
@@ -647,6 +668,22 @@ export function planTick(state, config, now = new Date()) {
           : pr.mergeable === false || pr.mergeable_state === "dirty"
             ? TEXT.why.conflict
             : ""
+    // ci.flaky_reruns: a failed CI, and nothing else against the head, is first run again.
+    const reruns = Number(config.ci?.flaky_reruns) || 0
+    if (reruns > 0 && check && why === TEXT.why.check(check.name, check.result) && !fixRunning) {
+      const tried = findMarks("rerun", cs).filter((m) => m.sha === head)
+      const last = tried[tried.length - 1]
+      const runs = failedRuns(pr, config)
+      if (last && nowMs - ms(last.at) < RERUN_SETTLE_MS) {
+        out.show = { state: "checks", text: B.rerun(check.name, tried.length, reruns) }
+        return out
+      }
+      if (runs && tried.length < reruns) {
+        out.rerun = { pr: n, sha: head, check: check.name, runs, attempt: tried.length + 1, of: reruns }
+        out.show = { state: "checks", text: B.rerun(check.name, tried.length + 1, reruns) }
+        return out
+      }
+    }
     if (why) {
       if (fixRunning) {
         out.notes.push(TEXT.note.fixRunning(`PR #${n}`))
@@ -973,6 +1010,12 @@ export function planTick(state, config, now = new Date()) {
           { do: "status", sha: c.sha, state: c.status.state || "pending", context, description: TEXT.status.carried(from7, c.status.description || "").slice(0, 140), ...(c.statusOnly ? {} : { link: "comment" }) },
         ],
       })
+    }
+    if (res.rerun) {
+      const r = res.rerun
+      // The record first: a rerun that could not be started still counts, so a run that can
+      // never be started again does not hold the failure back for ever.
+      plan.rerunChecks.push({ ...r, actions: [{ do: "comment", on: n, body: `${mark("rerun", { sha: r.sha, attempt: r.attempt, check: r.check })}\n${TEXT.comment.rerun(r.check, r.attempt, r.of)}` }, ...r.runs.map((run) => ({ do: "rerunFailed", run }))] })
     }
     if (res.rework) reworkCands.push({ ...res.rework, ...tie })
     if (res.review) reviewCands.push(res.review)

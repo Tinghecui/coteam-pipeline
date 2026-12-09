@@ -499,6 +499,7 @@ export const PLAN_TEXT = {
     released: (tag) => `Released in ${tag}.`,
     releaseTry: (tag) => `Releasing ${tag}, which contains this pull request.`,
     issueReleased: (pr, tag) => `PR #${pr} is released in ${tag}.`,
+    rerun: (check, attempt, of) => `The check "${check}" failed. Its failed jobs are run again (${attempt} of ${of}) before anything is sent back to the executor.`,
     carried: (from, head, base) => `The review of ${from} carries over to ${head}: that commit only merges \`${base}\` in, and \`${base}\` changed none of the files this pull request changes.`,
   },
   status: {
@@ -534,6 +535,7 @@ export const PLAN_TEXT = {
     updating: (behind, base) => `approved; ${behind} commit${behind === 1 ? "" : "s"} behind ${base}: brought up to date, merged once CI is green again`,
     behindUnknown: "approved; whether it is behind the base branch could not be read",
     updateFailed: (base) => `approved, but it could not be brought up to date with ${base}; a person has to (the "Update branch" button), then it goes on by itself`,
+    rerun: (check, attempt, of) => `the check "${check}" failed; its failed jobs are being run again (${attempt} of ${of})`,
     carried: (from) => `the review of ${from} carries over (only the base branch was merged in); waiting for CI`,
     statusLag: "approved; waiting for the review status to catch up",
     item: (n, due) => `waits for an owner: decision item #${n}${due ? `; the recommended option applies ${due}` : ""}`,
@@ -730,6 +732,7 @@ export const TICK_TEXT = {
     merge: (e) => `merge PR #${e.pr} (${e.by})`,
     carry: (e) => `carry the review of ${e.from.slice(0, 7)} over to ${e.sha.slice(0, 7)} on PR #${e.pr}`,
     update: (e) => `bring PR #${e.pr} up to date (${e.behind} behind)`,
+    rerunChecks: (e) => `run the failed jobs of "${e.check}" on PR #${e.pr} again (${e.attempt} of ${e.of})`,
     cancelRuns: (e) => `cancel review run ${e.run}, not finished after ${e.minutes} minutes`,
     dispatchReview: (e) => `dispatch the review of PR #${e.pr} (attempt ${e.attempt})`,
     dispatchRework: (e) => `dispatch rework ${e.attempt} of PR #${e.pr}: ${e.why}`,

@@ -283,6 +283,8 @@ export function planTick(state, config, now = new Date()) {
   const closedPrs = (state.closedPrs || []).filter((p) => issueOfBranch(p.head?.ref, prefix) > 0).map((p) => ({ ...p, labels: namesOf(p.labels) }))
   const ledger = state.ledger || []
   const issuesByNo = new Map(issues.map((i) => [i.number, i]))
+  // Open issues an open item is about, with the work label taken off (gathered by the tick).
+  const pausedIssues = new Set((state.pausedIssues || []).map(Number))
   const prsByNo = new Map(prs.map((p) => [p.number, p]))
   const issueOf = (pr) => issueOfBranch(pr.head?.ref, prefix)
   const rowOf = (pr) => rowOfBranch(pr.head?.ref, prefix)?.row || 0
@@ -486,6 +488,16 @@ export function planTick(state, config, now = new Date()) {
     if (it.kind === "stuck") {
       const issue = issuesByNo.get(target)
       if (!issue) {
+        // The work label taken off an open issue is a pause, not the end of it: closing the
+        // item here would mean it is never asked again once the label is back ("asked
+        // before"), and the issue would sit there with nobody told. The item is kept, its
+        // answers unread, and says so once.
+        if (pausedIssues.has(target)) {
+          note(TEXT.note.paused(target, L.work, it.number))
+          plan.waiting.push({ item: it.number, kind: it.kind, issue: target, due: null, hold: true })
+          if (!findMarks("paused", it.comments).length) plan.notices.push({ on: it.number, kind: "paused", actions: [{ do: "comment", on: it.number, body: `${mark("paused", { issue: target })}\n${TEXT.comment.paused(target, L.work)}` }] })
+          continue
+        }
         closeStale(it, TEXT.stale.issueGone(target, L.work))
         continue
       }

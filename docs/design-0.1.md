@@ -542,3 +542,6 @@ recommended option … last = close the PR), `pr-release` (level 3 or needs_huma
 A = release as is, B = rework with the text after `B:`, C = close), `stuck`
 (the executor gave up or ran out of budget: A = try again, counts restart; B = drop,
 remove the work label). `renderItem`, `parseItem`, `parseAnswer(comment, item)`.
+An open `stuck` item whose issue is open without the work label is paused, not stale
+(`state.pausedIssues`, since v0.7.1): it is kept, its answers are not read, and it says so
+once (`paused` mark). Closing it there would mean "asked before" once the label is back.

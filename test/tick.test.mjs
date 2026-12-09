@@ -5,7 +5,7 @@ import { join } from "node:path"
 import { test } from "node:test"
 import { fileURLToPath, pathToFileURL } from "node:url"
 import { DEFAULTS } from "../cli/core/config.mjs"
-import { prReleaseItem } from "../cli/core/items.mjs"
+import { prReleaseItem, stuckItem } from "../cli/core/items.mjs"
 import { mark, parseMark } from "../cli/core/marks.mjs"
 import { cleanPreviews } from "../cli/core/previews.mjs"
 import { save } from "../cli/roles/preview-store.mjs"
@@ -378,6 +378,23 @@ test("gather: the state planTick is given", async () => {
   assert.ok(!named.reads.some((r) => r.startsWith("collaborators") || r === "/user"))
   const both = fakeIo(world(), { env: { PIPELINE_BOT: "bot-a" }, botLogin: "app[bot]" })
   assert.deepEqual((await gather(both.io)).state.markAuthors, ["app[bot]", "bot-a"])
+})
+
+test("gather: an open stuck item whose issue lost the work label is reported as paused; a closed issue is not; an unreadable one is kept", async () => {
+  const w = world()
+  const stuck = (number, about) => {
+    const built = stuckItem({ issue: issue(about), cause: "budget" })
+    return { number, title: built.title, body: built.body, state: "open", created_at: ago(60), user: { login: "bot" }, labels: [label("pipeline:decide")] }
+  }
+  // #1 still carries the label; #81 is open without it; #82 is closed; #83 cannot be read
+  w.items.push(stuck(901, 1), stuck(902, 81), stuck(903, 82), stuck(904, 83))
+  w.others = [{ number: 81, state: "open", labels: [label("bug")] }, { number: 82, state: "closed", labels: [] }]
+  w.failRead = (path) => path === "issues/83"
+  const { io, reads } = fakeIo(w)
+  const { state, problems } = await gather(io)
+  assert.deepEqual(state.pausedIssues, [81, 83])
+  assert.ok(!reads.includes("issues/1"))
+  assert.ok(problems.some((p) => /could not read #83 .*the decision item about it is kept this round/.test(p)))
 })
 
 test("gather: what cannot be read. Runs unreadable = nothing dispatched; the core state unreadable = the round is called off", async () => {

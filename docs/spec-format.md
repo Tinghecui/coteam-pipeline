@@ -185,6 +185,9 @@ above.
 - **The executor says a row cannot be done** (spec and code do not fit, it does not fit in one pull
   request), or a row keeps failing: you get a decision item. Edit the issue, then answer the item.
 - **To stop**: remove the work label. Open pull requests stay as they are; close them yourself.
+  A decision item that asks about the issue itself (the executor is stuck on it) is kept open
+  and says it is paused: put the label back and it carries on where it stopped; close the
+  issue and the item is closed with it.
 - **You do not want a row's pull request**: close it. That row stops and is **not redone
   automatically**; rows that depend on it wait, the others carry on. To have it done again from the
   latest base branch, put the redo label (`labels.redo`, `pipeline:redo` by default) on the closed

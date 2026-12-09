@@ -1172,6 +1172,34 @@ test("a level-2 question survives a rework: held while the PR is on its way to a
   assert.deepEqual(back.applyAnswers.map((x) => [x.item, x.key]), [[900, "A"]])
 })
 
+test("the work label taken off an open issue is a pause: the item is kept, says so once, its answers are not read; label back, it carries on", () => {
+  const five = [1, 2, 3, 4, 5].map((k) => entry(1, 600 + k))
+  const built = stuckItem({ issue: issue(1), cause: "budget" })
+  const item = (o = {}) => itemIssue(900, built, o)
+  // label off, issue open (the tick found it): nothing is closed, nothing dispatched, the owner's answer waits unread
+  const paused = plan({ issues: [], pausedIssues: [1], ledger: five, items: [item({ comments: [answer("A")] })] })
+  assert.deepEqual([paused.closeItems, paused.applyAnswers, opened(paused), fixes(paused)], [[], [], [], []])
+  assert.deepEqual(paused.waiting, [{ item: 900, kind: "stuck", issue: 1, due: null, hold: true }])
+  assert.ok(noted(paused, /#1: paused \(open, the "pipeline" label is off\); item #900 is kept/))
+  assert.deepEqual(paused.notices.map((x) => [x.on, x.kind, does(x)]), [[900, "paused", ["comment"]]])
+  const said = paused.notices[0].actions[0].body
+  assert.match(said, /^<!-- pipeline-paused \{"issue":1\} -->\nPaused: #1 is open but no longer carries the "pipeline" label\./)
+  assert.match(said, /Put the label back on #1 to carry on/)
+  // said once: the next round finds its own word and keeps quiet
+  const quiet = plan({ issues: [], pausedIssues: [1], ledger: five, items: [item({ comments: [c(said, { by: "bot" })] })] })
+  assert.deepEqual([quiet.notices, quiet.closeItems], [[], []])
+  // the label is back: the same item, still the same question, is simply waited on again, and an answer counts
+  const back = plan({ issues: [issue(1)], ledger: five, items: [item({ comments: [c(said, { by: "bot" })] })] })
+  assert.deepEqual([back.closeItems, opened(back)], [[], []])
+  assert.deepEqual(back.waiting, [{ item: 900, kind: "stuck", issue: 1, due: null }])
+  assert.ok(!noted(back, /already asked/))
+  const answered = plan({ issues: [issue(1)], ledger: five, items: [item({ comments: [c(said, { by: "bot" }), answer("A")] })] })
+  assert.deepEqual(answered.applyAnswers.map((x) => x.item), [900])
+  // the issue closed (not in the work list, not paused): the item goes, as before
+  const gone = plan({ issues: [], ledger: five, items: [item()] })
+  assert.match(gone.closeItems[0].why, /#1 is closed or no longer carries the "pipeline" label/)
+})
+
 test("work that waits for the daily budget says so where an owner looks, once a day", () => {
   const spent = [entry(9, 30, { usd: 30, outcome: "pr" })]
   const config = cfg({ limits: { daily_usd: 30 } })

@@ -62,6 +62,8 @@ export function reviewMark(decision, out, meta) {
     ...(human && oneLine(o.ask) ? { ask: oneLine(o.ask) } : {}),
     ...(human && !meta.downgraded && decision.verdict === "approve" && options.length >= 2 ? { options, recommend: Number(o.recommend) } : {}),
     ...(meta.downgraded ? { downgraded: oneLine(meta.downgraded, 300) } : {}),
+    // The level was raised because the change's own author reviewed it (review.independent).
+    ...(meta.sameAuthor ? { same_author: true } : {}),
   }
 }
 
@@ -111,6 +113,7 @@ function render(decision, out, meta) {
   lines.push(`### ${TEXT.title}: ${TEXT.heading(TEXT.verdict[decision.verdict] || String(decision.verdict), decision.level)}`, "")
   lines.push(...(safeText(o.summary) || TEXT.noSummary).split("\n").map((l) => `> ${l}`), "")
   if (meta.downgraded) lines.push(TEXT.downgraded(oneLine(meta.downgraded, 400)), "")
+  if (meta.sameAuthor) lines.push(TEXT.sameAuthor(oneLine(meta.sameAuthor, 40), decision.level), "")
   if (meta.reviewer && (meta.skipped || []).length)
     lines.push(TEXT.standIn(oneLine(meta.reviewer, 40), meta.skipped.map((k) => ({ name: oneLine(k?.name, 40), reason: oneLine(k?.reason, 80), until: oneLine(k?.until, 30) }))), "")
 

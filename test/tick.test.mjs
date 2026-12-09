@@ -133,7 +133,7 @@ test("one round, end to end: reads the state, carries the plan out in a safe ord
   const res = await run({ dry: false }, io)
   assert.equal(res.ok, true, JSON.stringify(res.failures))
   assert.deepEqual(res.failures, [])
-  assert.deepEqual(res.counts, { markRows: 1, applyAnswers: 1, applyDefaults: 0, carry: 0, merge: 2, update: 0, closeItems: 0, refreshItems: 0, labels: 0, closeIssues: 1, release: 0, released: 0, openItems: 1, nudges: 0, notices: 0, prune: 0, interpret: 0, dispatchReview: 1, dispatchRework: 1, dispatchFix: 1 })
+  assert.deepEqual(res.counts, { markRows: 1, applyAnswers: 1, applyDefaults: 0, cancelRuns: 0, carry: 0, merge: 2, update: 0, closeItems: 0, refreshItems: 0, labels: 0, closeIssues: 1, release: 0, released: 0, openItems: 1, nudges: 0, notices: 0, prune: 0, interpret: 0, dispatchReview: 1, dispatchRework: 1, dispatchFix: 1 })
   assert.deepEqual(short(calls), [
     // bookkeeping first: the merged PR is recorded on its issue
     "POST issues/6/comments",
@@ -430,7 +430,7 @@ test("gather: what cannot be read. Runs unreadable = nothing dispatched; the cor
 })
 
 test("the lists are carried out in the documented order and every list has its wording", async () => {
-  assert.deepEqual(ORDER, ["markRows", "applyAnswers", "applyDefaults", "carry", "merge", "update", "closeItems", "refreshItems", "labels", "closeIssues", "release", "released", "openItems", "nudges", "notices", "prune", "interpret", "dispatchReview", "dispatchRework", "dispatchFix"])
+  assert.deepEqual(ORDER, ["markRows", "applyAnswers", "applyDefaults", "carry", "merge", "update", "closeItems", "refreshItems", "labels", "closeIssues", "release", "released", "openItems", "nudges", "notices", "prune", "interpret", "cancelRuns", "dispatchReview", "dispatchRework", "dispatchFix"])
   const { TEXT } = await import("../cli/roles/tick.mjs")
   const { emptyPlan } = await import("../cli/core/plan.mjs")
   for (const list of ORDER) {
@@ -682,4 +682,20 @@ test("gather: labels.work_also is read label by label, an issue with two of them
   assert.equal(numbers.filter((n) => n === first.number).length, 1)
   assert.ok(numbers.includes(91))
   assert.ok(reads.some((p) => p.startsWith("issues?state=open&labels=ready&")))
+})
+
+test("execute: a review run to cancel is cancelled; one that is already over is not a failure", async () => {
+  const { io, calls } = fakeIo({})
+  const out = await execute({ cancelRuns: [{ run: 71, minutes: 80, actions: [{ do: "cancelRun", run: 71 }] }] }, io)
+  assert.deepEqual([out.failures, short(calls)], [[], ["POST actions/runs/71/cancel"]])
+  const over = fakeIo({})
+  over.io.gh.post = () => {
+    throw new Error("POST actions/runs/71/cancel: 409 Cannot cancel a workflow run that is completed")
+  }
+  assert.deepEqual((await execute({ cancelRuns: [{ run: 71, actions: [{ do: "cancelRun", run: 71 }] }] }, over.io)).failures, [])
+  const broken = fakeIo({})
+  broken.io.gh.post = () => {
+    throw new Error("POST actions/runs/71/cancel: 403 Resource not accessible")
+  }
+  assert.match((await execute({ cancelRuns: [{ run: 71, actions: [{ do: "cancelRun", run: 71 }] }] }, broken.io)).failures[0].error, /403/)
 })

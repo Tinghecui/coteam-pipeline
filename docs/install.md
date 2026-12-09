@@ -484,9 +484,17 @@ agents:
 - **`runs_on`** sends that link's job to a machine of your own, for a tool that is logged in
   there. The other links run where `PIPELINE_REVIEWER_RUNS_ON` says. A self-hosted machine
   is refused for a public repository, as for every agent job.
-- **Known gap**: when that machine is switched off, the job waits in GitHub's queue and the
-  hand-over happens only when the job gives up. Until that is closed, keep an eye on a
-  self-hosted reviewer, or leave `runs_on` out.
+- When that machine is switched off, the job waits in GitHub's queue. The dispatcher cancels
+  a review run that is still not over 40 minutes past `limits.reviewer_minutes`; the run's
+  last job then finds no answer and hands the pull request to the next link, as above. (Only
+  with more than one link: a single reviewer has nobody to hand over to.)
+- While the first link cannot be used, the board says so at its top, with how many reviews a
+  stand-in has done since. Nothing else changes: it is tried again by itself.
+- With `review.independent: true` the first link must not be the executor's CLI. A later
+  link may be, as the stand-in. A change it then approves is treated as level 2 at least: an
+  owner is asked "merge it as it is?" in a decision item, and with the default rule for
+  level 2 it merges when nobody answers in time. The review comment says that the author
+  reviewed its own change.
 - The answerer (`answers.agent`) uses the first link that is a CLI.
 
 **A command** is a program that reviews in place of an agent CLI: a wrapper around another

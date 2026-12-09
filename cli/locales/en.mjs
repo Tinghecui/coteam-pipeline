@@ -360,6 +360,9 @@ export const REVIEW_TEXT = {
   pathRule: (path, level, glob) => `\`${path}\` is level ${level} (rule \`${glob}\`)`,
   morePaths: (n) => `and ${n} more file${n === 1 ? "" : "s"}`,
   downgraded: (why) => `**Not taken as an approval**: ${why}. An owner has to look instead.`,
+  // review.independent with a chain: the stand-in that reviewed is the CLI that wrote the change.
+  sameAuthor: (name, level) => `**Level raised to ${level}**: ${name} reviewed this change and ${name} wrote it. \`review.independent\` asks for a reviewer that is not the author, and the ones before it in the chain could not be used.`,
+  sameAuthorAsk: (name) => `This change was written and reviewed by the same agent (${name}), because the first reviewer could not be used. Merge it as it is?`,
   // A chain of reviewers: this one reviewed in place of the ones before it. skipped: [{ name, reason, until }]
   standIn: (name, skipped) => `**Reviewed by ${name}**, standing in for ${skipped.map((k) => `${k.name} (cannot be used: ${k.reason}${k.until ? `, tried again after ${k.until}` : ""})`).join(", ")}.`,
   ask: "**For the owner to decide**",
@@ -569,6 +572,8 @@ export const PLAN_TEXT = {
     needsText: (item, key) => `item #${item}: option ${key} needs a sentence; asked for one`,
     runsUnknown: (what) => `could not read the ${what} runs: no ${what} is dispatched this round`,
     ghost: (id, minutes) => `run ${id} has been queued for ${minutes} minutes without a job (a ghost run): ignored`,
+    reviewStuck: (id, minutes) => `review run ${id} has not finished after ${minutes} minutes (its reviewer's machine may be off): cancelled, so that the next reviewer in the chain takes over`,
+    standIn: (name, reason, since, reviews) => `the reviewer ${name} cannot be used (${unavailableWhy(reason)}) since ${since}; ${reviews} review(s) by a stand-in since then`,
     unattributed: (ids) => `nothing is dispatched this round: run ${ids.join(", ")} is queued or starting and does not say yet which issue it is for`,
     cooling: (reason, until) => `the agent cannot be used right now (${unavailableWhy(reason)}): nothing is dispatched until ${until}`,
     // Named in note.cooling when only the reviewer's CLI is out.
@@ -663,6 +668,9 @@ export const BOARD_TEXT = {
     `**Mode:** \`${mode}\` · **Today (UTC):** ${spent} of ${cap}, ${runs} agent run${runs === 1 ? "" : "s"}${maxRuns ? ` of ${maxRuns}` : ""} · **Executor runs going:** ${running} of ${parallel}`,
   record: 'Mode "record": the pipeline writes code, opens pull requests and reviews them, but merges nothing and takes no decision by default.',
   held: (why) => `Nothing new starts right now. ${why.charAt(0).toUpperCase()}${why.slice(1)}.`,
+  // A chain of reviewers whose first link is out. reviews: how many a stand-in has done since.
+  standIn: (name, reason, since, reviews) =>
+    `**The reviewer ${name} cannot be used** (${unavailableWhy(reason)}) since ${since}. ${reviews ? `${reviews} review${reviews === 1 ? " was" : "s were"} done by a stand-in since then.` : "The next reviewer in the chain stands in."} It is tried again by itself; if this stays, look at its login or its machine.`,
   failures: (n) => `${n} step${n === 1 ? "" : "s"} of the last round failed; the run's log says which.`,
   empty: (label) => `Nothing is in progress. Put the "${label}" label on an issue to hand it to the pipeline.`,
   group: { person: "Needs a person", moving: "Moving", waiting: "Waiting", verify: "Merged, waiting for verification", unreleased: "Merged, waiting for a release", released: "Released (last 7 days)", idle: "Nothing to do" },
@@ -714,6 +722,7 @@ export const TICK_TEXT = {
     merge: (e) => `merge PR #${e.pr} (${e.by})`,
     carry: (e) => `carry the review of ${e.from.slice(0, 7)} over to ${e.sha.slice(0, 7)} on PR #${e.pr}`,
     update: (e) => `bring PR #${e.pr} up to date (${e.behind} behind)`,
+    cancelRuns: (e) => `cancel review run ${e.run}, not finished after ${e.minutes} minutes`,
     dispatchReview: (e) => `dispatch the review of PR #${e.pr} (attempt ${e.attempt})`,
     dispatchRework: (e) => `dispatch rework ${e.attempt} of PR #${e.pr}: ${e.why}`,
     dispatchFix: (e) => `dispatch the executor for #${e.issue}${e.row ? ` row ${e.row}` : ""}`,

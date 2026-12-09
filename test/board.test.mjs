@@ -98,3 +98,11 @@ test("board: merged work waiting for verification, for a release, and released, 
   const heads = body.split("\n").filter((l) => l.startsWith("## "))
   assert.deepEqual(heads, ["## Moving (1)", "## Merged, waiting for verification (1)", "## Merged, waiting for a release (1)", "## Released (last 7 days) (1)"])
 })
+
+test("board: a chain of reviewers whose first link is out is said at the top", () => {
+  const standIn = { name: "gem", reason: "login", since: "2026-11-22T08:00:00Z", reviews: 3 }
+  const body = renderBoard({ plan: planWith({ standIn }), config, now })
+  assert.match(body, /^> \*\*The reviewer gem cannot be used\*\* \(.*\) since 2026-11-22T08:00:00Z\. 3 reviews were done by a stand-in since then\./m)
+  assert.match(renderBoard({ plan: planWith({ standIn: { ...standIn, reviews: 0 } }), config, now }), /The next reviewer in the chain stands in\./)
+  assert.ok(!sameBoard(body, renderBoard({ plan: planWith(), config, now })))
+})

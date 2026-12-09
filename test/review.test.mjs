@@ -672,3 +672,27 @@ test("one reviewer, as before: no reviewer name in the comment or the mark", asy
   assert.equal(parseMark("review", body).reviewer, undefined)
   assert.equal(f.calls.ledger[0].agent, "claude")
 })
+
+test("review.independent with a chain: a stand-in that wrote the change raises the level to 2 and asks an owner", async () => {
+  const independent = (on) => chained({ review: { independent: on } })
+  const answer = { ok: true, output: good(), usage: { turns: 9, usd: 0.3, models: ["big"] }, rc: 0 }
+  const f = fake({ cfg: independent(true), ledger: [gemUnavailable], claude: answer })
+  const r = await run({ pr: 7 }, f.io)
+  assert.deepEqual([r.verdict, r.level, r.state], ["approve", 2, "pending"])
+  const body = f.comments()[0].body
+  assert.match(body, /\*\*Level raised to 2\*\*: claude reviewed this change and claude wrote it\./)
+  assert.ok(body.includes("written and reviewed by the same agent (claude)"))
+  const m = parseMark("review", body)
+  assert.deepEqual([m.level, m.same_author, m.instead_of], [2, true, ["gem"]])
+  assert.ok(f.calls.log.some((l) => /level raised to 2: claude wrote the change and reviewed it/.test(l)))
+  // without review.independent the stand-in's approval stands as it is
+  const off = fake({ cfg: independent(false), ledger: [gemUnavailable], claude: answer })
+  const plain = await run({ pr: 7 }, off.io)
+  assert.deepEqual([plain.level, plain.state, parseMark("review", off.comments()[0].body).same_author], [good().level, "success", undefined])
+  // the first link itself reviewed: it is not the author, nothing is raised
+  const first = fake({ cfg: independent(true), claude: answer })
+  assert.equal((await run({ pr: 7 }, first.io)).level, good().level)
+  // a rejection stays a rejection
+  const no = fake({ cfg: independent(true), ledger: [gemUnavailable], claude: { ...answer, output: good({ verdict: "reject", problems: [{ file: "a.js", line: 1, what: "wrong" }] }) } })
+  assert.equal((await run({ pr: 7 }, no.io)).verdict, "reject")
+})

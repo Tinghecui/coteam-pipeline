@@ -418,6 +418,12 @@ export const REVIEW_TEXT = {
 // ---- cli/core/plan.mjs ----
 // 调度台写的评论，和每一轮的备注。
 export const PLAN_TEXT = {
+  followup: {
+    title: (pr, title) => `PR #${pr} 的跟进项${title ? `：${title}` : ""}`,
+    intro: (pr, issue) => `#${pr}${issue ? `（对应 #${issue}）` : ""} 的审查记下了下面这些。它们都没拦住合并；每一条要不要处理，得有人定。`,
+    kind: { test: "测试", existing: "原来就有", summary: "给人看的", evidence: "证据", other: "别的" },
+    outro: "合并以后由管线开的。它不会被当成活来做：哪条要做，给这个 issue 打上工作标签，或者拆成新的 issue。",
+  },
   off: "mode 是「off」：什么都不安排",
   record: {
     merge: (n, level) => `只记录：PR #${n}（${level} 级）本来这时候会合并`,
@@ -540,6 +546,7 @@ export const PLAN_TEXT = {
     runsUnknown: (what) => `读不出 ${what} 的运行记录：这一轮不派 ${what}`,
     ghost: (id, minutes) => `运行 ${id} 排了 ${minutes} 分钟还没有 job（空壳运行）：不管它`,
     shadow: (prs) => `派了第二意见审查（review.shadow）：${prs.map((n) => `#${n}`).join("、")}`,
+    followups: (pr, n) => `PR #${pr}：审查里记下的 ${n} 条跟进项，合并后开成一个 issue`,
     reviewStuck: (id, minutes) => `审查运行 ${id} 过了 ${minutes} 分钟还没结束（审查员那台机器可能没开）：取消它，让链上的下一个审查员接手`,
     standIn: (name, reason, since, reviews) => `审查员 ${name} 用不了（${unavailableWhy(reason)}），从 ${since} 起；这之后替补审了 ${reviews} 次`,
     unattributed: (ids) => `这一轮什么都不派：运行 ${ids.join("、")} 在排队或者正在起，还没说是给哪个 issue 的`,

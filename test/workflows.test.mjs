@@ -88,18 +88,30 @@ test("the dispatcher never receives the model key", () => {
 test("the reusable workflows declare the secrets they use and nothing else", () => {
   for (const f of REUSABLE) {
     const used = [...new Set([...code(f.text).matchAll(/\$\{\{\s*secrets\.(\w+)\s*\}\}/g)].map((m) => m[1]))].sort()
-    assert.deepEqual(used, f.name === "tick" ? ["PIPELINE_APP_KEY"] : ["ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN", "OPENAI_API_KEY", "OPENAI_BASE_URL", "PIPELINE_APP_KEY"], f.path)
+    assert.deepEqual(used, f.name === "tick" ? ["PIPELINE_APP_KEY", "PIPELINE_HOOK_SECRET"] : ["ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN", "OPENAI_API_KEY", "OPENAI_BASE_URL", "PIPELINE_APP_KEY"], f.path)
     // The bot's key is required; a model credential is not (a self-hosted runner can use its own CLI's login).
     for (const s of used) assert.match(code(f.text), new RegExp(`^      ${s}:\\n(?:        description: .*\\n)?        required: ${s === "PIPELINE_APP_KEY"}$`, "m"), `${f.path} ${s}`)
     if (f.name !== "tick") for (const s of ["ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN", "OPENAI_API_KEY", "OPENAI_BASE_URL"]) for (const j of jobsOf(f.text)) assert.equal(code(j.text).includes(`secrets.${s}`), j.id === "agent", `${f.path} ${j.id} ${s}`)
     // The workflow's own token goes to one step only: the agent's, which fetches the code with it.
     assert.ok(!/GITHUB_TOKEN/.test(code(f.text)), f.path)
-    assert.deepEqual(code(f.text).match(/.*github\.token.*/g) || [], f.name === "tick" ? [] : ["          PIPELINE_TOKEN: ${{ github.token }}"], f.path)
+    assert.deepEqual(code(f.text).match(/.*github\.token.*/g) || [], f.name === "tick" ? ["          PIPELINE_HOOK_GH_TOKEN: ${{ github.token }}", "          PIPELINE_HOOK_GH_TOKEN: ${{ github.token }}"] : ["          PIPELINE_TOKEN: ${{ github.token }}"], f.path)
   }
 })
 
 test("three jobs: the bot's key and the agent never share a machine", () => {
-  assert.deepEqual(jobsOf(REUSABLE[0].text).map((j) => j.id), ["tick"])
+  // The dispatcher: its own job holds the key and runs no code of the repository; the hooks
+  // of a round are the repository's code and run in the two jobs next to it, without the key.
+  assert.deepEqual(jobsOf(REUSABLE[0].text).map((j) => j.id), ["round_before", "tick", "round_after"])
+  for (const id of ["round_before", "round_after"]) {
+    const j = job(REUSABLE[0], id)
+    assert.ok(!/PIPELINE_APP|PIPELINE_BOT/.test(j), `${id}: the bot's key in a hook's job`)
+    assert.match(j, /^    if: \$\{\{ .*inputs\.round_hooks.* \}\}$/m, `${id}: only when asked for`)
+    assert.match(j, /cli\/main\.mjs" round (before|after)/, id)
+  }
+  const dispatcher = job(REUSABLE[0], "tick")
+  assert.ok(!/PIPELINE_HOOK_SECRET|github\.token|round (before|after)/.test(dispatcher), "the dispatcher's job runs no hook and gets none of its credentials")
+  assert.match(dispatcher, /^    needs: round_before\n    if: \$\{\{ !cancelled\(\) \}\}$/m)
+  assert.match(dispatcher, /PIPELINE_ROUND: \$\{\{ needs\.round_before\.outputs\.data \}\}/)
   for (const f of REUSABLE.filter((r) => AGENT_ROLES.includes(r.name))) {
     assert.deepEqual(jobsOf(f.text).map((j) => j.id), ["prepare", "agent", "publish"], f.path)
     const [prepare, agent, publish] = ["prepare", "agent", "publish"].map((id) => job(f, id))
@@ -212,7 +224,7 @@ test("each reusable workflow runs exactly its command, with numbers passed throu
   const dirs = { order: '--order="$RUNNER_TEMP/pipeline-order"', result: '--result="$RUNNER_TEMP/pipeline-result"' }
   // the first script is the one that takes the numbers; then the agent's and the publishing job's
   const want = {
-    tick: [`${engine} tick --dry="$DRY"`],
+    tick: [`          ${engine} round before --out "$RUNNER_TEMP/round.json"\n          echo "data=$(head -n 1 "$RUNNER_TEMP/round.json")" >> "$GITHUB_OUTPUT"\n`, `${engine} tick --dry="$DRY"`, `${engine} round after`],
     fix: [`${engine} fix prepare --issue="$ISSUE" --row="$ROW" --pr="$PR" --dry="$DRY" ${dirs.order}`, `${engine} fix agent ${dirs.order} ${dirs.result}`, `${engine} fix publish ${dirs.order} --sha256="$ORDER_SHA256" ${dirs.result}`],
     review: [`${engine} review prepare --pr="$PR" --dry="$DRY" ${dirs.order}`, `${engine} review agent ${dirs.order} ${dirs.result}`, `${engine} review publish ${dirs.order} --sha256="$ORDER_SHA256" ${dirs.result}`],
     answer: [`${engine} answer prepare --item="$ITEM" --comment="$COMMENT" --dry="$DRY" ${dirs.order}`, `${engine} answer agent ${dirs.order} ${dirs.result}`, `${engine} answer publish ${dirs.order} --sha256="$ORDER_SHA256" ${dirs.result}`],
@@ -241,13 +253,13 @@ test("what the command line makes of the values a workflow passes", async () => 
 test("every job has a fixed timeout and a name the dispatcher can tell from the repository's CI", () => {
   const minutes = {}
   for (const f of REUSABLE) {
-    const suffix = { prepare: "-prepare", agent: "", publish: "-publish", tick: "" }
+    const suffix = { prepare: "-prepare", agent: "", publish: "-publish", tick: "", round_before: "-before", round_after: "-after" }
     for (const j of jobsOf(f.text)) {
       const name = /^    name: (.+)$/m.exec(j.text)?.[1]
       assert.equal(name, `pipeline-${f.name}${suffix[j.id]}`, `${f.path} ${j.id}`)
       assert.match(name, OWN_CHECK)
       assert.match(`pipeline / ${name}`, OWN_CHECK, "as GitHub shows a called job")
-      minutes[j.id === "agent" || j.id === "tick" ? f.name : `${f.name}-${j.id}`] = Number(/^    timeout-minutes: (\d+)$/m.exec(j.text)?.[1])
+      minutes[j.id === "agent" || j.id === "tick" ? f.name : `${f.name}-${j.id}`.replace("tick-round_", "tick-")] = Number(/^    timeout-minutes: (\d+)$/m.exec(j.text)?.[1])
       // Only the agent's job may move to the team's own machine; the jobs that hold the bot's key never do.
       // A reviewer that names its own machine in the config (a link of agents.reviewer) goes there first.
       if (j.id === "agent" && f.name === "review")
@@ -259,6 +271,7 @@ test("every job has a fixed timeout and a name the dispatcher can tell from the 
     assert.ok(!OWN_CHECK.test("build / pipeline-fix-tests"))
   }
   assert.ok(minutes.tick > 0 && minutes.tick <= 30)
+  for (const k of ["tick-before", "tick-after"]) assert.ok(minutes[k] > 0 && minutes[k] <= 15, k)
   assert.ok(minutes.review > 0 && minutes.review <= 120)
   // GitHub ends a hosted job after 360 minutes whatever the file says.
   assert.ok(minutes.fix >= 180 && minutes.fix <= 360)

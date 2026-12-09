@@ -191,7 +191,7 @@ test("mergeable: no checks at all is green only when the repo is known to have n
 
 test("the pipeline's own jobs are not CI: a dispatcher round that failed, was cancelled or is still going neither blocks a merge nor counts as a check", () => {
   // the job name alone, and as GitHub shows the job of a called workflow: "<caller job> / <job>"
-  for (const name of ["pipeline-tick", "pipeline / pipeline-tick", "pipeline / pipeline-fix", "anything / pipeline-review"]) assert.ok(isOwnCheck(name), name)
+  for (const name of ["pipeline-tick", "pipeline / pipeline-tick", "pipeline / pipeline-fix", "anything / pipeline-review", "pipeline / pipeline-tick-before", "pipeline / pipeline-tick-after"]) assert.ok(isOwnCheck(name), name)
   for (const name of ["test", "build / test", "my-pipeline-tick", "pipeline-tick / test", "pipeline-ticks", "pipeline-tick (push)", "", null, undefined]) assert.ok(!isOwnCheck(name), String(name))
   assert.ok(OWN_CHECK instanceof RegExp)
   const run = (name, status, conclusion = null) => ({ name, status, conclusion })

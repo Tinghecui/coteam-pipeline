@@ -9,6 +9,10 @@
 #     `run:` script. Values reach the engine through `env:` only, and the engine validates them.
 #   - The default GITHUB_TOKEN is used for one thing: the two checkouts. Every write to the
 #     user's repository is made by the engine with the bot token it mints from PIPELINE_APP_KEY.
+#   - The job that holds PIPELINE_APP_KEY (pipeline-tick) runs no code of the user's repository.
+#     The repository's own hooks of a round run in the two jobs next to it, which never see
+#     that key; what they say crosses to the dispatcher as a job output, and the engine reads
+#     it as data. Keep it that way: no `secrets.PIPELINE_APP_KEY` in a round-* job.
 #   - Third-party actions: only actions/checkout and actions/setup-node, by major version tag.
 #     A user who wants them pinned by commit SHA can fork this repository and pin them there.
 name: tick
@@ -36,17 +40,67 @@ on:
         description: "Print the plan and change nothing."
         type: boolean
         default: false
+      round_hooks:
+        description: "Run the repository's hooks.round_before and hooks.round_after, in jobs of their own without the App's key. Costs one more job every round."
+        type: boolean
+        default: false
     secrets:
       PIPELINE_APP_KEY:
         description: "The private key (PEM) of the GitHub App."
         required: true
+      PIPELINE_HOOK_SECRET:
+        description: "Optional. Handed to the hooks of a round as $PIPELINE_HOOK_SECRET (a token of the board or chat they read, say). Never the App's key."
+        required: false
 
 # Read the two checkouts, nothing else. The caller must grant at least this much.
 permissions:
   contents: read
 
 jobs:
+  # hooks.round_before: the repository's own command, before the dispatcher looks. No key of
+  # the App here. Its answer goes to the dispatcher as an output, one line of JSON.
+  round_before:
+    if: ${{ inputs.round_hooks }}
+    name: pipeline-tick-before
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      data: ${{ steps.hook.outputs.data }}
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.repository.default_branch || '' }}
+          path: repo
+          fetch-depth: 1
+          persist-credentials: false
+      - name: Check out the engine
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ inputs.engine_repository }}
+          ref: ${{ inputs.engine_ref }}
+          path: engine
+          fetch-depth: 1
+          persist-credentials: false
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Run the hook
+        id: hook
+        working-directory: repo
+        env:
+          PIPELINE_HOOK_SECRET: ${{ secrets.PIPELINE_HOOK_SECRET }}
+          PIPELINE_HOOK_GH_TOKEN: ${{ github.token }}
+        run: |
+          node "$GITHUB_WORKSPACE/engine/cli/main.mjs" round before --out "$RUNNER_TEMP/round.json"
+          echo "data=$(head -n 1 "$RUNNER_TEMP/round.json")" >> "$GITHUB_OUTPUT"
+
   tick:
+    # Also when the hooks' job was skipped (no round_hooks) or broke: a broken one hands
+    # nothing over, and the dispatcher then merges nothing in this round.
+    needs: round_before
+    if: ${{ !cancelled() }}
     # The dispatcher is the one pipeline job that pull request events start, so its check run
     # ("<caller job> / pipeline-tick") does sit on pull request heads. The name is fixed so
     # that it can be told apart from the repository's own CI; do not rename it.
@@ -54,6 +108,8 @@ jobs:
     runs-on: ubuntu-latest
     # A fixed ceiling. A round is a few dozen API calls; it never runs the agent.
     timeout-minutes: 15
+    outputs:
+      summary: ${{ steps.summary.outputs.summary }}
     steps:
       - name: Check out the repository
         uses: actions/checkout@v4
@@ -84,4 +140,51 @@ jobs:
           PIPELINE_APP_KEY: ${{ secrets.PIPELINE_APP_KEY }}
           PIPELINE_BOT: ${{ inputs.bot_login }}
           DRY: ${{ inputs.dry }}
+          # What the hook said, as data; and where to leave what this round did for round_after.
+          PIPELINE_ROUND_HOOKS: ${{ inputs.round_hooks }}
+          PIPELINE_ROUND: ${{ needs.round_before.outputs.data }}
+          PIPELINE_ROUND_OUT: ${{ inputs.round_hooks && format('{0}/round-summary.json', runner.temp) || '' }}
         run: node "$GITHUB_WORKSPACE/engine/cli/main.mjs" tick --dry="$DRY"
+      - name: Hand the round's summary to the round_after hook
+        id: summary
+        if: ${{ always() && inputs.round_hooks }}
+        run: |
+          if [ -s "$RUNNER_TEMP/round-summary.json" ]; then
+            echo "summary=$(head -n 1 "$RUNNER_TEMP/round-summary.json")" >> "$GITHUB_OUTPUT"
+          fi
+
+  # hooks.round_after: told what the round did (a board of your own to bring up to date, a
+  # message to send). Only after a round that did something. No key of the App here.
+  round_after:
+    needs: tick
+    if: ${{ !cancelled() && inputs.round_hooks && needs.tick.outputs.summary != '' }}
+    name: pipeline-tick-after
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.repository.default_branch || '' }}
+          path: repo
+          fetch-depth: 1
+          persist-credentials: false
+      - name: Check out the engine
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ inputs.engine_repository }}
+          ref: ${{ inputs.engine_ref }}
+          path: engine
+          fetch-depth: 1
+          persist-credentials: false
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Run the hook
+        working-directory: repo
+        env:
+          PIPELINE_HOOK_SECRET: ${{ secrets.PIPELINE_HOOK_SECRET }}
+          PIPELINE_HOOK_GH_TOKEN: ${{ github.token }}
+          PIPELINE_ROUND_SUMMARY: ${{ needs.tick.outputs.summary }}
+        run: node "$GITHUB_WORKSPACE/engine/cli/main.mjs" round after

@@ -535,6 +535,11 @@ export const PLAN_TEXT = {
     runsUnknown: "在等：这一轮读不出管线的运行记录",
     unattributed: "在等：有一个运行正在起，还没说它做的是哪件事",
   },
+  hold: {
+    held: (why) => `round_before 钩子说先别合：${why}`,
+    failed: (name, why) => `GitHub 外面的「${name}」没过：${why}`,
+    error: (why) => `round_before 钩子没给出回答，这一轮什么都不合（${why}）`,
+  },
   stale: {
     prGone: (n, merged) => `PR #${n} ${merged ? "合并了" : "关掉了"}`,
     prMissing: (n) => `PR #${n} 已经不是开着的了`,
@@ -690,7 +695,7 @@ export const TICK_TEXT = {
     nudges: (e) => `请他在待定卡 #${e.item} 上补一句话（选项 ${e.key}）`,
     closeItems: (e) => `关掉待定卡 #${e.item}：${e.why}`,
     refreshItems: (e) => `按 PR #${e.pr} 的新提交重写待定卡 #${e.item}`,
-    notices: (e) => (e.kind === "readingLost" ? `在待定卡 #${e.on} 上说明回答没读成` : `在 #${e.on} 上说明它在等当天的预算`),
+    notices: (e) => (e.kind === "readingLost" ? `在待定卡 #${e.on} 上说明回答没读成` : e.kind === "hookFail" ? `在 PR #${e.on} 上记下 GitHub 外面的「${e.name}」没过` : `在 #${e.on} 上说明它在等当天的预算`),
     labels: (e) => (e.add ? `给 #${e.on} 打「${e.add}」标签` : `摘掉 #${e.on} 的「${e.remove}」标签`),
     release: (e) => `发布 ${e.tag}（${e.prs.map((n) => `PR #${n}`).join("、")}）`,
     released: (e) => `把 PR #${e.pr} 标成已随 ${e.tag} 发布`,

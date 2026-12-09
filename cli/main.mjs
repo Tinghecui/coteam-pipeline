@@ -33,6 +33,7 @@ import { homedir, tmpdir } from "node:os"
 import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { loadConfig, presetOf } from "./core/config.mjs"
+import { HOOK_MS, hookResult } from "./core/hooks.mjs"
 import { BUNDLE_FILE, MAX_RESULT_BYTES, openOrder, ORDER_FILE, RESULT_FILE, sealOrder } from "./core/handoff.mjs"
 import { ALWAYS_FORBIDDEN, forbiddenHits } from "./core/policy.mjs"
 import { checkSpec } from "./core/spec.mjs"
@@ -40,6 +41,8 @@ import { appLogin, mintAppToken } from "./io/app-token.mjs"
 import { checkMachine, RUNNER_TEXT } from "./io/machine.mjs"
 import { run as runProc } from "./io/proc.mjs"
 import { AGENT_NAMES, AGENTS } from "./io/agents.mjs"
+import { agentEnv } from "./io/claude.mjs"
+import { commandOf } from "./io/command.mjs"
 import { makeGh } from "./io/gh.mjs"
 import { agentBin, HOME, makeIo, tokenSource } from "./io/real.mjs"
 import * as answerRole from "./roles/answer.mjs"
@@ -48,6 +51,7 @@ import * as doctorRole from "./roles/doctor.mjs"
 import * as fixRole from "./roles/fix.mjs"
 import * as initRole from "./roles/init.mjs"
 import * as reviewRole from "./roles/review.mjs"
+import * as roundRole from "./roles/round.mjs"
 import * as tickRole from "./roles/tick.mjs"
 
 const ROLES = { fix: fixRole, review: reviewRole, answer: answerRole, tick: tickRole }
@@ -63,6 +67,7 @@ export const TEXT = {
     "  tick [--dry]",
     "  clock [--every MINUTES] [--ref BRANCH] [--repo owner/name] [--dry]   (start a round on GitHub unless one just ran)",
     "  status [--repo owner/name] [--json]",
+    "  round before [--out FILE] | round after   (the hooks of a round, in a job without the bot's key)",
     "  spec check <file | - | issue number>",
     "  doctor [--fix] | doctor --runner [--cli claude,codex] [--try]",
     "  app-token <app-id> <owner/repo> [--login]   (PEM on stdin)",
@@ -81,6 +86,7 @@ export const TEXT = {
   specOk: "The spec has no problems.",
   specProblems: (n) => `The spec has ${n} problem${n === 1 ? "" : "s"}:`,
   specUsage: "usage: main.mjs spec check <file | - | issue number>",
+  roundUsage: "usage: main.mjs round before [--out FILE] | round after   (the summary in PIPELINE_ROUND_SUMMARY)",
   tokenUsage: "usage: main.mjs app-token <app-id> <owner/repo> [--login] < private-key.pem",
   noLogin: (why) => `warning: the app's login could not be read (${why})`,
   exposed:
@@ -316,6 +322,43 @@ function localConfig(cwd) {
   return loadConfig(text, preset && existsSync(preset) ? readFileSync(preset, "utf8") : null)
 }
 
+// The hooks of a round (cli/roles/round.mjs), in a job that holds no key of the bot. The
+// config is the one in the checkout, which the workflow takes from the default branch. A
+// hook gets a check line's environment, plus the two things the workflow passes for it: a
+// secret of the team's own (PIPELINE_HOOK_SECRET) and the job's read-only token (as GH_TOKEN).
+function round([which], flags, { env, cwd, out }) {
+  if (which !== "before" && which !== "after") throw new Error(TEXT.roundUsage)
+  const hookEnv = {
+    ...agentEnv(env, {}),
+    ...(env.PIPELINE_HOOK_SECRET ? { PIPELINE_HOOK_SECRET: env.PIPELINE_HOOK_SECRET } : {}),
+    ...(env.PIPELINE_HOOK_GH_TOKEN ? { GH_TOKEN: env.PIPELINE_HOOK_GH_TOKEN } : {}),
+  }
+  const hook = (name, command, input, { needsAnswer = true } = {}) => {
+    const c = commandOf(command, cwd, `the ${name} hook`)
+    const r = runProc(c.bin, c.args, { cwd, input: JSON.stringify(input), env: hookEnv, timeoutMs: HOOK_MS })
+    return !needsAnswer && Number(r.rc) === 0 ? { answer: {} } : hookResult(name, r)
+  }
+  const file = typeof flags.out === "string" ? resolve(cwd, flags.out) : ""
+  const write = (text) => (file ? writeFileSync(file, `${text}\n`) : out(text))
+  let config = null
+  let broken = ""
+  try {
+    config = localConfig(cwd)
+  } catch (e) {
+    broken = String(e?.message || e).split("\n")[0]
+  }
+  const deps = { config, repo: String(env.GITHUB_REPOSITORY || ""), hook, write, log: (line) => console.error(line) }
+  if (which === "after") {
+    if (broken) deps.log(`round_after: the config could not be read (${broken})`)
+    else roundRole.after(deps, env.PIPELINE_ROUND_SUMMARY)
+    return 0
+  }
+  // A config that cannot be read may have named a hook: the dispatcher is told it got no answer.
+  if (broken) write(JSON.stringify({ error: `the config could not be read (${broken.slice(0, 200)})` }))
+  else roundRole.before(deps)
+  return 0
+}
+
 async function specCheck(target, { env, cwd, out, stdin }) {
   if (!target) throw new Error(TEXT.specUsage)
   let body
@@ -429,6 +472,8 @@ export async function main(argv, ctx = {}) {
         return await status(flags, io)
       case "clock":
         return await clock(flags, io)
+      case "round":
+        return round(rest, flags, io)
       case "spec":
         if (rest[0] !== "check") throw new Error(TEXT.specUsage)
         return await specCheck(rest[1], io)

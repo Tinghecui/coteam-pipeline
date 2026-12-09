@@ -41,7 +41,7 @@ export const DEFAULTS = deepFreeze({
   // review, as a comment and nothing else (no status, no label, no merge, no rework).
   review: { independent: false, shadow: [] },
   // Commands of the repository's own, run at fixed moments (cli/core/hooks.mjs). "" = none.
-  hooks: { review_extra: "", resolve_conflict: "" },
+  hooks: { review_extra: "", resolve_conflict: "", round_before: "", round_after: "" },
   // forbidden_except_new: files the executor may add under `forbidden` (not change or delete).
   risk: { forbidden: [".github/**", ".coteam/**"], forbidden_except_new: [], level3: [], level2: [], level1: [] },
   // base_checks: checks and commit statuses that tell how the base branch is doing, not the
@@ -164,7 +164,7 @@ const SCHEMA = {
   // reviewer: one CLI, or a chain of reviewers tried in order (cli/core/reviewers.mjs).
   agents: { executor: oneOf(...AGENT_CLIS), reviewer: (v) => reviewerProblem(v, AGENT_CLIS) },
   models: { executor: text, reviewer: text },
-  hooks: { review_extra: hookProblem, resolve_conflict: hookProblem },
+  hooks: { review_extra: hookProblem, resolve_conflict: hookProblem, round_before: hookProblem, round_after: hookProblem },
   review: { independent: yesNo, shadow: (v) => list(v) || (v.every((x) => /^[A-Za-z0-9][A-Za-z0-9._/-]*$/.test(x)) ? "" : "must be a list of branch name prefixes such as team/") },
   risk: { forbidden: list, forbidden_except_new: list, level3: riskList, level2: riskList, level1: riskList },
   ci: { base_checks: list, log_repos: (v) => list(v) || (v.every((x) => /^[\w.-]+\/[\w.-]+$/.test(x)) ? "" : "must be a list of owner/name"), flaky_reruns: int(0, 5) },

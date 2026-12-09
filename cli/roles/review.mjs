@@ -26,6 +26,7 @@ import { classifyPaths, pathLevel, withPatches } from "../core/policy.mjs"
 import { cleanPreviews, PREVIEW_DIR, previewBranch, previewFolder } from "../core/previews.mjs"
 import { buildReviewPrompt } from "../core/prompts.mjs"
 import { reviewComment, TEXT } from "../core/review-comment.mjs"
+import { pickReviewer, reviewerChain } from "../core/reviewers.mjs"
 import { parseSpec } from "../core/spec.mjs"
 import { load as loadShots } from "./preview-store.mjs"
 
@@ -66,12 +67,18 @@ const plain = (s) => String(s || "").replace(/\s+/g, " ").replace(/<!--/g, "&lt;
 
 // Everything that writes: the status, the comment, the ledger line, and the two ways a
 // review ends (`fail`: it did not happen; `conclude`: there is a verdict).
-// o: { pr, sha, issue, row, dry, run, runUrl, failedBefore } — the same fields an order carries.
+// o: { pr, sha, issue, row, dry, run, runUrl, failedBefore, link, skipped } — the same fields an
+// order carries. link: the reviewer of this run (reviewers.pickReviewer; set by `prepare`
+// once the ledger is read, so it is looked at when something is written, not before).
 function writer(io, o) {
   const config = io.config
   const gh = io.gh
   const { pr: number, sha, dry, run, runUrl } = o
-  const model = config.models?.reviewer || ""
+  const chain = reviewerChain(config)
+  const linkOf = () => o.link || chain[0]
+  const modelOf = (usage, ran = true) => usage?.models?.[0] || (ran ? linkOf().model : "")
+  // Who reviewed is said only where there is more than one who could have.
+  const who = () => (chain.length > 1 ? { reviewer: linkOf().name, skipped: o.skipped || [] } : {})
   const errors = []
   const write = (what, fn) => {
     if (dry) return null
@@ -94,7 +101,7 @@ function writer(io, o) {
       io.ledger.append({
         at: io.now().toISOString(),
         role: "reviewer",
-        agent: config.agents.reviewer,
+        agent: linkOf().name,
         issue: o.issue || null,
         row: o.row,
         pr: number,
@@ -103,7 +110,7 @@ function writer(io, o) {
         outcome,
         turns: usage?.turns ?? 0,
         usd: usage?.usd ?? 0,
-        model: usage?.models?.[0] || model,
+        model: modelOf(usage),
         ...(usage?.unavailable ? { unavailable: usage.unavailable, ...(usage.resets_at ? { resets_at: usage.resets_at } : {}) } : {}),
       }),
     )
@@ -115,7 +122,7 @@ function writer(io, o) {
   const fail = (reason, { level = null, usage = null, unavailable = "" } = {}) => {
     const attempt = o.failedBefore + (unavailable ? 0 : 1)
     const d = reviewDecision({ config, out: null, pathLevel: level, failure: reason })
-    const body = reviewComment(d, null, { sha, failure: reason, unavailable, attempt, retries: REVIEW_RETRIES, model: usage?.models?.[0] || model, turns: usage?.turns, usd: usage?.usd, run, runUrl })
+    const body = reviewComment(d, null, { sha, failure: reason, unavailable, attempt, retries: REVIEW_RETRIES, model: modelOf(usage), turns: usage?.turns, usd: usage?.usd, run, runUrl, ...who() })
     io.log(`review #${number}: ${d.description}`)
     const comment = postComment(body)
     setStatus(d.state, d.description, comment)
@@ -141,11 +148,12 @@ function writer(io, o) {
       defaultHours: config.merge.default_after_hours,
       paths: code.paths,
       downgraded: v.downgraded,
-      model: usage?.models?.[0] || (ran ? model : ""),
+      model: modelOf(usage, ran),
       turns: usage?.turns,
       usd: usage?.usd,
       run,
       runUrl,
+      ...(ran ? who() : {}),
     })
     const comment = postComment(body)
     setStatus(d.state, d.description, comment)
@@ -181,7 +189,7 @@ function writer(io, o) {
       errors,
     }
   }
-  return { errors, setStatus, ledger, fail, conclude, model }
+  return { errors, setStatus, ledger, fail, conclude }
 }
 
 // ---------- part one: prepare ----------
@@ -236,7 +244,7 @@ export function prepare(opts, io) {
   const order = {
     v: 1,
     role: "review",
-    cli: config.agents.reviewer,
+    cli: "",
     pr: number,
     sha,
     issue: issueOfBranch(ref, config.branch_prefix),
@@ -258,6 +266,14 @@ export function prepare(opts, io) {
   } catch (e) {
     io.log(`review #${number}: ledger not readable (${firstLine(e)}), the daily limit is not checked`)
   }
+  // Which reviewer: the first of the chain that is not cooling down after it could not be used.
+  const chain = reviewerChain(config)
+  const pick = pickReviewer(chain, entries, io.now())
+  order.link = pick.link
+  order.cli = pick.link.cli || ""
+  order.last = pick.last
+  order.skipped = pick.skipped
+  if (pick.skipped.length) io.log(`review #${number}: ${pick.link.name} reviews; not usable now: ${pick.skipped.map((k) => `${k.name} (${k.reason}, until ${k.until})`).join(", ")}`)
   const b = budget(entries, { issue: -1, limits: config.limits, now: io.now() })
   if (!b.ok) return stop(x.fail(TEXT.failure.budget(b.reason), { unavailable: "budget" }))
 
@@ -370,8 +386,8 @@ export function prepare(opts, io) {
 // The merge commit is fetched by its id, so this is the very code `prepare` measured.
 export async function agent(order, io) {
   const config = io.config
-  const cli = order.cli || config.agents.reviewer
-  const refused = io.machineProblem ? io.machineProblem(cli) : ""
+  const link = order.link || reviewerChain(config)[0]
+  const refused = io.machineProblem ? io.machineProblem(link.cli || "claude", link.command || "") : ""
   if (refused) {
     io.log(`refused: ${refused}`)
     return { v: 1, order: orderId(order), rc: null, output: null, usage: { turns: 0, usd: 0, models: [], unavailable: "runner" } }
@@ -397,11 +413,11 @@ export async function agent(order, io) {
     let res
     try {
       res = await io.agent({
-        cli,
+        ...(link.command ? { command: link.command, name: link.name } : { cli: link.cli }),
         tag: "reviewer",
         prompt: order.prompt,
         cwd: dir,
-        model: config.models?.reviewer || "",
+        model: link.model,
         minutes: config.limits.reviewer_minutes,
         schema: io.fs.read(`${io.home}/prompts/reviewer.schema.json`),
         tools: "readonly",
@@ -425,17 +441,27 @@ export function publish(order, result, io) {
   const config = io.config
   const x = writer(io, order)
   const level = order.byPath
-  const r = cleanResult(result)
-  if (!r || r.order !== orderId(order)) return x.fail(TEXT.failure.noResult, { level })
-  if (r.error === "checkout") return x.fail(TEXT.failure.checkout(plain(r.reason)))
-  if (r.error) return x.fail(TEXT.failure.crashed(plain(r.reason)), { level })
-  const usage = r.usage
+  // A reviewer with another one behind it in the chain: whatever kept it from answering
+  // (its job left nothing, it crashed, timed out, gave no answer), it "could not be used".
+  // That is not counted against the pull request, the reviewer cools down, and the next
+  // round asks the one behind it.
+  const handsOver = order.last === false
+  const cleaned = cleanResult(result)
+  const r = cleaned && cleaned.order === orderId(order) ? cleaned : null
+  if (!r && !handsOver) return x.fail(TEXT.failure.noResult, { level })
+  if (r?.error === "checkout") return x.fail(TEXT.failure.checkout(plain(r.reason)))
+  if (r?.error && !handsOver) return x.fail(TEXT.failure.crashed(plain(r.reason)), { level })
+  const usage = r?.usage || { turns: 0, usd: 0, models: [] }
   let failure = ""
-  if (usage.unavailable) failure = TEXT.failure.unavailable(usage.unavailable)
+  if (!r) failure = TEXT.failure.noResult
+  else if (r.error) failure = TEXT.failure.crashed(plain(r.reason))
+  else if (usage.unavailable) failure = TEXT.failure.unavailable(usage.unavailable)
   else if (!r.output) failure = [124, 137].includes(Number(r.rc)) ? TEXT.failure.timeout(config.limits.reviewer_minutes) : TEXT.failure.noOutput(r.rc ?? "?")
   if (failure) {
-    const res = x.fail(failure, { level, usage, unavailable: usage.unavailable || "" })
-    x.ledger(usage.unavailable ? "unavailable" : "failed", usage)
+    const unavailable = usage.unavailable || (handsOver ? "failed" : "")
+    if (handsOver) failure = TEXT.failure.handsOver(order.link?.name || "", failure)
+    const res = x.fail(failure, { level, usage, unavailable })
+    x.ledger(unavailable ? "unavailable" : "failed", unavailable ? { ...usage, unavailable } : usage)
     return { ...res, ok: !x.errors.length, errors: x.errors }
   }
   // A result with a non-zero exit (say, the turn limit hit after the answer) is still a result.

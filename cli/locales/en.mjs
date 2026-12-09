@@ -11,7 +11,12 @@
 
 const list = (items) => items.join(", ")
 // Why the agent could not be used, for the codes that do not explain themselves (ledger.mjs, cli/io/machine.mjs).
-const unavailableWhy = (code) => (code === "runner" ? "runner: the agent's machine refused to run it, the agent job's log says why" : code)
+const UNAVAILABLE_WHY = {
+  runner: "runner: the agent's machine refused to run it, the agent job's log says why",
+  command: "its command said it cannot be used right now",
+  failed: "it did not answer",
+}
+const unavailableWhy = (code) => UNAVAILABLE_WHY[code] || code
 
 export const T = {
   // ---- spec issue format (docs/spec-format.md) ----
@@ -355,6 +360,8 @@ export const REVIEW_TEXT = {
   pathRule: (path, level, glob) => `\`${path}\` is level ${level} (rule \`${glob}\`)`,
   morePaths: (n) => `and ${n} more file${n === 1 ? "" : "s"}`,
   downgraded: (why) => `**Not taken as an approval**: ${why}. An owner has to look instead.`,
+  // A chain of reviewers: this one reviewed in place of the ones before it. skipped: [{ name, reason, until }]
+  standIn: (name, skipped) => `**Reviewed by ${name}**, standing in for ${skipped.map((k) => `${k.name} (cannot be used: ${k.reason}${k.until ? `, tried again after ${k.until}` : ""})`).join(", ")}.`,
   ask: "**For the owner to decide**",
   noAsk: "(the reviewer did not say what to look at; read its summary above and the changes)",
   options: "**Options**",
@@ -386,6 +393,7 @@ export const REVIEW_TEXT = {
   footer: {
     reviewed: (head, base, baseSha) => `Reviewed: commit \`${head}\` merged into ${base}${baseSha ? ` \`${baseSha}\`` : ""}`,
     notReviewed: (head) => `Commit \`${head}\``,
+    reviewer: (name) => `reviewer ${name}`,
     model: (model) => `model ${model}`,
     cost: (turns, cost) => `${turns} turns, ${cost}`,
     about: (amount) => `about ${amount}`,
@@ -416,6 +424,7 @@ export const REVIEW_TEXT = {
     timeout: (minutes) => `the reviewer did not finish within ${minutes} minutes`,
     noOutput: (rc) => `the reviewer gave no structured result (exit code ${rc})`,
     crashed: (detail) => `the reviewer could not be started: ${detail}`,
+    handsOver: (name, why) => `the reviewer ${name} could not review (${why}); the next reviewer in the chain takes over until it can be used again`,
     noResult: "the job that runs the reviewer left no usable result (it may have been cancelled, or run out of time)",
   },
   synthetic: {

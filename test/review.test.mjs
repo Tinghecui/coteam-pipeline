@@ -421,7 +421,7 @@ test("the three parts: prepare measures the code, the agent part only reads and 
   const first = prepare({ pr: 7 }, f.io)
   assert.equal(first.go, true)
   const order = JSON.parse(JSON.stringify(first.order))
-  assert.deepEqual(Object.keys(order).sort(), ["baseSha", "byPath", "cli", "dry", "failedBefore", "have", "issue", "mergeSha", "paths", "pr", "prompt", "role", "row", "run", "runUrl", "sha", "v"])
+  assert.deepEqual(Object.keys(order).sort(), ["baseSha", "byPath", "cli", "dry", "failedBefore", "have", "issue", "last", "link", "mergeSha", "paths", "pr", "prompt", "role", "row", "run", "runUrl", "sha", "skipped", "v"])
   assert.deepEqual([order.role, order.pr, order.sha, order.baseSha, order.mergeSha, order.byPath], ["review", 7, HEAD, BASE, MERGE, 0])
   // so far: the pending status, and the prepare job's directory removed again
   assert.deepEqual(f.calls.writes.map(([m, p]) => `${m} ${p}`), [`POST statuses/${HEAD}`])
@@ -590,4 +590,85 @@ test("stack.preview: no screenshots of the head (the branch was brought up to da
   assert.equal(first.go, true)
   assert.deepEqual(first.order.previews, [])
   assert.ok(broken.calls.log.some((l) => /the screenshots were not read \(HTTP 502/.test(l)))
+})
+
+// ---------- a chain of reviewers ----------
+
+const CHAIN = [{ command: ".coteam/hooks/gem.sh", name: "gem", model: "gem-3", runs_on: ["self-hosted", "gem"] }, { cli: "claude", model: "big" }]
+const chained = (o = {}) => config({ agents: { executor: "claude", reviewer: CHAIN }, models: { executor: "m-exec", reviewer: "" }, ...o })
+const gemUnavailable = { at: "2026-01-10T11:55:00Z", role: "reviewer", agent: "gem", outcome: "unavailable", unavailable: "login", turns: 0, usd: 0 }
+
+test("a chain of reviewers: the first link reviews, as a command, and the comment says who did", async () => {
+  const f = fake({ cfg: chained(), claude: { ok: true, output: good(), usage: { turns: 1, usd: 0, models: ["gem-3"] }, rc: 0 } })
+  const first = prepare({ pr: 7 }, f.io)
+  assert.deepEqual([first.order.link, first.order.cli, first.order.last, first.order.skipped], [{ name: "gem", command: ".coteam/hooks/gem.sh", model: "gem-3", runsOn: ["self-hosted", "gem"] }, "", false, []])
+  const order = JSON.parse(JSON.stringify(first.order))
+  const result = await agent(order, f.io)
+  const asked = f.calls.claude[0]
+  assert.deepEqual([asked.command, asked.name, asked.cli, asked.model, asked.tools], [".coteam/hooks/gem.sh", "gem", undefined, "gem-3", "readonly"])
+  const r = publish(order, JSON.stringify(result), f.io)
+  assert.deepEqual([r.outcome, r.verdict, r.state], ["reviewed", "approve", "success"])
+  const body = f.comments()[0].body
+  assert.match(body, /reviewer gem; model gem-3/)
+  assert.ok(!/standing in/.test(body))
+  assert.deepEqual([parseMark("review", body).reviewer, parseMark("review", body).instead_of], ["gem", undefined])
+  assert.deepEqual([f.calls.ledger[0].agent, f.calls.ledger[0].model, f.calls.ledger[0].outcome], ["gem", "gem-3", "approve"])
+})
+
+test("a chain of reviewers: a link that cannot answer hands over; it is not the pull request's failed attempt", async () => {
+  for (const claude of [{ ok: false, output: null, usage: { turns: 0, usd: 0, models: [] }, rc: 1 }, { ok: false, output: null, usage: { turns: 0, usd: 0, models: [], unavailable: "command" }, rc: 75 }, new Error("spawn failed")]) {
+    const f = fake({ cfg: chained(), claude })
+    const r = await run({ pr: 7 }, f.io)
+    assert.deepEqual([r.outcome, r.state, r.attempt], ["failed", "pending", 0])
+    assert.equal(r.unavailable, claude.usage?.unavailable || "failed")
+    assert.match(r.reason, /^the reviewer gem could not review \(.*\); the next reviewer in the chain takes over/)
+    const m = parseMark("review", f.comments()[0].body)
+    assert.deepEqual([m.failed, m.attempt, m.reviewer, Boolean(m.unavailable)], [true, 0, "gem", true])
+    // the ledger line is what makes the next round ask the next link
+    assert.deepEqual([f.calls.ledger[0].agent, f.calls.ledger[0].outcome], ["gem", "unavailable"])
+  }
+})
+
+test("a chain of reviewers: a job that left nothing (cancelled, its machine gone) hands over too", () => {
+  const f = fake({ cfg: chained() })
+  const { order } = prepare({ pr: 7 }, f.io)
+  const r = publish(JSON.parse(JSON.stringify(order)), null, f.io)
+  assert.deepEqual([r.outcome, r.attempt, r.unavailable], ["failed", 0, "failed"])
+  assert.match(r.reason, /^the reviewer gem could not review \(the job that runs the reviewer left no usable result/)
+  assert.deepEqual([f.calls.ledger[0].agent, f.calls.ledger[0].outcome, f.calls.ledger[0].unavailable], ["gem", "unavailable", "failed"])
+  // with one reviewer that is a counted failure, as it always was
+  const one = fake()
+  const single = publish(JSON.parse(JSON.stringify(prepare({ pr: 7 }, one.io).order)), null, one.io)
+  assert.deepEqual([single.attempt, single.unavailable, one.calls.ledger.length], [1, null, 0])
+})
+
+test("a chain of reviewers: while the first link cools down the next one reviews and says whose place it takes", async () => {
+  const f = fake({ cfg: chained(), ledger: [gemUnavailable], claude: { ok: true, output: good(), usage: { turns: 9, usd: 0.3, models: ["big"] }, rc: 0 } })
+  const r = await run({ pr: 7 }, f.io)
+  assert.deepEqual([r.outcome, r.verdict], ["reviewed", "approve"])
+  const asked = f.calls.claude[0]
+  assert.deepEqual([asked.cli, asked.command, asked.model], ["claude", undefined, "big"])
+  const body = f.comments()[0].body
+  assert.match(body, /\*\*Reviewed by claude\*\*, standing in for gem \(cannot be used: login, tried again after 2026-01-10T12:25:00Z\)\./)
+  const m = parseMark("review", body)
+  assert.deepEqual([m.reviewer, m.instead_of, m.verdict], ["claude", ["gem"], "approve"])
+  assert.equal(f.calls.ledger[0].agent, "claude")
+  assert.ok(f.calls.log.some((l) => /claude reviews; not usable now: gem \(login/.test(l)))
+})
+
+test("a chain of reviewers: the last link fails like a single reviewer does (a counted attempt)", async () => {
+  const f = fake({ cfg: chained(), ledger: [gemUnavailable], claude: { ok: false, output: null, usage: { turns: 3, usd: 0.1, models: ["big"] }, rc: 1 } })
+  const r = await run({ pr: 7 }, f.io)
+  assert.deepEqual([r.outcome, r.attempt, r.unavailable], ["failed", 1, null])
+  assert.ok(!/takes over/.test(r.reason))
+  assert.deepEqual([f.calls.ledger[0].agent, f.calls.ledger[0].outcome], ["claude", "failed"])
+})
+
+test("one reviewer, as before: no reviewer name in the comment or the mark", async () => {
+  const f = fake()
+  await run({ pr: 7 }, f.io)
+  const body = f.comments()[0].body
+  assert.ok(!/reviewer claude/.test(body))
+  assert.equal(parseMark("review", body).reviewer, undefined)
+  assert.equal(f.calls.ledger[0].agent, "claude")
 })

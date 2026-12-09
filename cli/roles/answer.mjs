@@ -18,6 +18,7 @@ import { parseAnswer, parseItem, TEXT as ITEM_TEXT } from "../core/items.mjs"
 import { budget } from "../core/ledger.mjs"
 import { findMarks, hasMark, markAuthors, trustedComments } from "../core/marks.mjs"
 import { buildAnswerPrompt } from "../core/prompts.mjs"
+import { firstCli } from "../core/reviewers.mjs"
 import { ANSWERS_TEXT as TEXT } from "../core/text.mjs"
 
 export const MAX_TURNS = 10
@@ -66,7 +67,7 @@ function writer(io, o) {
         outcome,
         turns: usage?.turns ?? 0,
         usd: usage?.usd ?? 0,
-        model: usage?.models?.[0] || io.config.models?.reviewer || "",
+        model: usage?.models?.[0] || firstCli(io.config)?.model || "",
         ...(usage?.unavailable ? { unavailable: usage.unavailable, ...(usage.resets_at ? { resets_at: usage.resets_at } : {}) } : {}),
       }),
     )
@@ -113,7 +114,7 @@ export function prepare(opts, io) {
   const order = {
     v: 1,
     role: "answer",
-    cli: config.agents.reviewer,
+    cli: firstCli(config)?.cli || "",
     item,
     comment: commentId,
     by,
@@ -143,7 +144,7 @@ export function prepare(opts, io) {
 // ---------- part two: the agent ----------
 
 export async function agent(order, io) {
-  const cli = order.cli || io.config.agents.reviewer
+  const cli = order.cli || firstCli(io.config)?.cli || "claude"
   const refused = io.machineProblem ? io.machineProblem(cli) : ""
   if (refused) {
     io.log(`refused: ${refused}`)
@@ -157,7 +158,7 @@ export async function agent(order, io) {
       tag: "answerer",
       prompt: order.prompt,
       cwd: dir,
-      model: io.config.models?.reviewer || "",
+      model: firstCli(io.config)?.model || "",
       minutes: io.config.limits.reviewer_minutes,
       schema: io.fs.read(`${io.home}/prompts/answerer.schema.json`),
       tools: "readonly",

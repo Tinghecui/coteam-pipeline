@@ -125,6 +125,7 @@
 // An entry that follows from an answer (`item` set on a merge or a rework) must be skipped by
 // the role when applying that answer failed.
 import { hasWorkLabel, workLabels } from "./config.mjs"
+import { reviewerChain, reviewersCooldown } from "./reviewers.mjs"
 import { interpretedComment } from "./answers.mjs"
 import { ciRuns, isBaseCheck, mergeable, REVIEW_RETRIES } from "./decide.mjs"
 import { appliedWords, decisionComment, fmtTime, parseAnswer, parseItem, prAskItem, prReleaseItem, stuckItem, TEXT as ITEM_TEXT } from "./items.mjs"
@@ -332,8 +333,10 @@ export function planTick(state, config, now = new Date()) {
   // The executor's CLI holds new work and reworks, the reviewer's holds reviews. With one CLI
   // on both sides (the usual case) they are the same cooldown and everything waits.
   let cool = agentCooldown(ledger, now, config.agents?.executor || "claude")
-  const reviewerCli = config.agents?.reviewer || "claude"
-  const coolReview = reviewerCli === (config.agents?.executor || "claude") ? cool : agentCooldown(ledger, now, reviewerCli)
+  // A chain of reviewers holds reviews only while every one of its links is cooling down.
+  const chain = reviewerChain(config)
+  const reviewerCli = chain.map((l) => l.name).join(", ")
+  const coolReview = chain.length === 1 && chain[0].name === (config.agents?.executor || "claude") ? cool : reviewersCooldown(chain, ledger, now)
   if (coolReview?.cooling) {
     reviewsOk = false
     if (coolReview !== cool) note(TEXT.note.cooling(TEXT.note.reviewerOnly(coolReview.reason, reviewerCli), coolReview.until))

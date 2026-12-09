@@ -104,8 +104,11 @@ jobs:
       go: ${{ steps.prepare.outputs.go }}
       order_sha256: ${{ steps.prepare.outputs.order_sha256 }}
       engine_sha: ${{ steps.prepare.outputs.engine_sha }}
-      # claude | codex: the agent CLI the config names for this role.
+      # claude | codex: the agent CLI of the reviewer this run asks; none: a command of the team's own.
       agent_cli: ${{ steps.prepare.outputs.agent_cli }}
+      # A JSON list of runner labels when the reviewer of this run names its own machine
+      # (agents.reviewer: [{ ..., runs_on: ... }]), else empty.
+      agent_runs_on: ${{ steps.prepare.outputs.agent_runs_on }}
     steps:
       - name: Check out the repository
         uses: actions/checkout@v4
@@ -164,7 +167,9 @@ jobs:
     if: needs.prepare.outputs.go == 'true'
     # The one job that may move to a machine of the team's own (agent_runs_on). It holds no
     # key that can write to GitHub, so a machine it runs on learns nothing that lets it.
-    runs-on: ${{ startsWith(inputs.agent_runs_on, '[') && fromJSON(inputs.agent_runs_on) || inputs.agent_runs_on || 'ubuntu-latest' }}
+    # A reviewer that names its own machine in the config goes there; the others where the
+    # workflow's input says.
+    runs-on: ${{ needs.prepare.outputs.agent_runs_on != '' && fromJSON(needs.prepare.outputs.agent_runs_on) || startsWith(inputs.agent_runs_on, '[') && fromJSON(inputs.agent_runs_on) || inputs.agent_runs_on || 'ubuntu-latest' }}
     # A fixed ceiling, not the working limit: the engine stops the agent after
     # limits.reviewer_minutes (default 20).
     timeout-minutes: 60
@@ -192,7 +197,7 @@ jobs:
       - name: Install the Claude Code CLI
         # On GitHub's machines only. A self-hosted runner keeps its own CLI and its login;
         # the engine checks its version before the agent starts.
-        if: runner.environment == 'github-hosted' && needs.prepare.outputs.agent_cli != 'codex'
+        if: runner.environment == 'github-hosted' && needs.prepare.outputs.agent_cli != 'codex' && needs.prepare.outputs.agent_cli != 'none'
         env:
           CLAUDE_CODE_VERSION: ${{ inputs.claude_code_version }}
         run: npm install --global --no-audit --no-fund "@anthropic-ai/claude-code@$CLAUDE_CODE_VERSION"

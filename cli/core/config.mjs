@@ -4,6 +4,7 @@
 // scalars are replaced as a whole (a user who writes `risk.forbidden` owns the whole list).
 // Every problem is collected and reported in one Error, so the owner fixes the file in one
 // go instead of one failed CI run per typo.
+import { reviewerProblem } from "./reviewers.mjs"
 import { globMatch } from "./release.mjs"
 import { LOCALES, useLocale } from "./text.mjs"
 import { parseYaml } from "./yaml.mjs"
@@ -149,7 +150,8 @@ const SCHEMA = {
   base: str,
   owners: list,
   stack: { setup: list, test: text, check: list, ui_paths: list, preview: text },
-  agents: { executor: oneOf(...AGENT_CLIS), reviewer: oneOf(...AGENT_CLIS) },
+  // reviewer: one CLI, or a chain of reviewers tried in order (cli/core/reviewers.mjs).
+  agents: { executor: oneOf(...AGENT_CLIS), reviewer: (v) => reviewerProblem(v, AGENT_CLIS) },
   models: { executor: text, reviewer: text },
   review: { independent: yesNo },
   risk: { forbidden: list, forbidden_except_new: list, level3: riskList, level2: riskList, level1: riskList },
@@ -235,10 +237,16 @@ function crossChecks(c, problems) {
     problems.push(`release.track: "${release.track}" does not match the tags the pipeline makes ("${release.prefix}1.2.3"); change it, or leave it "" to follow release.prefix`)
   if (isMap(agents) && isMap(models))
     for (const role of ["executor", "reviewer"])
-      if (agents[role] !== "claude" && /^claude-/i.test(String(models[role] || "")))
+      if (typeof agents[role] === "string" && agents[role] !== "claude" && /^claude-/i.test(String(models[role] || "")))
         problems.push(`models.${role}: "${models[role]}" is a Claude model, and agents.${role} is ${agents[role]}; name one of its models, or "" for its default`)
-  if (isMap(review) && review.independent === true && isMap(agents) && agents.executor === agents.reviewer)
+  // A chain is judged by its first link: the ones after it only stand in while that one cannot be used.
+  const firstReviewer = isMap(agents) && Array.isArray(agents.reviewer) ? (isMap(agents.reviewer[0]) ? agents.reviewer[0].cli : undefined) : agents?.reviewer
+  if (isMap(review) && review.independent === true && isMap(agents) && agents.executor === firstReviewer)
     problems.push(`review.independent: the executor and the reviewer are both ${agents.executor}; set agents.reviewer to another CLI, or independent to false`)
+  if (isMap(agents) && Array.isArray(agents.reviewer) && c.answers?.agent === true && !agents.reviewer.some((e) => isMap(e) && e.cli !== undefined))
+    problems.push(`answers.agent: reading answers needs an agent CLI, and every reviewer in agents.reviewer is a command; add a cli to the chain, or set answers.agent to false`)
+  if (isMap(agents) && Array.isArray(agents.reviewer) && isMap(models) && filled(models.reviewer))
+    problems.push(`models.reviewer: agents.reviewer is a chain; give each of its reviewers its own model and leave this ""`)
   // The first run plus every allowed rework must fit in the per-issue run limit. The source
   // pipeline once raised the rework cap without the run cap: the executor refused its last
   // reworks at startup, left no trace on the PR, and was dispatched again on every tick.

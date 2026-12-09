@@ -39,7 +39,9 @@ const list = (v) => (Array.isArray(v) ? v.filter((x) => x && typeof x === "objec
 //   one that did not:   { sha, failed: true, attempt, reason, by, run, unavailable? }   (no verdict)
 // `by` says which role wrote it; who posted the comment is GitHub's to say (findMarks overrides it).
 export function reviewMark(decision, out, meta) {
-  const base = { sha: String(meta.sha || ""), by: "reviewer", run: String(meta.run || "") }
+  // reviewer, instead_of: only with a chain of reviewers; who reviewed, and whose place it took.
+  const names = (meta.skipped || []).map((k) => oneLine(k?.name, 40)).filter(Boolean)
+  const base = { sha: String(meta.sha || ""), by: "reviewer", run: String(meta.run || ""), ...(meta.reviewer ? { reviewer: oneLine(meta.reviewer, 40) } : {}), ...(names.length ? { instead_of: names } : {}) }
   if (decision.failed) {
     return { ...base, failed: true, attempt: Number(meta.attempt) || 0, reason: oneLine(meta.failure, 300), ...(meta.unavailable ? { unavailable: String(meta.unavailable) } : {}) }
   }
@@ -66,6 +68,7 @@ export function reviewMark(decision, out, meta) {
 function footer(meta, reviewed) {
   const F = TEXT.footer
   const parts = [reviewed ? F.reviewed(short(meta.sha), meta.base || F.baseBranch, short(meta.baseSha)) : F.notReviewed(short(meta.sha))]
+  if (meta.reviewer) parts.push(F.reviewer(oneLine(meta.reviewer, 40)))
   if (meta.model) parts.push(F.model(oneLine(meta.model, 80)))
   if (meta.turns != null && Number.isFinite(Number(meta.usd))) parts.push(F.cost(meta.turns, Number(meta.usd) > 0 ? F.about(money(meta.usd)) : F.noCost))
   if (meta.runUrl) parts.push(F.run(meta.runUrl))
@@ -108,6 +111,8 @@ function render(decision, out, meta) {
   lines.push(`### ${TEXT.title}: ${TEXT.heading(TEXT.verdict[decision.verdict] || String(decision.verdict), decision.level)}`, "")
   lines.push(...(safeText(o.summary) || TEXT.noSummary).split("\n").map((l) => `> ${l}`), "")
   if (meta.downgraded) lines.push(TEXT.downgraded(oneLine(meta.downgraded, 400)), "")
+  if (meta.reviewer && (meta.skipped || []).length)
+    lines.push(TEXT.standIn(oneLine(meta.reviewer, 40), meta.skipped.map((k) => ({ name: oneLine(k?.name, 40), reason: oneLine(k?.reason, 80), until: oneLine(k?.until, 30) }))), "")
 
   lines.push(TEXT.level(decision.level, decision.pathLevel, decision.reviewerLevel))
   const raised = list(meta.paths).filter((p) => p.level > 0).sort((a, b) => b.level - a.level)

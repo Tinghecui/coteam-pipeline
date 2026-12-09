@@ -17,6 +17,7 @@
 import { DEFAULTS } from "../core/config.mjs"
 import { ciRuns, OWN_CHECK } from "../core/decide.mjs"
 import { trackOf } from "../core/release.mjs"
+import { firstCli, reviewerChain } from "../core/reviewers.mjs"
 
 export const CALLERS = [
   { file: "pipeline-tick.yml", reusable: "tick" },
@@ -147,6 +148,8 @@ export const TEXT = {
     codexMissingHint: (repo) => `gh secret set OPENAI_API_KEY --repo ${repo}`,
   },
   agents: {
+    chain: (links) => `reviewers, in order: ${links.join("; ")}`,
+    chainHint: "the first one reviews; the next stands in while the one before it cannot be used. The checks below look at the first that is an agent CLI.",
     which: (e, r) => (e === r ? `the executor and the reviewer both run ${e}` : `the executor runs ${e}, the reviewer ${r}`),
     same: (cli) => `one CLI (${cli}) writes the code and reviews it: a reviewer that is the same model as the author tends to agree with it`,
     sameHint: "To review with another one: agents: { reviewer: codex } (or claude) in .coteam/pipeline.yml, with its credential. review.independent: true then keeps it that way.",
@@ -425,7 +428,8 @@ export async function run(opts, io) {
   const shared = String(varValues[RUNS_ON_VARIABLE] || "").trim()
   const whereOf = { executor: String(varValues[ROLE_RUNS_ON.executor] || "").trim() || shared, reviewer: String(varValues[ROLE_RUNS_ON.reviewer] || "").trim() || shared }
   const agents = parsed.filter((c) => c.reusable !== "tick")
-  const cliOf = { executor: config.agents?.executor || "claude", reviewer: config.agents?.reviewer || "claude" }
+  // Of a chain of reviewers, the first link that is a CLI (none: the executor's, so that nothing more is asked for).
+  const cliOf = { executor: config.agents?.executor || "claude", reviewer: firstCli(config)?.cli || config.agents?.executor || "claude" }
   // A CLI's login on a machine of the team's own serves only when every role that runs it is on such a machine.
   const machineOf = (cli) => {
     const roles = ["executor", "reviewer"].filter((r) => cliOf[r] === cli)
@@ -433,6 +437,8 @@ export async function run(opts, io) {
   }
   const uses = (cli) => Object.values(cliOf).includes(cli)
   add("agents", "info", TEXT.agents.which(cliOf.executor, cliOf.reviewer))
+  const chain = reviewerChain(config)
+  if (chain.length > 1 || chain[0].command) add("agents.chain", "info", TEXT.agents.chain(chain.map((l) => `${l.name}${l.command ? " (a command)" : ""}${l.runsOn.length ? ` on ${l.runsOn.join(", ")}` : ""}`)), TEXT.agents.chainHint)
   if (cliOf.executor === cliOf.reviewer) add("agents.same", "info", TEXT.agents.same(cliOf.executor), TEXT.agents.sameHint)
   if (uses("codex") && !(config.limits.daily_runs > 0)) add("agents.cost", "warn", TEXT.agents.codexNoCost, TEXT.agents.codexNoCostHint)
   const notPassed = (have) => {

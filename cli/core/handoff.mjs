@@ -42,7 +42,8 @@ export function openOrder(text, sha256, role) {
   return order
 }
 
-const UNAVAILABLE = ["quota", "overloaded", "auth", "not_started", "runner"]
+// command: a reviewer's command said it cannot be used now; failed: a reviewer with another one behind it did not answer.
+const UNAVAILABLE = ["quota", "overloaded", "auth", "not_started", "runner", "command", "failed"]
 const text = (v, max) => (typeof v === "string" ? v.slice(0, max) : "")
 
 // The usage figures of a result, as far as they can be believed: numbers that are numbers,

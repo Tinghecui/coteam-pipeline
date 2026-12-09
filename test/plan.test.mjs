@@ -1564,3 +1564,21 @@ test("labels.work_also: an issue carrying one of them is work like any other", (
   assert.deepEqual(fixes(plan({ issues: [issue(1, { labels: ["ready"] }), issue(2, { labels: ["bug"] })] }, also)), [[1, 0]])
   assert.deepEqual(fixes(plan({ issues: [issue(1, { labels: ["ready"] })] })), [])
 })
+
+test("a chain of reviewers: reviews go on while one link is out, and wait only when every link is", () => {
+  const un = (agent, min = 10) => ({ at: ago(min), role: "reviewer", agent, pr: 40, turns: 0, usd: 0, outcome: "unavailable", unavailable: "auth" })
+  const base = { prs: [pr(40, "pipeline/9-x", "h")] }
+  const chain = cfg({ agents: { executor: "claude", reviewer: [{ command: "tools/gem", name: "gem" }, { cli: "codex" }] } })
+  // the first link is out: the review is still sent (the reviewer's run picks the next link)
+  const one = plan({ ...base, ledger: [un("gem")] }, chain)
+  assert.deepEqual(one.dispatchReview.map((d) => d.pr), [40])
+  assert.equal(one.reviewCooldown, null)
+  // every link out: reviews wait for the first of them to come back
+  const all = plan({ ...base, ledger: [un("gem", 20), un("codex", 5)] }, chain)
+  assert.deepEqual(all.dispatchReview, [])
+  assert.equal(all.reviewCooldown.agent, "gem")
+  assert.ok(noted(all, /the reviewer, gem, codex/))
+  // the executor's own CLI being out does not hold a chain that does not end in it
+  const exec = plan({ ...base, ledger: [{ ...un("claude"), role: "executor" }] }, chain)
+  assert.deepEqual(exec.dispatchReview.map((d) => d.pr), [40])
+})

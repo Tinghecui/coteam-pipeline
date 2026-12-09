@@ -249,7 +249,10 @@ test("every job has a fixed timeout and a name the dispatcher can tell from the 
       assert.match(`pipeline / ${name}`, OWN_CHECK, "as GitHub shows a called job")
       minutes[j.id === "agent" || j.id === "tick" ? f.name : `${f.name}-${j.id}`] = Number(/^    timeout-minutes: (\d+)$/m.exec(j.text)?.[1])
       // Only the agent's job may move to the team's own machine; the jobs that hold the bot's key never do.
-      if (j.id === "agent") assert.match(j.text, /^    runs-on: \$\{\{ startsWith\(inputs\.agent_runs_on, '\['\) && fromJSON\(inputs\.agent_runs_on\) \|\| inputs\.agent_runs_on \|\| 'ubuntu-latest' \}\}$/m, `${f.path} ${j.id}`)
+      // A reviewer that names its own machine in the config (a link of agents.reviewer) goes there first.
+      if (j.id === "agent" && f.name === "review")
+        assert.match(j.text, /^    runs-on: \$\{\{ needs\.prepare\.outputs\.agent_runs_on != '' && fromJSON\(needs\.prepare\.outputs\.agent_runs_on\) \|\| startsWith\(inputs\.agent_runs_on, '\['\) && fromJSON\(inputs\.agent_runs_on\) \|\| inputs\.agent_runs_on \|\| 'ubuntu-latest' \}\}$/m, `${f.path} ${j.id}`)
+      else if (j.id === "agent") assert.match(j.text, /^    runs-on: \$\{\{ startsWith\(inputs\.agent_runs_on, '\['\) && fromJSON\(inputs\.agent_runs_on\) \|\| inputs\.agent_runs_on \|\| 'ubuntu-latest' \}\}$/m, `${f.path} ${j.id}`)
       else assert.match(j.text, /^    runs-on: ubuntu-latest$/m, `${f.path} ${j.id}`)
     }
     assert.ok(!OWN_CHECK.test("build / test"))
@@ -476,7 +479,8 @@ test("a self-hosted agent's job: the pinned CLI is installed on GitHub's machine
   for (const f of REUSABLE.filter((x) => x.name !== "tick")) {
     const agent = code(job(f, "agent"))
     // the CLI the prepare job names (agents.executor / agents.reviewer), and only that one
-    assert.match(agent, /- name: Install the Claude Code CLI\n {8}if: runner\.environment == 'github-hosted' && needs\.prepare\.outputs\.agent_cli != 'codex'\n/, f.path)
+    // a reviewer that is a command of the team's own ("none") needs no CLI installed
+    assert.match(agent, f.name === "review" ? /- name: Install the Claude Code CLI\n {8}if: runner\.environment == 'github-hosted' && needs\.prepare\.outputs\.agent_cli != 'codex' && needs\.prepare\.outputs\.agent_cli != 'none'\n/ : /- name: Install the Claude Code CLI\n {8}if: runner\.environment == 'github-hosted' && needs\.prepare\.outputs\.agent_cli != 'codex'\n/, f.path)
     assert.match(agent, /- name: Install the Codex CLI\n {8}if: runner\.environment == 'github-hosted' && needs\.prepare\.outputs\.agent_cli == 'codex'\n/, f.path)
     assert.match(code(job(f, "prepare")), /^ {6}agent_cli: \$\{\{ steps\.prepare\.outputs\.agent_cli \}\}$/m, f.path)
     assert.match(code(f.text), /^ {6}codex_version:\n {8}description: .*\n {8}type: string\n {8}default: "\d+\.\d+\.\d+"$/m, f.path)

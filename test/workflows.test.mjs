@@ -10,7 +10,8 @@ import { fileURLToPath } from "node:url"
 import { loadConfig, presetOf } from "../cli/core/config.mjs"
 import { ASK_WORKFLOW } from "../cli/core/asks.mjs"
 import { FIX_WORKFLOW, REVIEW_WORKFLOW } from "../cli/core/plan.mjs"
-import { ANSWER_CALLER, ASK_CALLER, CALLERS, OWN_CHECK, parseCaller } from "../cli/roles/doctor.mjs"
+import { ANSWER_CALLER, ASK_CALLER, CALLERS, OWN_CHECK, parseCaller, TEXT } from "../cli/roles/doctor.mjs"
+import { TEMPLATE_REF } from "../cli/roles/init.mjs"
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url))
 const read = (path) => readFileSync(join(ROOT, path), "utf8")
@@ -372,6 +373,24 @@ test("each caller uses its reusable workflow and passes the same ref as engine_r
   assert.equal(refs.size, 1, "one engine ref in all three callers")
 })
 
+test("one release everywhere: package, plugin, installer, callers, doctor and the documents", () => {
+  const version = JSON.parse(read("package.json")).version
+  const release = `v${version}`
+  assert.equal(JSON.parse(read(".claude-plugin/plugin.json")).version, version)
+  assert.equal(TEMPLATE_REF, release, "the installer renders the callers from this ref")
+  for (const f of CALLER) {
+    const p = parseCaller(f.text)
+    assert.deepEqual([p.uses.ref, p.engineRef], [release, release], f.path)
+  }
+  assert.ok(TEXT.callers.floatingHint.includes(`(${release})`))
+  assert.ok(read("README.md").includes("The current release is `" + release + "`"))
+  const install = read("docs/install.md")
+  assert.ok(install.includes("**Status: `" + release + "` is the current release"))
+  const named = [...install.matchAll(/(?:coteam-pipeline@|--branch |uses: \.\.\.@|engine_ref: )(v\d+\.\d+\.\d+)/g)].map((m) => m[1])
+  assert.ok(named.length >= 4, "the guide names the release to install")
+  assert.deepEqual([...new Set(named)], [release])
+})
+
 test("every input a caller passes is declared by the reusable workflow, and required ones are passed", () => {
   for (const f of CALLER) {
     const t = code(f.text)
@@ -484,7 +503,7 @@ test("npm test runs every test file", () => {
 test("the README is in English, says what has not been verified and how to install, and its links exist", () => {
   const readme = readFileSync(join(ROOT, "README.md"), "utf8")
   assert.ok(!/[㐀-鿿]/.test(readme), "written for outside readers")
-  assert.match(readme, /The current release is `v0\.7\.1`/)
+  assert.match(readme, /The current release is `v0\.8\.0`/)
   assert.match(readme, /What has not been verified: a codebase of real size/)
   assert.match(readme, /\/plugin install coteam-pipeline@coteam-pipeline\n\/coteam-pipeline:init/)
   const links = [...readme.matchAll(/\]\(([^)#]+)(?:#[^)]*)?\)/g)].map((m) => m[1]).filter((l) => !/^https?:/.test(l))

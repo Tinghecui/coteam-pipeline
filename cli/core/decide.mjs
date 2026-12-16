@@ -110,7 +110,7 @@ const GREEN = ["success", "neutral", "skipped"]
 // (the tick's gather, mergeable, the plan's failed check, the executor's rework feedback, the
 // doctor) goes through it. .github/workflows/*.yml must keep the job names (test/workflows.test.mjs).
 // (pipeline-tick-before and -after are the jobs of a round's hooks, next to the dispatcher's.)
-export const OWN_CHECK = /(^|\/ )pipeline-(tick|fix|review|answer)(-(prepare|publish|before|after))?$/
+export const OWN_CHECK = /(^|\/ )pipeline-(tick|fix|review|answer|ask)(-(prepare|publish|before|after))?$/
 export const isOwnCheck = (name) => OWN_CHECK.test(String(name || ""))
 // The check runs that are the repository's CI: not the pipeline's own jobs, and not a check
 // that carries the name of the pipeline's own status (`context`).

@@ -74,7 +74,9 @@ export const DEFAULTS = deepFreeze({
   // owner or one of work.people and never by a bot. The executor is then shown only the comments
   // written before that event, and its result is pushed only while that event and the issue's
   // title and body are still what the run started from (cli/core/authorize.mjs).
-  authorize: { work: { strict: false, people: [] } },
+  // ask.people: a question (labels.ask) is always held to the same rule; besides the owners,
+  // these logins may put that label on. Empty = the owners only.
+  authorize: { work: { strict: false, people: [] }, ask: { people: [] } },
   limits: {
     max_parallel: 2,
     max_rework: 4,
@@ -90,6 +92,9 @@ export const DEFAULTS = deepFreeze({
     work: "pipeline",
     // More labels that hand an issue to the pipeline exactly as labels.work does.
     work_also: [],
+    // Put on an issue by an owner (or a login of authorize.ask.people): the question in it is answered
+    // from the code, read-only (cli/roles/ask.mjs). "" = off.
+    ask: "",
     decide: "pipeline:decide",
     approved: "pipeline:approved",
     redo: "pipeline:redo",
@@ -186,7 +191,7 @@ const SCHEMA = {
   },
   issues: { on_merge: oneOf("close", "verify"), followups: yesNo },
   answers: { agent: yesNo, apply_after_minutes: int(5, 10080) },
-  authorize: { work: { strict: yesNo, people: list } },
+  authorize: { work: { strict: yesNo, people: list }, ask: { people: list } },
   release: {
     tag: yesNo,
     prefix: (v) => (typeof v === "string" && /^[A-Za-z0-9._/-]*$/.test(v) && !v.includes("..") ? "" : "must be a tag prefix such as v (letters, digits, . _ / -)"),
@@ -202,7 +207,7 @@ const SCHEMA = {
     executor_minutes: int(1),
     reviewer_minutes: int(1),
   },
-  labels: { work: str, work_also: list, decide: str, approved: str, redo: str, followup: str, level_prefix: str, board: str, verify: str, released: str, release_minor: str, release_major: str },
+  labels: { work: str, work_also: list, ask: text, decide: str, approved: str, redo: str, followup: str, level_prefix: str, board: str, verify: str, released: str, release_minor: str, release_major: str },
   status_context: str,
   branch_prefix: (v) => (typeof v === "string" && /^[A-Za-z0-9][A-Za-z0-9._/-]*$/.test(v) ? "" : "must be a branch name prefix such as pipeline/"),
   board: yesNo,
@@ -270,6 +275,8 @@ function crossChecks(c, problems) {
     problems.push(`review.independent: the executor and the reviewer are both ${agents.executor}; set agents.reviewer to another CLI, or independent to false`)
   if (isMap(agents) && Array.isArray(agents.reviewer) && c.answers?.agent === true && !agents.reviewer.some((e) => isMap(e) && e.cli !== undefined))
     problems.push(`answers.agent: reading answers needs an agent CLI, and every reviewer in agents.reviewer is a command; add a cli to the chain, or set answers.agent to false`)
+  if (isMap(agents) && Array.isArray(agents.reviewer) && filled(labels?.ask) && !agents.reviewer.some((e) => isMap(e) && e.cli !== undefined))
+    problems.push(`labels.ask: answering questions needs an agent CLI, and every reviewer in agents.reviewer is a command; add a cli to the chain, or set labels.ask to ""`)
   if (isMap(agents) && Array.isArray(agents.reviewer) && isMap(models) && filled(models.reviewer))
     problems.push(`models.reviewer: agents.reviewer is a chain; give each of its reviewers its own model and leave this ""`)
   // The first run plus every allowed rework must fit in the per-issue run limit. The source
@@ -278,7 +285,7 @@ function crossChecks(c, problems) {
   if (isMap(limits) && Number.isInteger(limits.max_rework) && Number.isInteger(limits.issue_max_runs) && limits.issue_max_runs < limits.max_rework + 1)
     problems.push(`limits.issue_max_runs: must be at least max_rework + 1 (${limits.max_rework + 1}), or the last reworks can never run`)
   if (isMap(labels)) {
-    const names = ["work", "decide", "approved", "redo", "followup", "board", "verify", "released", "release_minor", "release_major"]
+    const names = ["work", "ask", "decide", "approved", "redo", "followup", "board", "verify", "released", "release_minor", "release_major"]
     const seen = new Map()
     for (const k of names) {
       if (!filled(labels[k])) continue
@@ -296,6 +303,13 @@ function crossChecks(c, problems) {
     problems.push(`authorize.work.strict: only a label put on by an owner (or by authorize.work.people) counts, and owners is empty; name the owners`)
   if (work?.strict === false && Array.isArray(work.people) && work.people.length)
     problems.push(`authorize.work.people: anyone's work label counts while authorize.work.strict is false; set it to true, or leave the list empty`)
+  // authorize.ask: the same two mistakes for questions, which are off while labels.ask is "".
+  const ask = isMap(c.authorize) && isMap(c.authorize.ask) ? c.authorize.ask : null
+  const asking = isMap(labels) && filled(labels.ask)
+  if (asking && Array.isArray(c.owners) && !c.owners.length)
+    problems.push(`labels.ask: only a label put on by an owner (or by authorize.ask.people) counts, and owners is empty; name the owners`)
+  if (!asking && Array.isArray(ask?.people) && ask.people.length)
+    problems.push(`authorize.ask.people: nobody's question is answered while labels.ask is not set; set it, or leave the list empty`)
 }
 
 // The preset the user's file asks for (null if none), so the caller knows which preset file to read.

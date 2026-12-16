@@ -8,13 +8,14 @@ import { join } from "node:path"
 import { test } from "node:test"
 import { fileURLToPath } from "node:url"
 import { loadConfig, presetOf } from "../cli/core/config.mjs"
+import { ASK_WORKFLOW } from "../cli/core/asks.mjs"
 import { FIX_WORKFLOW, REVIEW_WORKFLOW } from "../cli/core/plan.mjs"
-import { ANSWER_CALLER, CALLERS, OWN_CHECK, parseCaller } from "../cli/roles/doctor.mjs"
+import { ANSWER_CALLER, ASK_CALLER, CALLERS, OWN_CHECK, parseCaller } from "../cli/roles/doctor.mjs"
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url))
 const read = (path) => readFileSync(join(ROOT, path), "utf8")
-const REUSABLE = ["tick", "fix", "review", "answer"].map((n) => ({ name: n, path: `.github/workflows/${n}.yml`, text: read(`.github/workflows/${n}.yml`) }))
-const CALLER = [...CALLERS, ANSWER_CALLER].map((c) => ({ ...c, path: `templates/workflows/${c.file}`, text: read(`templates/workflows/${c.file}`) }))
+const REUSABLE = ["tick", "fix", "review", "answer", "ask"].map((n) => ({ name: n, path: `.github/workflows/${n}.yml`, text: read(`.github/workflows/${n}.yml`) }))
+const CALLER = [...CALLERS, ANSWER_CALLER, ASK_CALLER].map((c) => ({ ...c, path: `templates/workflows/${c.file}`, text: read(`templates/workflows/${c.file}`) }))
 const ALL = [...REUSABLE, ...CALLER]
 const code = (text) =>
   text
@@ -28,7 +29,7 @@ function jobsOf(text) {
   const body = t.slice(t.indexOf("\njobs:\n") + 7)
   return [...body.matchAll(/^  (\w+):\n((?:(?:    .*)?\n)+)/gm)].map((m) => ({ id: m[1], text: m[2] }))
 }
-const AGENT_ROLES = ["fix", "review"]
+const AGENT_ROLES = ["fix", "review", "ask"]
 const job = (f, id) => jobsOf(f.text).find((j) => j.id === id).text
 
 // The text of every `run:` script in a workflow (one-line and block forms).
@@ -56,8 +57,8 @@ test("runScripts finds one-line and block scripts", () => {
 })
 
 test("the files the task names are all there, and nothing else is in the workflow directories", () => {
-  assert.deepEqual(readdirSync(join(ROOT, ".github/workflows")).sort(), ["answer.yml", "ci.yml", "fix.yml", "review.yml", "tick.yml"])
-  assert.deepEqual(readdirSync(join(ROOT, "templates/workflows")).sort(), ["pipeline-answer.yml", "pipeline-fix.yml", "pipeline-review.yml", "pipeline-tick.yml"])
+  assert.deepEqual(readdirSync(join(ROOT, ".github/workflows")).sort(), ["answer.yml", "ask.yml", "ci.yml", "fix.yml", "review.yml", "tick.yml"])
+  assert.deepEqual(readdirSync(join(ROOT, "templates/workflows")).sort(), ["pipeline-answer.yml", "pipeline-ask.yml", "pipeline-fix.yml", "pipeline-review.yml", "pipeline-tick.yml"])
 })
 
 test("no tabs and no CRLF (YAML forbids one and GitHub chokes on neither quietly)", () => {
@@ -228,6 +229,7 @@ test("each reusable workflow runs exactly its command, with numbers passed throu
     fix: [`${engine} fix prepare --issue="$ISSUE" --row="$ROW" --pr="$PR" --dry="$DRY" ${dirs.order}`, `${engine} fix agent ${dirs.order} ${dirs.result}`, `${engine} fix publish ${dirs.order} --sha256="$ORDER_SHA256" ${dirs.result}`],
     review: [`${engine} review prepare --pr="$PR" --dry="$DRY" ${dirs.order}`, `${engine} review agent ${dirs.order} ${dirs.result}`, `${engine} review publish ${dirs.order} --sha256="$ORDER_SHA256" ${dirs.result}`],
     answer: [`${engine} answer prepare --item="$ITEM" --comment="$COMMENT" --dry="$DRY" ${dirs.order}`, `${engine} answer agent ${dirs.order} ${dirs.result}`, `${engine} answer publish ${dirs.order} --sha256="$ORDER_SHA256" ${dirs.result}`],
+    ask: [`${engine} ask prepare --issue="$ISSUE" --event="$EVENT" --dry="$DRY" ${dirs.order}`, `${engine} ask agent ${dirs.order} ${dirs.result}`, `${engine} ask publish ${dirs.order} --sha256="$ORDER_SHA256" ${dirs.result}`],
   }
   for (const f of REUSABLE) {
     const scripts = runScripts(code(f.text))
@@ -277,7 +279,8 @@ test("every job has a fixed timeout and a name the dispatcher can tell from the 
   assert.ok(minutes.fix >= 180 && minutes.fix <= 360)
   // the jobs around the agent's only talk to GitHub
   assert.ok(minutes.answer > 0 && minutes.answer <= 120)
-  for (const k of ["fix-prepare", "fix-publish", "review-prepare", "review-publish", "answer-prepare", "answer-publish"]) assert.ok(minutes[k] > 0 && minutes[k] <= 30, k)
+  assert.ok(minutes.ask > 0 && minutes.ask <= 120)
+  for (const k of ["fix-prepare", "fix-publish", "review-prepare", "review-publish", "answer-prepare", "answer-publish", "ask-prepare", "ask-publish"]) assert.ok(minutes[k] > 0 && minutes[k] <= 30, k)
 })
 
 test("the limits the doctor warns about fit under the job timeouts", async () => {
@@ -297,6 +300,18 @@ test("the review job is dispatch-only and says why", () => {
   const caller = CALLER.find((f) => f.reusable === "review")
   assert.deepEqual(parseCaller(caller.text).triggers, ["workflow_dispatch"])
   assert.deepEqual(parseCaller(CALLER.find((f) => f.reusable === "fix").text).triggers, ["workflow_dispatch"])
+  assert.deepEqual(parseCaller(CALLER.find((f) => f.reusable === "ask").text).triggers, ["workflow_dispatch"])
+})
+
+test("the ask workflow: the agent reads the base commit prepare chose; the caller takes the issue and the label event", () => {
+  const ask = REUSABLE.find((f) => f.name === "ask")
+  assert.match(ask.text, /the commit of the base branch that `prepare` chose/)
+  // every checkout is the base branch as dispatched or the engine: never a ref from an input or the event
+  for (const j of jobsOf(ask.text)) assert.deepEqual([...code(j.text).matchAll(/^ {10}ref: (.*)$/gm)].map((m) => m[1]), [j.id === "prepare" ? "${{ inputs.engine_ref }}" : "${{ needs.prepare.outputs.engine_sha || inputs.engine_ref }}"], j.id)
+  const caller = CALLER.find((f) => f.reusable === "ask").text
+  assert.equal(ASK_CALLER.file, ASK_WORKFLOW)
+  assert.match(caller, /^run-name: "pipeline-ask #\$\{\{ inputs\.issue \}\}"$/m)
+  for (const input of ["issue", "event"]) assert.match(caller, new RegExp(`^      ${input}:\\n        description: .*\\n        type: string\\n        required: true$`, "m"), input)
 })
 
 test("the callers are named as the engine dispatches them and title their runs as the dispatcher reads them", () => {

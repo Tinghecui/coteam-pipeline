@@ -11,7 +11,7 @@ export const LOCALES = { en, zh }
 // issue besides the language's own format (cli/core/spec.mjs).
 export const EN = en
 
-const NAMES = ["T", "LEDGER_TEXT", "DECIDE_TEXT", "ITEMS_TEXT", "REVIEW_TEXT", "PLAN_TEXT", "ANSWERS_TEXT", "BOARD_TEXT", "TICK_TEXT", "FIX_TEXT"]
+const NAMES = ["T", "LEDGER_TEXT", "DECIDE_TEXT", "ITEMS_TEXT", "REVIEW_TEXT", "PLAN_TEXT", "ANSWERS_TEXT", "ASK_TEXT", "BOARD_TEXT", "TICK_TEXT", "FIX_TEXT"]
 const isMap = (v) => v !== null && typeof v === "object" && !Array.isArray(v) && !(v instanceof RegExp)
 
 function fill(target, base, over) {
@@ -39,6 +39,6 @@ export function useLocale(name = "en") {
 export const locale = () => current
 useLocale("en")
 
-export const { T, LEDGER_TEXT, DECIDE_TEXT, ITEMS_TEXT, REVIEW_TEXT, PLAN_TEXT, ANSWERS_TEXT, BOARD_TEXT, TICK_TEXT, FIX_TEXT } = live
+export const { T, LEDGER_TEXT, DECIDE_TEXT, ITEMS_TEXT, REVIEW_TEXT, PLAN_TEXT, ANSWERS_TEXT, ASK_TEXT, BOARD_TEXT, TICK_TEXT, FIX_TEXT } = live
 // "#5", "#5 row 2": how an issue or one row of a spec issue is named in a sentence.
 export const taskName = (issue, row) => (LOCALES[current].taskName || en.taskName)(issue, row)

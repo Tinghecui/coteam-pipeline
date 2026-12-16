@@ -658,6 +658,79 @@ export const ANSWERS_TEXT = {
   // prompt.needsText 进提示词，不翻：用英文包的。
 }
 
+// ---- cli/core/asks.mjs、cli/roles/ask.mjs ----
+// 关于代码的提问（labels.ask），用只读工具回答。
+export const ASK_TEXT = {
+  pending: (by) => `正在读代码回答这个问题（@${by} 让问的）。不会改任何东西。`,
+  head: (author, by) => (author && author.toLowerCase() !== String(by).toLowerCase() ? `@${author}，代码里是这样的（@${by} 让问的）。` : `@${by}，代码里是这样的。`),
+  facts: (base, sha) => `**代码里写着**（\`${base}\`，\`${sha}\`）：`,
+  inferences: "**由此推断**（是推断，代码里没直接这么写）：",
+  unverified: "**没核实：**",
+  notChecked: (why) => `没当作事实：${why}`,
+  missing: "**要答完整，还需要：**",
+  footer: (label) => `由管线用只读工具回答：什么都没改，也没开始干活。要接着问，就在这里写，再把「${label}」标签摘掉重新打上。`,
+  failed: (by, why, label) => `@${by}，这个问题没答成：${why}。要再试一次，把「${label}」标签摘掉重新打上。`,
+  dropped: (why) => `这个问题没回答：${why}。`,
+  ref: {
+    path: "这个路径不是仓库里的文件",
+    range: "行号不是一个范围",
+    span: (max) => `一处引用最多 ${max} 行`,
+    noSnippet: "没从这几行里引原文",
+    notFound: "这个提交里没有这个文件",
+    lines: (n) => `这个文件只有 ${n} 行`,
+    snippet: "引的原文不在这几行里",
+    none: "没指出代码里的位置",
+  },
+  // 谁能提问（cli/core/authorize.mjs authorization，按提问标签的说法）。
+  auth: {
+    unreadable: "读不出提问标签是谁打的",
+    noEvent: (label) => `GitHub 上没有「${label}」标签是谁打的记录`,
+    incomplete: (label) => `「${label}」标签的打标记录不完整`,
+    bot: (label, login) => `「${label}」标签是机器人 @${login} 打的`,
+    notAllowed: (label, login) => `「${label}」标签是 @${login} 打的，他不能提问（负责人或 authorize.ask.people 里的人才行）`,
+  },
+  invalid: { noOutput: "智能体没给出回答", empty: "回答是空的" },
+  failure: {
+    budget: (reason) => `没回答：${reason}`,
+    ledger: (why) => `账本读不到（${why}），查不了当天的额度，所以不启动智能体`,
+    base: (base, why) => `找不到要读的 ${base} 提交（${why}）`,
+    unavailable: (why) => `智能体用不了（${why}）`,
+    noOutput: (rc) => `智能体没给出回答就结束了（退出码 ${rc}）`,
+    noResult: "智能体的 job 没留下这个问题的结果",
+    crashed: (why) => `智能体的 job 失败了：${why}`,
+    checkout: (why) => `代码检出失败：${why}`,
+  },
+  stale: {
+    closed: "这期间 issue 被关了",
+    label: (label) => `这期间「${label}」标签被摘了`,
+    again: "这期间标签又重新打了一次；改为回答那一次",
+    edited: (label) => `这期间问题被改过；要回答新内容，把「${label}」标签重新打一次`,
+    unreadable: (why) => `重新读 issue 失败（${why}）`,
+  },
+  skip: {
+    off: "mode 是「off」",
+    disabled: "没设 labels.ask",
+    notIssue: (n) => `#${n} 不是 issue`,
+    closed: (n) => `#${n} 已经关了`,
+    noLabel: (n, label) => `#${n} 没有「${label}」标签`,
+    both: (n, label) => `#${n} 同时有「${label}」和工作标签`,
+    notLatest: (event, latest) => `标签事件 ${event} 不是最新的那次（${latest || "没有"}）`,
+    done: "这个问题已经回答过了",
+    claimed: "另一次运行先领了这个问题",
+  },
+  note: {
+    both: (n, label) => `#${n} 同时有「${label}」和工作标签：不回答这个问题；两个摘掉一个`,
+    unreadable: (n) => `#${n} 的标签事件或评论读不到；它的问题等下一轮`,
+    refused: (n, reason) => `#${n} 的问题不回答：${reason}`,
+    lost: (n, label) => `#${n} 的问题一直没等到回答；要再问一次，把「${label}」摘掉重新打上`,
+    waits: (n) => `#${n}：前一个问题还在回答；新的先等着`,
+    held: (n, why) => `#${n} 的问题在等：${why}`,
+    cooling: (reason, until) => `智能体用不了（${reason}），到 ${until}`,
+    later: (n, max) => `#${n} 的问题等下一轮（一轮最多发 ${max} 个）`,
+    noCli: "labels.ask 需要一个智能体 CLI，可 agents.reviewer 里的审查员全是命令",
+  },
+}
+
 // ---- cli/core/board.mjs ----
 // 看板 issue。
 export const BOARD_TEXT = {
@@ -713,6 +786,7 @@ export const TICK_TEXT = {
     release: (e) => `发布 ${e.tag}（${e.prs.map((n) => `PR #${n}`).join("、")}）`,
     released: (e) => `把 PR #${e.pr} 标成已随 ${e.tag} 发布`,
     interpret: (e) => `让智能体读待定卡 #${e.item} 上的评论 ${e.comment}`,
+    dispatchAsk: (e) => `让智能体回答 #${e.issue} 里的问题（@${e.by} 让问的）`,
     prune: (e) => `从 ${e.branch} 删掉 ${e.folders.length} 个已关 PR 的截图`,
     closeIssues: (e) => (e.verify ? `给 #${e.issue} 打验收标签：全都合并了` : `关掉 #${e.issue}：全都合并了`),
     openItems: (e) => `给 ${e.pr ? `PR #${e.pr}` : `#${e.issue}`} 开一张待定卡（${e.kind}，${e.cause}）`,

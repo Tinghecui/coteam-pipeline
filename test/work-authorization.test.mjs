@@ -168,15 +168,17 @@ test("the same issue on two rounds is not taken twice: a run going for it, or it
 // ---------- the config ----------
 
 test("config: authorize.work is off unless the file turns it on; strict needs owners; people alone and unknown keys are refused", () => {
-  assert.deepEqual(loadConfig("").authorize, { work: { strict: false, people: [] } })
+  assert.deepEqual(loadConfig("").authorize, { work: { strict: false, people: [] }, ask: { people: [] } })
   const on = loadConfig("owners: [ann]\nauthorize:\n  work:\n    strict: true\n    people: [carol]\n")
-  assert.deepEqual(on.authorize, { work: { strict: true, people: ["carol"] } })
+  assert.deepEqual(on.authorize, { work: { strict: true, people: ["carol"] }, ask: { people: [] } })
   assert.deepEqual(loadConfig("owners: [ann]\nauthorize:\n  work:\n    strict: true\n").authorize.work.people, [])
   assert.throws(() => loadConfig("authorize:\n  work:\n    strict: true\n"), /authorize\.work\.strict: .*owners is empty/)
   assert.throws(() => loadConfig("owners: [ann]\nauthorize:\n  work:\n    people: [carol]\n"), /authorize\.work\.people: .*authorize\.work\.strict/)
   assert.throws(() => loadConfig("owners: [ann]\nauthorize:\n  work:\n    strict: maybe\n"), /authorize\.work\.strict: must be true or false/)
   assert.throws(() => loadConfig("owners: [ann]\nauthorize:\n  work:\n    stric: true\n"), /unknown key "authorize\.work\.stric"/)
-  assert.throws(() => loadConfig("authorize:\n  ask: true\n"), /unknown key "authorize\.ask"/)
+  assert.throws(() => loadConfig("authorize:\n  everyone: true\n"), /unknown key "authorize\.everyone"/)
+  // authorize.ask is a way in of its own now (cli/core/asks.mjs), and checked like this one
+  assert.throws(() => loadConfig("authorize:\n  ask: true\n"), /authorize\.ask: must be a map/)
 })
 
 // ---------- the tick ----------

@@ -66,6 +66,8 @@
 //     previews:  { branch, folders: [name] } | null
 //                with stack.preview: the folders at the top of the screenshots branch (core/previews.mjs);
 //                null = no screenshots, or the branch could not be read
+//     asks:      [{ number, labels, repo, labeled, unreadable, comments }]   open issues carrying labels.ask
+//                (cli/roles/ask.mjs gatherAsks; core/asks.mjs planAsks reads them)
 //   }
 //
 // ---------------------------------------------------------------------------------------
@@ -111,6 +113,8 @@
 //     released:       [{ pr, tag, actions }]                          a merged PR the newest release contains (release.track)
 //     interpret:      [{ item, comment, actions }]                    an owner's answer in plain words, sent to the answerer
 //                     (answers.agent); its reading comes back as an `interpreted` mark on the item
+//     dispatchAsk:    [{ issue, event, by, actions }]                 a question (labels.ask) sent to the ask role
+//                     (core/asks.mjs); its answer comes back in the claim comment
 //     carry:          [{ pr, sha, from, actions }]                    the review of commit `from` carried over to the new
 //                     head, which only merged the base branch in (merge.require_up_to_date)
 //     prune:          [{ branch, folders, actions }]                  screenshots of PRs closed more than PRUNE_DAYS ago
@@ -131,6 +135,7 @@ import { hasWorkLabel, workLabels } from "./config.mjs"
 import { handedOver, strictWork } from "./authorize.mjs"
 import { reviewerChain, reviewersCooldown } from "./reviewers.mjs"
 import { interpretedComment } from "./answers.mjs"
+import { planAsks } from "./asks.mjs"
 import { ciRuns, isBaseCheck, mergeable, REVIEW_RETRIES } from "./decide.mjs"
 import { appliedWords, decisionComment, fmtTime, parseAnswer, parseItem, prAskItem, prReleaseItem, stuckItem, TEXT as ITEM_TEXT } from "./items.mjs"
 import { agentCooldown, agentOf, budget, countedRuns, NOT_AN_ATTEMPT } from "./ledger.mjs"
@@ -223,6 +228,7 @@ export function emptyPlan(mode) {
     release: [],
     released: [],
     interpret: [],
+    dispatchAsk: [],
     prune: [],
     labels: [],
     waiting: [],
@@ -1360,6 +1366,11 @@ export function planTick(state, config, now = new Date()) {
       ],
     })
   }
+
+  // ---- questions about the code (labels.ask): the ask role answers them ----
+  const questions = planAsks(state, config, now)
+  plan.dispatchAsk = questions.dispatch
+  for (const line of questions.notes) note(line)
 
   // ---- releases ----
   const rel = state.release

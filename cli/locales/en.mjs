@@ -704,6 +704,79 @@ export const ANSWERS_TEXT = {
   prompt: { needsText: "takes a sentence: the instructions" },
 }
 
+// ---- cli/core/asks.mjs, cli/roles/ask.mjs ----
+// A question about the code (labels.ask), answered with read-only tools.
+export const ASK_TEXT = {
+  pending: (by) => `Reading the code to answer this question (asked for by @${by}). Nothing is changed.`,
+  head: (author, by) => (author && author.toLowerCase() !== String(by).toLowerCase() ? `@${author}, this is what the code says (asked for by @${by}).` : `@${by}, this is what the code says.`),
+  facts: (base, sha) => `**In the code** (\`${base}\` at \`${sha}\`):`,
+  inferences: "**What follows from it** (a conclusion, not written in the code as such):",
+  unverified: "**Not verified:**",
+  notChecked: (why) => `not taken as a fact: ${why}`,
+  missing: "**To answer this fully, I need:**",
+  footer: (label) => `Answered by the pipeline with read-only tools: nothing was changed and no work was started. To ask more, write here, then take the "${label}" label off and put it on again.`,
+  failed: (by, why, label) => `@${by}, this question could not be answered: ${why}. To try again, take the "${label}" label off and put it on again.`,
+  dropped: (why) => `This question was not answered: ${why}.`,
+  ref: {
+    path: "the path is not a file of the repository",
+    range: "the line numbers are not a range",
+    span: (max) => `a reference covers at most ${max} lines`,
+    noSnippet: "no text was quoted from those lines",
+    notFound: "there is no such file in this commit",
+    lines: (n) => `the file has ${n} lines`,
+    snippet: "the quoted text is not in those lines",
+    none: "it names no place in the code",
+  },
+  // Who may ask (cli/core/authorize.mjs authorization, worded for the question label).
+  auth: {
+    unreadable: "who put the question label on could not be read",
+    noEvent: (label) => `GitHub has no record of who put the "${label}" label on`,
+    incomplete: (label) => `the record of who put the "${label}" label on is incomplete`,
+    bot: (label, login) => `the "${label}" label was put on by @${login}, a bot`,
+    notAllowed: (label, login) => `the "${label}" label was put on by @${login}, who may not ask (an owner or a login of authorize.ask.people may)`,
+  },
+  invalid: { noOutput: "the agent gave no answer", empty: "the answer is empty" },
+  failure: {
+    budget: (reason) => `not answered: ${reason}`,
+    ledger: (why) => `the ledger could not be read (${why}), so the day's limits cannot be checked and no agent is started`,
+    base: (base, why) => `the commit of ${base} to read could not be found (${why})`,
+    unavailable: (why) => `the agent could not be used (${why})`,
+    noOutput: (rc) => `the agent ended without an answer (exit ${rc})`,
+    noResult: "the agent's job left no result for this question",
+    crashed: (why) => `the agent's job failed: ${why}`,
+    checkout: (why) => `the code could not be checked out: ${why}`,
+  },
+  stale: {
+    closed: "the issue was closed meanwhile",
+    label: (label) => `the "${label}" label was taken off meanwhile`,
+    again: "the label was put on again meanwhile; that question is answered instead",
+    edited: (label) => `the question was edited meanwhile; put the "${label}" label on again to have the new text answered`,
+    unreadable: (why) => `the issue could not be read again (${why})`,
+  },
+  skip: {
+    off: 'mode is "off"',
+    disabled: "labels.ask is not set",
+    notIssue: (n) => `#${n} is not an issue`,
+    closed: (n) => `#${n} is closed`,
+    noLabel: (n, label) => `#${n} does not carry the "${label}" label`,
+    both: (n, label) => `#${n} carries both "${label}" and a work label`,
+    notLatest: (event, latest) => `label event ${event} is not the newest one (${latest || "none"})`,
+    done: "this question was answered already",
+    claimed: "another run took this question first",
+  },
+  note: {
+    both: (n, label) => `#${n} carries both "${label}" and a work label: the question is not answered; take one of the two off`,
+    unreadable: (n) => `the label events or the comments of #${n} could not be read; its question waits for the next round`,
+    refused: (n, reason) => `the question in #${n} is not answered: ${reason}`,
+    lost: (n, label) => `the answer to the question in #${n} did not come back; take "${label}" off and put it on again to ask once more`,
+    waits: (n) => `#${n}: an earlier question there is still being answered; the new one waits`,
+    held: (n, why) => `the question in #${n} waits: ${why}`,
+    cooling: (reason, until) => `the agent cannot be used (${reason}) until ${until}`,
+    later: (n, max) => `the question in #${n} waits for the next round (at most ${max} are sent in one)`,
+    noCli: "labels.ask needs an agent CLI, and every reviewer in agents.reviewer is a command",
+  },
+}
+
 // ---- cli/core/board.mjs ----
 // The status board issue.
 export const BOARD_TEXT = {
@@ -762,6 +835,7 @@ export const TICK_TEXT = {
     release: (e) => `release ${e.tag} (${e.prs.map((n) => `PR #${n}`).join(", ")})`,
     released: (e) => `mark PR #${e.pr} released in ${e.tag}`,
     interpret: (e) => `have the answer in comment ${e.comment} on item #${e.item} read`,
+    dispatchAsk: (e) => `have the question in #${e.issue} answered (asked for by @${e.by})`,
     prune: (e) => `drop the screenshots of ${e.folders.length} closed pull request(s) from ${e.branch}`,
     closeIssues: (e) => (e.verify ? `label #${e.issue} for verification: everything is merged` : `close #${e.issue}: everything is merged`),
     openItems: (e) => `open a decision item (${e.kind}, ${e.cause}) for ${e.pr ? `PR #${e.pr}` : `#${e.issue}`}`,

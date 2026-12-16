@@ -26,6 +26,8 @@ export const CALLERS = [
 ]
 // Needed only when answers.agent is on.
 export const ANSWER_CALLER = { file: "pipeline-answer.yml", reusable: "answer" }
+// Needed only when labels.ask is set.
+export const ASK_CALLER = { file: "pipeline-ask.yml", reusable: "ask" }
 // Which check runs are the pipeline's own and not the repository's CI: core/decide.mjs.
 export { OWN_CHECK }
 // What the bot token must be allowed to do, as GitHub names the permissions of an App.
@@ -45,8 +47,8 @@ export const BOT_VARIABLE = "PIPELINE_BOT"
 export const RUNS_ON_VARIABLE = "PIPELINE_AGENT_RUNS_ON"
 // One role's agent job somewhere else than the other's (v0.5.0): each wins over PIPELINE_AGENT_RUNS_ON.
 export const ROLE_RUNS_ON = { executor: "PIPELINE_EXECUTOR_RUNS_ON", reviewer: "PIPELINE_REVIEWER_RUNS_ON" }
-// The answerer runs where the reviewer does, on the same CLI.
-const ROLE_OF = { fix: "executor", review: "reviewer", answer: "reviewer" }
+// The answerer and the ask role run where the reviewer does, on the same CLI.
+const ROLE_OF = { fix: "executor", review: "reviewer", answer: "reviewer", ask: "reviewer" }
 // The ceilings of the CI jobs (.github/workflows/fix.yml, review.yml) less room for setup and checks.
 export const MAX_EXECUTOR_MINUTES = 240
 export const MAX_REVIEWER_MINUTES = 45
@@ -90,6 +92,7 @@ export const TEXT = {
       released: "A release contains this pull request",
       releaseMinor: "Its release raises the minor version",
       releaseMajor: "Its release raises the major version",
+      ask: "A question about the code, answered read-only by the pipeline",
       level: (n) => `Risk level ${n}`,
     },
   },
@@ -221,6 +224,7 @@ export function neededLabels(config) {
   return [
     { name: L.work, color: "1d76db", description: D.work },
     ...(L.work_also || []).map((name) => ({ name, color: "1d76db", description: D.work })),
+    ...(L.ask ? [{ name: L.ask, color: "d4c5f9", description: D.ask }] : []),
     { name: L.decide, color: "d93f0b", description: D.decide },
     { name: L.approved, color: "0e8a16", description: D.approved },
     { name: L.redo, color: "5319e7", description: D.redo },
@@ -343,8 +347,8 @@ export async function run(opts, io) {
     else if (missing) add("labels", "ok", TEXT.labels.ok(wanted.length))
   }
 
-  // ---- the three caller workflows on the base branch (four with answers.agent) ----
-  const callers = [...CALLERS, ...(config.answers?.agent ? [ANSWER_CALLER] : [])]
+  // ---- the three caller workflows on the base branch (and the answerer's, the ask role's when on) ----
+  const callers = [...CALLERS, ...(config.answers?.agent ? [ANSWER_CALLER] : []), ...(config.labels?.ask ? [ASK_CALLER] : [])]
   const engines = []
   const parsed = []
   let callersOk = true
@@ -377,9 +381,9 @@ export async function run(opts, io) {
       if (!p.dispatch) bad("FAIL", TEXT.callers.notDispatch(c.file), TEXT.callers.noUsesHint(c.file))
       const extra = p.triggers.filter((t) => t !== "workflow_dispatch")
       if (extra.length) bad("FAIL", TEXT.callers.extraTrigger(c.file, extra[0]), TEXT.callers.extraTriggerHint)
-      const input = { fix: "issue", review: "pr", answer: "item" }[c.reusable]
+      const input = { fix: "issue", review: "pr", answer: "item", ask: "issue" }[c.reusable]
       const needs = new RegExp(`#\\$\\{\\{\\s*inputs\\.${input}\\b|#\\{0\\}'\\s*,\\s*inputs\\.${input}\\b`)
-      if (!needs.test(p.runName)) bad("FAIL", TEXT.callers.runName(c.file, { fix: '"#<issue>"', review: '"PR #<number>"', answer: '"#<item>"' }[c.reusable]), TEXT.callers.runNameHint(c.file))
+      if (!needs.test(p.runName)) bad("FAIL", TEXT.callers.runName(c.file, { fix: '"#<issue>"', review: '"PR #<number>"', answer: '"#<item>"', ask: '"#<issue>"' }[c.reusable]), TEXT.callers.runNameHint(c.file))
     }
   }
   if (engines.length === callers.length) {

@@ -1,0 +1,62 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["answer", "facts", "inferences", "unverified", "missing"],
+  "properties": {
+    "answer": { "type": "string", "description": "The short, direct answer for the person who asked; \"\" only when it cannot be answered at all" },
+    "facts": {
+      "type": "array",
+      "description": "What the code says, each with the places that say it",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["text", "refs"],
+        "properties": {
+          "text": { "type": "string", "description": "One fact, one sentence" },
+          "refs": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["path", "start", "end", "snippet"],
+              "properties": {
+                "path": { "type": "string", "description": "From the repository root, as git ls-files prints it" },
+                "start": { "type": "integer", "description": "First line, 1-based" },
+                "end": { "type": "integer", "description": "Last line, inclusive" },
+                "snippet": { "type": "string", "description": "Text copied exactly from those lines" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "inferences": {
+      "type": "array",
+      "description": "What you conclude without the code saying it outright",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["text", "refs"],
+        "properties": {
+          "text": { "type": "string", "description": "One conclusion, one sentence" },
+          "refs": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["path", "start", "end", "snippet"],
+              "properties": {
+                "path": { "type": "string", "description": "From the repository root, as git ls-files prints it" },
+                "start": { "type": "integer", "description": "First line, 1-based" },
+                "end": { "type": "integer", "description": "Last line, inclusive" },
+                "snippet": { "type": "string", "description": "Text copied exactly from those lines" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "unverified": { "type": "array", "items": { "type": "string" }, "description": "What you could not check, and why" },
+    "missing": { "type": "string", "description": "What the person has to add for an answer; \"\" when nothing is missing" }
+  }
+}

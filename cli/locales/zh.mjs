@@ -140,6 +140,34 @@ export const T = {
     bot: (label, login) => `「${label}」标签是机器人 @${login} 打的`,
     notAllowed: (label, login) => `「${label}」标签是 @${login} 打的，他不能给执行员派活`,
   },
+
+  // ---- 由功能请求整理出的规格，负责人批准以后（cli/core/approval.mjs）----
+  approval: {
+    auth: {
+      unreadable: "读不出工作标签是谁打的",
+      noEvent: (label) => `GitHub 上没有「${label}」标签是谁打的记录`,
+      incomplete: (label) => `「${label}」标签的打标记录不完整`,
+      bot: (label, login) => `「${label}」标签是机器人 @${login} 打的`,
+      notAllowed: (label, login) => `「${label}」标签是 @${login} 打的；整理出的规格只有负责人能批准`,
+    },
+    noLabel: (label) => `没有「${label}」标签；负责人打上这个标签就是批准`,
+    unapproved: (n, reason) => `#${n} 是整理出的规格，还没批准：${reason}`,
+    open: (n) => `#${n} 是整理出的规格，还有待定的问题；定下来之前不做`,
+    noSplit: (n) => `#${n} 是整理出的规格，可拆分表没了；它永远不会被当成一件事来做`,
+    unreadable: (n) => `#${n}（整理出的规格）读不到；下一轮再看`,
+    frozen: (n, why) => `#${n}（整理出的规格）的工作停了：${why}`,
+    why: {
+      changed: "开工以后它的标题或正文改了",
+      revoked: (reason) => `它不再是批准的状态（${reason}）`,
+      relabelled: "开工以后工作标签又重新打了一次",
+      closed: "它被关了",
+      missing: "它没了",
+    },
+    locked: (by, row) => `这个规格从现在的内容开工，按 @${by} 的批准（先做第 ${row} 行）。从这里开始，改它的标题或正文都会让工作停下；要改，另开一个后续规格。`,
+    notice: (text, merged, work) =>
+      `${text}。不再为它派活、审查或合并；开着的 PR 原样留着。已经合并的行：${merged.length ? merged.map((m) => `第 ${m.row} 行（PR #${m.pr}）`).join("、") : "无"}。要改，就另写一个后续规格（一个新的功能请求），写清哪些已经合并了，由负责人打「${work}」标签批准；这一个不会自己重新批准。`,
+    noticePr: (text) => `${text}。这个 PR 留着不动；不再为它审查或合并。`,
+  },
 }
 
 // ---------------------------------------------------------------------------------------
@@ -851,7 +879,14 @@ export const TICK_TEXT = {
     nudges: (e) => `请他在待定卡 #${e.item} 上补一句话（选项 ${e.key}）`,
     closeItems: (e) => `关掉待定卡 #${e.item}：${e.why}`,
     refreshItems: (e) => `按 PR #${e.pr} 的新提交重写待定卡 #${e.item}`,
-    notices: (e) => (e.kind === "readingLost" ? `在待定卡 #${e.on} 上说明回答没读成` : e.kind === "hookFail" ? `在 PR #${e.on} 上记下 GitHub 外面的「${e.name}」没过` : `在 #${e.on} 上说明它在等当天的预算`),
+    notices: (e) =>
+      e.kind === "readingLost"
+        ? `在待定卡 #${e.on} 上说明回答没读成`
+        : e.kind === "hookFail"
+          ? `在 PR #${e.on} 上记下 GitHub 外面的「${e.name}」没过`
+          : e.kind === "specFrozen"
+            ? `在 #${e.on} 上说明它的规格停工了`
+            : `在 #${e.on} 上说明它在等当天的预算`,
     labels: (e) => (e.add ? `给 #${e.on} 打「${e.add}」标签` : `摘掉 #${e.on} 的「${e.remove}」标签`),
     release: (e) => `发布 ${e.tag}（${e.prs.map((n) => `PR #${n}`).join("、")}）`,
     released: (e) => `把 PR #${e.pr} 标成已随 ${e.tag} 发布`,
@@ -888,6 +923,7 @@ export const FIX_TEXT = {
   closed: (n) => `#${n} 已经关了`,
   noLabel: (n, label) => `#${n} 没有「${label}」标签`,
   feature: (n, label) => `#${n} 是功能请求（「${label}」）：它会被整理成一个单独的规格 issue，交给执行员的是那个规格`,
+  specLock: (n, why) => `整理出的规格 #${n} 按哪个版本开工没能记下来（${why}）`,
   openPr: (n, pr) => `#${n} 已经有开着的 PR #${pr}`,
   specProblems: (n, problems) => `#${n} 的规格没法照着做：${problems.join("；")}`,
   specOpen: (n) => `#${n} 的「待定」还没清空`,

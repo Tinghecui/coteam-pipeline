@@ -10,6 +10,7 @@
 // (test/text.test.mjs calls every entry to make sure).
 
 const list = (items) => items.join(", ")
+const upper = (s) => `${String(s).charAt(0).toUpperCase()}${String(s).slice(1)}`
 // Why the agent could not be used, for the codes that do not explain themselves (ledger.mjs, cli/io/machine.mjs).
 const UNAVAILABLE_WHY = {
   runner: "runner: the agent's machine refused to run it, the agent job's log says why",
@@ -163,6 +164,35 @@ export const T = {
     incomplete: (label) => `the record of who put the "${label}" label on is incomplete`,
     bot: (label, login) => `the "${label}" label was put on by @${login}, a bot`,
     notAllowed: (label, login) => `the "${label}" label was put on by @${login}, who may not hand work to the executor`,
+  },
+
+  // ---- a spec drafted from a feature request, once an owner approves it (cli/core/approval.mjs) ----
+  approval: {
+    auth: {
+      unreadable: "who put the work label on could not be read",
+      noEvent: (label) => `GitHub has no record of who put the "${label}" label on`,
+      incomplete: (label) => `the record of who put the "${label}" label on is incomplete`,
+      bot: (label, login) => `the "${label}" label was put on by @${login}, a bot`,
+      notAllowed: (label, login) => `the "${label}" label was put on by @${login}; only an owner approves a drafted spec`,
+    },
+    noLabel: (label) => `it does not carry the "${label}" label; an owner approves it by putting that label on`,
+    unapproved: (n, reason) => `#${n} is a drafted spec and is not approved: ${reason}`,
+    open: (n) => `#${n} is a drafted spec with open questions; it is not worked on until they are settled`,
+    noSplit: (n) => `#${n} is a drafted spec and has no PR split table any more; it is never worked on as a single task`,
+    unreadable: (n) => `#${n} (a drafted spec) could not be read; it is looked at again next round`,
+    frozen: (n, why) => `work on #${n}, a drafted spec, has stopped: ${why}`,
+    why: {
+      changed: "its title or body changed after the work started",
+      revoked: (reason) => `it is no longer approved (${reason})`,
+      relabelled: "the work label was put on again after the work started",
+      closed: "it was closed",
+      missing: "it is gone",
+    },
+    // The record of the version the work goes by, written by the first claim.
+    locked: (by, row) => `Work starts on this spec as it reads now, as approved by @${by} (row ${row} first). From here on a change to its title or body stops the work; a change goes into a follow-up spec.`,
+    notice: (text, merged, work) =>
+      `${upper(text)}. Nothing more is dispatched, reviewed or merged for it; its open pull requests stay as they are. Rows merged: ${merged.length ? merged.map((m) => `row ${m.row} (PR #${m.pr})`).join(", ") : "none"}. To change it, write a follow-up spec (a new feature request) that says what is merged already, and an owner approves that one with the "${work}" label; this one is not approved again by itself.`,
+    noticePr: (text) => `${upper(text)}. This pull request stays open; nothing more is reviewed or merged for it.`,
   },
 }
 
@@ -908,7 +938,13 @@ export const TICK_TEXT = {
     closeItems: (e) => `close item #${e.item}: ${e.why}`,
     refreshItems: (e) => `rewrite item #${e.item} for the new commits of PR #${e.pr}`,
     notices: (e) =>
-      e.kind === "readingLost" ? `say on item #${e.on} that the answer could not be read` : e.kind === "hookFail" ? `record on PR #${e.on} that "${e.name}" failed outside GitHub` : `say on #${e.on} that it waits for the daily budget`,
+      e.kind === "readingLost"
+        ? `say on item #${e.on} that the answer could not be read`
+        : e.kind === "hookFail"
+          ? `record on PR #${e.on} that "${e.name}" failed outside GitHub`
+          : e.kind === "specFrozen"
+            ? `say on #${e.on} that the work on its spec has stopped`
+            : `say on #${e.on} that it waits for the daily budget`,
     labels: (e) => (e.add ? `put the label "${e.add}" on #${e.on}` : `remove the label "${e.remove}" from #${e.on}`),
     release: (e) => `release ${e.tag} (${e.prs.map((n) => `PR #${n}`).join(", ")})`,
     released: (e) => `mark PR #${e.pr} released in ${e.tag}`,
@@ -946,6 +982,7 @@ export const FIX_TEXT = {
   closed: (n) => `#${n} is closed`,
   noLabel: (n, label) => `#${n} does not carry the "${label}" label`,
   feature: (n, label) => `#${n} is a feature request ("${label}"): it is drafted into a spec issue of its own, and that spec is what an owner hands over`,
+  specLock: (n, why) => `the version of the drafted spec #${n} the work goes by could not be recorded (${why})`,
   openPr: (n, pr) => `PR #${pr} is already open for #${n}`,
   specProblems: (n, problems) => `the spec in #${n} cannot be worked on: ${problems.join("; ")}`,
   specOpen: (n) => `"Open questions" in #${n} is not empty`,

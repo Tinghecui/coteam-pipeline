@@ -31,6 +31,7 @@ import { reviewComment, TEXT } from "../core/review-comment.mjs"
 import { modelCheck, modelId, pickIndependent, pickReviewer, reviewerChain } from "../core/reviewers.mjs"
 import { parseSpec } from "../core/spec.mjs"
 import { load as loadShots } from "./preview-store.mjs"
+import { specHold } from "./spec-gate.mjs"
 
 // A diff larger than this is not given to the reviewer: it could not read all of it, and a
 // verdict on half a diff is worse than none. An owner looks instead.
@@ -325,6 +326,10 @@ export function prepare(opts, io) {
   }
   const { issue, row } = order
   const x = writer(io, order)
+  // A row of a spec drafted from a feature request (labels.feature): reviewed only while the
+  // version its work started on holds; nothing is written otherwise (cli/roles/spec-gate.mjs).
+  const bound = shadowOn || people ? null : specHold(io, { issue, row })
+  if (bound?.hold) return skip(bound.hold, { sha })
 
   // The daily limit covers every agent run. If the ledger cannot be read the review goes
   // ahead: a review costs little, and a PR left without one costs a person's time.
@@ -418,7 +423,7 @@ export function prepare(opts, io) {
     let specRow = null
     if (issue) {
       try {
-        issueObj = gh.get(`issues/${issue}`)
+        issueObj = bound?.issue || gh.get(`issues/${issue}`)
         const parsed = row ? parseSpec(issueObj.body) : null
         specRow = parsed?.isSpec ? parsed.rows.find((r) => r.n === row) || null : null
         spec = specRow ? parsed : null

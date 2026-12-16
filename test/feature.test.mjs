@@ -575,6 +575,22 @@ test("in-memory GitHub: the run the tick dispatched and a run started by hand fo
   assert.deepEqual([w.specs().length, w.calls.length], [1, 1])
 })
 
+test("in-memory GitHub: the ask label put on a feature request while it was drafted: no spec is opened, the run is in the ledger", async () => {
+  const w = world({ cfg: config({ labels: { ask: "question" } }) })
+  const n = w.as("carol").open("Keep drafts local", "Off by default, says the owner.")
+  w.as(OWNER).label(n, "feature")
+  const event = w.events.get(n).findLast((e) => e.event === "labeled").id
+  const io = w.io({ GITHUB_RUN_ID: "301" })
+  const first = askPrepare({ issue: n, event }, io)
+  assert.equal(first.go, true)
+  const order = JSON.parse(JSON.stringify(first.order))
+  const result = JSON.stringify(await askAgent(order, io))
+  w.as(OWNER).label(n, "question")
+  const res = askPublish(order, result, io)
+  assert.deepEqual([res.outcome, res.reason], ["skipped", `"question" and "feature" were both put on meanwhile`])
+  assert.deepEqual([w.specs().length, w.ledger.map((e) => e.outcome)], [0, ["stale"]])
+})
+
 test("in-memory GitHub: a draft that does not pass the check is not opened; a request labelled by someone not allowed is not read", async () => {
   let w = world()
   let n = w.as("carol").open("Keep drafts local", "Also change the CI.")

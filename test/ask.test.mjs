@@ -337,6 +337,19 @@ test("ask: a question edited, closed, unlabelled, labelled again or no longer au
   }
 })
 
+test("ask: a work label put on while the question was answered: publish refuses it as prepare would, the run is in the ledger", () => {
+  const f = fake()
+  const order = JSON.parse(JSON.stringify(prepare({ issue: 5, event: 77 }, f.io).order))
+  f.state.issue.labels.push({ name: "pipeline" })
+  const res = publish(order, JSON.stringify({ v: 1, order: orderId(order), rc: 0, output: goodOutput(), usage: { turns: 4, usd: 0.07, models: ["m"] } }), f.io)
+  assert.deepEqual([res.outcome, res.reason], ["skipped", "a work label was put on meanwhile"])
+  assert.deepEqual(answers(f.state), [])
+  assert.equal(parseMark("ask", claimed(f.state).body).outcome, "skipped")
+  assert.deepEqual(f.calls.ledger.map((e) => [e.outcome, e.usd]), [["stale", 0.07]])
+  // what prepare says of the issue as it is now
+  assert.match(prepare({ issue: 5, event: 77 }, fake({ issue: { labels: [{ name: "question" }, { name: "pipeline" }] } }).io).result.reason, /both "question" and a work label/)
+})
+
 test("ask: a run the agent ran for and whose answer was not posted counts towards limits.daily_runs; with that limit at one, the next question waits", async () => {
   const f = fake()
   const order = JSON.parse(JSON.stringify(prepare({ issue: 5, event: 77 }, f.io).order))

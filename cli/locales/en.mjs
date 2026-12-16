@@ -817,6 +817,8 @@ export const ASK_TEXT = {
     closed: "the issue was closed meanwhile",
     label: (label) => `the "${label}" label was taken off meanwhile`,
     again: "the label was put on again meanwhile; that question is answered instead",
+    work: "a work label was put on meanwhile",
+    bothWays: (ask, feature) => `"${ask}" and "${feature}" were both put on meanwhile`,
     edited: (label) => `the question was edited meanwhile; put the "${label}" label on again to have the new text answered`,
     unreadable: (why) => `the issue could not be read again (${why})`,
   },

@@ -20,7 +20,7 @@
 // (core/features.mjs): publish posts one question back on the request, or writes the spec issue
 // from the agent's draft, checks it and opens it (without the work label), once per label event,
 // and the claim becomes the link to it.
-import { askComment, askedBy, askInputs, askKey, askLabel, askMarks, buildAskPrompt, checkAnswer, claimBody, droppedBody, failedBody, featureLabel, hasAskLabel, labelOf, releasedBody, validateAsk, wayOf } from "../core/asks.mjs"
+import { askComment, askedBy, askInputs, askKey, askLabel, askMarks, buildAskPrompt, checkAnswer, claimBody, droppedBody, failedBody, featureLabel, labelOf, releasedBody, validateAsk, wayOf } from "../core/asks.mjs"
 import { issueDigest, labeledEvents } from "../core/authorize.mjs"
 import { hasWorkLabel } from "../core/config.mjs"
 import { checkFeature, clarifyBody, draftedBody, findSpec, renderSpec, validateFeature } from "../core/features.mjs"
@@ -53,6 +53,26 @@ function whoAsked(io, issue, way = "ask") {
     // not readable: authorization() says so
   }
   return askedBy(io.config, { labels: issue.labels, labeled }, markAuthors(io.botLogin, io.env?.PIPELINE_BOT), way)
+}
+
+// Is `issue` (as GitHub has it now) a question, or a feature request, that may be answered: open,
+// one way in and no work label, the newest label event of that way's label put on by someone who
+// may ask. prepare and publish both ask this; publish also gives the way it was asked, the label
+// event and the text it was asked with, and the issue has to be the same question still.
+// -> { ok: true, way, event: { id, by, at } } | { ok: false, why, reason?, latest? }
+function entry(io, issue, { way = "", event = 0, digest = "" } = {}) {
+  const no = (why, more = {}) => ({ ok: false, why, ...more })
+  if (!issue || issue.pull_request) return no("not_issue")
+  if (issue.state !== "open") return no("closed")
+  const now = wayOf(io.config, issue.labels)
+  if (now === "both") return no("both_ways")
+  if (!now || (way && now !== way)) return no("no_label")
+  if (hasWorkLabel(names(issue.labels), io.config)) return no("work")
+  const asked = whoAsked(io, { number: issue.number, labels: issue.labels }, now)
+  if (!asked.ok) return no("refused", { reason: asked.reason })
+  if (event && Number(asked.event.id) !== event) return no("not_latest", { latest: Number(asked.event.id) })
+  if (digest && issueDigest(issue) !== digest) return no("edited")
+  return { ok: true, way: now, event: { ...asked.event, id: Number(asked.event.id) } }
 }
 
 // The spec already drafted for this order's request and label event (core/features.mjs
@@ -149,17 +169,13 @@ export function prepare(opts, io) {
   // ---- the question: open, labelled, the newest label event, by someone who may ask ----
   // (a feature request: the same, by the feature label)
   const issue = gh.get(`issues/${n}`)
-  if (!issue || issue.pull_request) return skip(TEXT.skip.notIssue(n))
-  if (issue.state !== "open") return skip(TEXT.skip.closed(n))
-  const way = wayOf(config, issue.labels)
-  if (way === "both") return skip(TEXT.skip.bothWays(n, askLabel(config), featureLabel(config)))
-  if (!way) return skip(TEXT.skip.noLabel(n, askLabel(config) || featureLabel(config)))
-  const label = labelOf(config, way)
-  if (hasWorkLabel(names(issue.labels), config)) return skip(TEXT.skip.both(n, label))
-  const asked = whoAsked(io, { number: n, labels: issue.labels }, way)
-  if (!asked.ok) return skip(asked.reason)
-  const ev = { ...asked.event, id: Number(asked.event.id) }
-  if (ev.id !== eventId) return skip(TEXT.skip.notLatest(eventId, ev.id))
+  const e = entry(io, issue, { event: eventId })
+  if (!e.ok) {
+    const S = TEXT.skip
+    const label = labelOf(config, wayOf(config, issue?.labels))
+    return skip({ not_issue: S.notIssue(n), closed: S.closed(n), both_ways: S.bothWays(n, askLabel(config), featureLabel(config)), no_label: S.noLabel(n, askLabel(config) || featureLabel(config)), work: S.both(n, label), refused: e.reason, not_latest: S.notLatest(eventId, e.latest) }[e.why])
+  }
+  const { way, event: ev } = e
   const authors = markAuthors(io.botLogin, io.env?.PIPELINE_BOT)
   const key = askKey(gh.repo || io.env?.GITHUB_REPOSITORY, n, ev.id)
   const read = () => gh.list(`issues/${n}/comments?per_page=100`)
@@ -329,19 +345,14 @@ export function publish(order, result, io) {
   const usage = r.usage
   if (usage.unavailable) return x.fail(TEXT.failure.unavailable(usage.unavailable), usage)
 
-  // ---- still the question that was asked: open, asked by the same event that still counts, not edited ----
+  // ---- still the question that was asked, as prepare judges one: open, one way in, no work
+  // label, asked by the same event that still counts, not edited ----
   const way = order.kind === "feature" ? "feature" : "ask"
   let stale = ""
   try {
-    const issue = gh.get(`issues/${order.issue}`)
-    if (issue?.state !== "open") stale = TEXT.stale.closed
-    else if (!hasAskLabel(issue.labels, io.config, way)) stale = TEXT.stale.label(x.label)
-    else {
-      const asked = whoAsked(io, { number: order.issue, labels: issue.labels }, way)
-      if (!asked.ok) stale = asked.reason
-      else if (Number(asked.event.id) !== order.event) stale = TEXT.stale.again
-      else if (issueDigest(issue) !== order.digest) stale = TEXT.stale.edited(x.label)
-    }
+    const e = entry(io, gh.get(`issues/${order.issue}`), { way, event: order.event, digest: order.digest })
+    const S = TEXT.stale
+    if (!e.ok) stale = { not_issue: S.closed, closed: S.closed, both_ways: S.bothWays(askLabel(io.config), featureLabel(io.config)), no_label: S.label(x.label), work: S.work, refused: e.reason, not_latest: S.again, edited: S.edited(x.label) }[e.why]
   } catch (e) {
     stale = TEXT.stale.unreadable(firstLine(e))
   }

@@ -765,6 +765,8 @@ export const ASK_TEXT = {
     closed: "这期间 issue 被关了",
     label: (label) => `这期间「${label}」标签被摘了`,
     again: "这期间标签又重新打了一次；改为回答那一次",
+    work: "这期间打上了工作标签",
+    bothWays: (ask, feature) => `这期间「${ask}」和「${feature}」都打上了`,
     edited: (label) => `这期间问题被改过；要回答新内容，把「${label}」标签重新打一次`,
     unreadable: (why) => `重新读 issue 失败（${why}）`,
   },

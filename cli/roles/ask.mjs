@@ -69,7 +69,8 @@ function specOf(io, o) {
 // Everything that writes. o: the order. The claim comment is where every outcome is said.
 function writer(io, o) {
   const errors = []
-  const key = askKey(o.repo, o.issue, o.event)
+  // The outcome stays the claim's: it names the run that answered.
+  const key = { ...askKey(o.repo, o.issue, o.event), run: o.run || "local" }
   const way = o.kind === "feature" ? "feature" : "ask"
   const label = labelOf(io.config, way)
   const write = (what, fn) => {
@@ -162,8 +163,13 @@ export function prepare(opts, io) {
   const key = askKey(gh.repo || io.env?.GITHUB_REPOSITORY, n, ev.id)
   const read = () => gh.list(`issues/${n}/comments?per_page=100`)
   let all = read()
-  let mine = askMarks(trustedComments(all, authors), key)
+  const mine = askMarks(trustedComments(all, authors), key)
   if (mine.some((m) => m.outcome)) return skip(TEXT.skip.done)
+  // One run per label event: a run's claim (it names the run) holds it, unless it is this very
+  // workflow run's (run again, it goes on with its own claim; a run by hand is "local", never the same).
+  const runId = String(io.env?.GITHUB_RUN_ID || "")
+  const held = mine.find((m) => m.run)
+  if (held && !(runId && String(held.run) === runId)) return skip(TEXT.skip.claimed)
 
   const order = {
     v: 1,
@@ -179,22 +185,23 @@ export function prepare(opts, io) {
     digest: issueDigest(issue),
     base: config.base,
     sha: "",
-    claim: 0,
+    claim: Number(held?.id) || 0,
     dry,
-    run: String(io.env?.GITHUB_RUN_ID || ""),
+    run: runId,
   }
-  // ---- the claim: the tick's, or (started by hand) one of our own, read back: the earliest wins ----
-  if (!mine.length && !dry) {
-    const posted = gh.post(`issues/${n}/comments`, { body: claimBody(key, ev.by, way) })
+  // ---- the claim: this run's own, read back. The earliest run's claim wins; the tick's
+  // reservation (no run in it) is nobody's, and only the run that wins takes it. ----
+  if (!held && !dry) {
+    const who = order.run || "local"
+    const posted = gh.post(`issues/${n}/comments`, { body: claimBody(key, ev.by, way, who) })
+    order.claim = Number(posted?.id) || 0
     all = read()
-    mine = askMarks(trustedComments(all, authors), key)
-    if (mine[0] && String(mine[0].id) !== String(posted?.id)) {
-      order.claim = Number(posted?.id) || 0
-      writer(io, order).settle(releasedBody(key, TEXT.skip.claimed, way))
+    const first = askMarks(trustedComments(all, authors), key).find((m) => m.run)
+    if (first && String(first.id) !== String(posted?.id)) {
+      writer(io, order).settle(releasedBody(key, TEXT.skip.claimed, way, who))
       return skip(TEXT.skip.claimed)
     }
   }
-  order.claim = Number(mine[0]?.id) || 0
   const x = writer(io, order)
 
   // ---- a feature request whose spec is open already (a run that could not link it back): linked, no agent ----
@@ -292,29 +299,34 @@ function fileAt(gh, path, sha) {
 export function publish(order, result, io) {
   const x = writer(io, order)
   const r = cleanResult(result)
+  const ran = r && r.order === orderId(order) && !r.error ? r.usage : null
+  const gh = io.gh
+
+  // ---- before anything is written, of success or failure: the claim is this run's, and the
+  // question is not settled meanwhile. Otherwise nothing is written over it. ----
+  if (!order.dry) {
+    let mine
+    try {
+      mine = askMarks(trustedComments(gh.list(`issues/${order.issue}/comments?per_page=100`), markAuthors(io.botLogin, io.env?.PIPELINE_BOT)), x.key)
+    } catch (e) {
+      io.log(`ask #${order.issue}: the comments could not be read again (${firstLine(e)}); nothing is posted`)
+      if (ran) x.ledger("failed", ran)
+      return { ...x.end("failed", firstLine(e)), ok: false }
+    }
+    const own = mine.find((m) => String(m.id) === String(order.claim))
+    const why = mine.some((m) => m.outcome) ? TEXT.skip.done : !own?.run || mine.find((m) => m.run) !== own ? TEXT.skip.claimed : ""
+    if (why) {
+      io.log(`ask #${order.issue}: ${why}; nothing is posted`)
+      if (ran) x.ledger("skipped", ran)
+      return x.end("skipped", why)
+    }
+  }
+
   if (!r || r.order !== orderId(order)) return x.fail(TEXT.failure.noResult)
   if (r.error === "checkout") return x.fail(TEXT.failure.checkout(plain(r.reason)))
   if (r.error) return x.fail(TEXT.failure.crashed(plain(r.reason)))
   const usage = r.usage
   if (usage.unavailable) return x.fail(TEXT.failure.unavailable(usage.unavailable), usage)
-
-  // ---- answered meanwhile (the same question run twice)? Then this answer is not posted ----
-  const gh = io.gh
-  const authors = markAuthors(io.botLogin, io.env?.PIPELINE_BOT)
-  let mine
-  try {
-    mine = askMarks(trustedComments(gh.list(`issues/${order.issue}/comments?per_page=100`), authors), x.key)
-  } catch (e) {
-    // Nothing is written over a claim that another run may have answered meanwhile.
-    io.log(`ask #${order.issue}: the comments could not be read again (${firstLine(e)}); nothing is posted`)
-    x.ledger("failed", usage)
-    return { ...x.end("failed", firstLine(e)), ok: false }
-  }
-  if (mine.some((m) => m.outcome)) {
-    io.log(`ask #${order.issue}: answered already; this answer is not posted`)
-    x.ledger("skipped", usage)
-    return x.end("skipped", TEXT.skip.done)
-  }
 
   // ---- still the question that was asked: open, asked by the same event that still counts, not edited ----
   const way = order.kind === "feature" ? "feature" : "ask"

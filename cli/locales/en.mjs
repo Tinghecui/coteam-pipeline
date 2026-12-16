@@ -773,6 +773,7 @@ export const ANSWERS_TEXT = {
 // A question about the code (labels.ask), answered with read-only tools.
 export const ASK_TEXT = {
   pending: (by) => `Reading the code to answer this question (asked for by @${by}). Nothing is changed.`,
+  queued: (by) => `Queued: the code is to be read to answer this question (asked for by @${by}). Nothing is changed.`,
   head: (author, by) => (author && author.toLowerCase() !== String(by).toLowerCase() ? `@${author}, this is what the code says (asked for by @${by}).` : `@${by}, this is what the code says.`),
   facts: (base, sha) => `**In the code** (\`${base}\` at \`${sha}\`):`,
   inferences: "**What follows from it** (a conclusion, not written in the code as such):",
@@ -845,6 +846,7 @@ export const ASK_TEXT = {
   // A feature request (labels.feature): drafted into a spec issue of its own (cli/core/features.mjs).
   feature: {
     pending: (by) => `Reading the code and drafting a spec from this request (asked for by @${by}). Nothing is changed and no work starts.`,
+    queued: (by) => `Queued: a spec is to be drafted from this request (asked for by @${by}). Nothing is changed and no work starts.`,
     clarify: (by, question, label) => `@${by}, before a spec can be drafted from this request, this has to be settled:\n\n${question}\n\nAnswer here, then take the "${label}" label off and put it on again.`,
     drafted: (by, spec, work) => `@${by}, the spec is drafted in #${spec}. Nothing starts yet: read it, change what is not right, and an owner puts the "${work}" label on #${spec} to have it worked on.`,
     failed: (by, why, label) => `@${by}, no spec could be drafted from this request: ${why}. To try again, take the "${label}" label off and put it on again.`,

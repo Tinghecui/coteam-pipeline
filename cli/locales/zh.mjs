@@ -721,6 +721,7 @@ export const ANSWERS_TEXT = {
 // 关于代码的提问（labels.ask），用只读工具回答。
 export const ASK_TEXT = {
   pending: (by) => `正在读代码回答这个问题（@${by} 让问的）。不会改任何东西。`,
+  queued: (by) => `排上了：要读代码回答这个问题（@${by} 让问的）。不会改任何东西。`,
   head: (author, by) => (author && author.toLowerCase() !== String(by).toLowerCase() ? `@${author}，代码里是这样的（@${by} 让问的）。` : `@${by}，代码里是这样的。`),
   facts: (base, sha) => `**代码里写着**（\`${base}\`，\`${sha}\`）：`,
   inferences: "**由此推断**（是推断，代码里没直接这么写）：",
@@ -793,6 +794,7 @@ export const ASK_TEXT = {
   // 功能请求（labels.feature）：整理成一个单独的规格 issue（cli/core/features.mjs）。
   feature: {
     pending: (by) => `正在读代码，把这个请求整理成规格（@${by} 要的）。不改任何东西，也不开工。`,
+    queued: (by) => `排上了：要把这个请求整理成规格（@${by} 要的）。不改任何东西，也不开工。`,
     clarify: (by, question, label) => `@${by}，要把这个请求整理成规格，得先定下这件事：\n\n${question}\n\n在这里回答，然后把「${label}」标签摘掉重新打上。`,
     drafted: (by, spec, work) => `@${by}，规格已经写在 #${spec} 里了。现在还不开工：先读一遍，不对的地方直接改；要开工，由负责人给 #${spec} 打上「${work}」标签。`,
     failed: (by, why, label) => `@${by}，这个请求没能整理成规格：${why}。要再试一次，把「${label}」标签摘掉重新打上。`,

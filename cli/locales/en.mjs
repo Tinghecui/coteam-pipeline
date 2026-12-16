@@ -151,6 +151,16 @@ export const T = {
     templateVar: (name) => `prompt template uses {{${name}}} but no value was given`,
     templateBlock: (tag) => `prompt template has an unbalanced block tag ${tag}`,
   },
+
+  // ---- why an issue is not handed to the executor (authorize.work, cli/core/authorize.mjs) ----
+  auth: {
+    unreadable: "who put the work label on could not be read",
+    noLabel: (n) => `#${n} carries no work label`,
+    noEvent: (label) => `GitHub has no record of who put the "${label}" label on`,
+    incomplete: (label) => `the record of who put the "${label}" label on is incomplete`,
+    bot: (label, login) => `the "${label}" label was put on by @${login}, a bot`,
+    notAllowed: (label, login) => `the "${label}" label was put on by @${login}, who may not hand work to the executor`,
+  },
 }
 
 // ---------------------------------------------------------------------------------------
@@ -578,6 +588,7 @@ export const PLAN_TEXT = {
     probe: "waits: after a pause, one probe run goes first",
     runsUnknown: "waits: the pipeline's runs could not be read this round",
     unattributed: "waits: a run is starting that does not say yet what it works on",
+    unauthorized: (reason) => `waits for an owner to put the work label on: ${reason}`,
   },
   hold: {
     held: (why) => `held by the round_before hook: ${why}`,
@@ -648,6 +659,7 @@ export const PLAN_TEXT = {
     taken: (n, pr) => `#${n} is not dispatched: PR #${pr}, which is not the pipeline's, says it closes this issue; the pipeline leaves the issue alone while that pull request is open`,
     reopened: (n) => `#${n} was reopened but every row of its PR split is merged: nothing to do (add rows or open a new issue)`,
     closedNotRedone: (n, pr, label) => `#${n} is not dispatched: PR #${pr} was closed without merging; put the "${label}" label on the issue to redo it`,
+    unauthorized: (what, reason) => `${what} is not dispatched: ${reason} (authorize.work)`,
   },
 }
 
@@ -728,6 +740,7 @@ export const TICK_TEXT = {
   gatherFailed: (error) => `tick: could not read the repository state, nothing was done: ${error}`,
   noBot: "the pipeline's own login is not known (set PIPELINE_BOT): marks in comments are read whoever wrote them, and a review comment counts only when the commit status names it; merging still depends on the commit status only",
   noEvents: (n) => `could not read who labelled PR #${n}; its release label is ignored this round`,
+  noLabelEvents: (n, error) => `could not read who labelled #${n} (${error}); it is not dispatched this round`,
   noIssue: (n, error) => `could not read #${n} (${error}); the decision item about it is kept this round`,
   noTags: (error) => `could not read the release tags (${error}); nothing is released or marked released this round`,
   noCompare: (n, error) => `could not compare PR #${n} with the base branch (${error})`,
@@ -793,6 +806,7 @@ export const FIX_TEXT = {
   headMoved: (pr) => `PR #${pr} got new commits after this rework was dispatched`,
   cooldown: (reason, until) => `the agent was unavailable (${reason}); waiting until ${until}`,
   claimed: (run) => `run ${run || "?"} is already working on it`,
+  unauthorized: (n, reason) => `#${n} is not handed over (authorize.work): ${reason}`,
   skipped: (reason) => `The pipeline executor did not start: ${reason}.`,
   skippedPermanent: "It will not be dispatched again for this until an owner decides.",
   // claim
@@ -829,6 +843,15 @@ export const FIX_TEXT = {
   noBundle: "the job that runs the agent reported a change but handed none over",
   badBundle: "the change handed over by the job that runs the agent could not be read",
   badTree: "the change handed over by the job that runs the agent is not a tree git accepts (a path such as .git in it, or a malformed tree)",
+  // authorize.work: why a result is not pushed after all (read again right before the push)
+  stale: {
+    noOrder: (n) => `the work order does not say who handed #${n} over`,
+    closed: (n) => `#${n} was closed while the executor worked`,
+    changed: (n) => `the title or the body of #${n} changed while the executor worked; the next run starts from the new text`,
+    revoked: (n, reason) => `#${n} is no longer handed over (${reason})`,
+    relabelled: (n) => `the work label of #${n} was put on again while the executor worked; the next run goes by the new label`,
+    unreadable: (n, error) => `whether #${n} is still handed over could not be read (${error})`,
+  },
   // comments
   opened: (pr, what, draft) => `The pipeline executor opened #${pr} for ${what}${draft ? " as a draft: it touches level 3 paths, a person has to look at it" : ""}.`,
   result: {
@@ -837,6 +860,7 @@ export const FIX_TEXT = {
     checks_failed: "The pipeline executor's change did not pass the configured checks, so nothing was pushed",
     conflict: "The pipeline executor could not start the rework",
     failed: "The pipeline executor did not finish",
+    stale: "The pipeline executor's result was thrown away and nothing was pushed",
   },
   output: "Output (end):",
   run: (url) => `Run: ${url}`,

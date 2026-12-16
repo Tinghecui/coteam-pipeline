@@ -128,6 +128,16 @@ export const T = {
     commentBy: (login) => `@${login}：`,
     commentSeparator: "-----",
   },
+
+  // ---- 为什么不把 issue 交给执行员（authorize.work）----
+  auth: {
+    unreadable: "读不出工作标签是谁打的",
+    noLabel: (n) => `#${n} 没有工作标签`,
+    noEvent: (label) => `GitHub 上没有「${label}」标签是谁打的记录`,
+    incomplete: (label) => `「${label}」标签的打标记录不完整`,
+    bot: (label, login) => `「${label}」标签是机器人 @${login} 打的`,
+    notAllowed: (label, login) => `「${label}」标签是 @${login} 打的，他不能给执行员派活`,
+  },
 }
 
 // ---------------------------------------------------------------------------------------
@@ -534,6 +544,7 @@ export const PLAN_TEXT = {
     probe: "在等：停了一阵以后，先跑一个试探",
     runsUnknown: "在等：这一轮读不出管线的运行记录",
     unattributed: "在等：有一个运行正在起，还没说它做的是哪件事",
+    unauthorized: (reason) => `等负责人打上工作标签：${reason}`,
   },
   hold: {
     held: (why) => `round_before 钩子说先别合：${why}`,
@@ -603,6 +614,7 @@ export const PLAN_TEXT = {
     taken: (n, pr) => `#${n} 没派：PR #${pr} 不是管线的，但它说会关掉这个 issue；那个 PR 开着的时候管线不碰这个 issue`,
     reopened: (n) => `#${n} 重新打开了，但拆分表的每一行都合并了：没什么要做的（加几行，或者另开一个 issue）`,
     closedNotRedone: (n, pr, label) => `#${n} 没派：PR #${pr} 没合就关了；要重做就给 issue 打「${label}」标签`,
+    unauthorized: (what, reason) => `${what}没派：${reason}（authorize.work）`,
   },
 }
 
@@ -680,6 +692,7 @@ export const TICK_TEXT = {
   gatherFailed: (error) => `tick：读不出仓库的状态，什么都没做：${error}`,
   noBot: "不知道管线自己的登录名（设 PIPELINE_BOT）：评论里的标记不管谁写的都会读，审查评论只有在 commit status 指着它的时候才算；合并仍然只看 commit status",
   noEvents: (n) => `读不出 PR #${n} 的标签是谁打的；这一轮不管它的放行标签`,
+  noLabelEvents: (n, error) => `读不出 #${n} 的标签是谁打的（${error}）；这一轮不派它`,
   noIssue: (n, error) => `读不出 #${n}（${error}）；关于它的待定卡这一轮留着`,
   noTags: (error) => `读不出发布的 tag（${error}）；这一轮不发布、也不标记已发布`,
   noCompare: (n, error) => `PR #${n} 和基础分支比不出来（${error}）`,
@@ -743,6 +756,7 @@ export const FIX_TEXT = {
   headMoved: (pr) => `这次返工派出来以后，PR #${pr} 又有了新提交`,
   cooldown: (reason, until) => `智能体用不了（${reason}）；等到 ${until}`,
   claimed: (run) => `运行 ${run || "?"} 已经在做了`,
+  unauthorized: (n, reason) => `#${n} 没有交给执行员（authorize.work）：${reason}`,
   skipped: (reason) => `管线的执行员没有开始：${reason}。`,
   skippedPermanent: "负责人定之前，不会再为这件事派它。",
   // 占位
@@ -779,6 +793,15 @@ export const FIX_TEXT = {
   noBundle: "跑智能体的那个 job 说有改动，但没交出来",
   badBundle: "跑智能体的那个 job 交出来的改动读不了",
   badTree: "跑智能体的那个 job 交出来的改动 git 不接受（里面有 .git 这样的路径，或者结构是坏的）",
+  // authorize.work：推送前重新读一遍，结果为什么作废
+  stale: {
+    noOrder: (n) => `工作单里没写 #${n} 是谁交给执行员的`,
+    closed: (n) => `执行员干活的时候 #${n} 被关了`,
+    changed: (n) => `执行员干活的时候 #${n} 的标题或正文改了；下一次运行按新内容来`,
+    revoked: (n, reason) => `#${n} 已经不算交给执行员了（${reason}）`,
+    relabelled: (n) => `执行员干活的时候 #${n} 的工作标签被重新打过；下一次运行按新标签来`,
+    unreadable: (n, error) => `读不出 #${n} 是不是还交给执行员（${error}）`,
+  },
   // 评论
   opened: (pr, what, draft) => `管线的执行员为 ${what} 开了 #${pr}${draft ? "，是草稿：它碰了 3 级路径，要有人看" : ""}。`,
   result: {
@@ -787,6 +810,7 @@ export const FIX_TEXT = {
     checks_failed: "管线的执行员的改动没通过配置的检查，所以什么都没推",
     conflict: "管线的执行员没法开始返工",
     failed: "管线的执行员没做完",
+    stale: "管线的执行员的结果作废了，什么都没推",
   },
   output: "输出（末尾）：",
   run: (url) => `运行记录：${url}`,

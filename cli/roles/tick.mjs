@@ -9,6 +9,7 @@
 // except merging and applying defaults. One action that fails does not stop the others: the
 // role goes on, lists what failed and returns ok = false.
 import { hasWorkLabel, shadowPrefix, workLabels } from "../core/config.mjs"
+import { labeledEvents, strictWork } from "../core/authorize.mjs"
 import { renderBoard, sameBoard } from "../core/board.mjs"
 import { ciRuns } from "../core/decide.mjs"
 import { findMarks, issueOfBranch, latestReview, markAuthors as authorsOf, parseMark, trustedComments } from "../core/marks.mjs"
@@ -116,6 +117,15 @@ export async function gather(io) {
   for (const l of workLabels(config)) for (const i of await gh.list(`issues?state=open&labels=${label(l)}&per_page=100`)) if (!i.pull_request) labelled.set(i.number, i)
   for (const i of labelled.values()) {
     const issue = { number: i.number, title: i.title || "", body: i.body || "", labels: names(i.labels), state_reason: i.state_reason || null, created_at: i.created_at, comments: await comments(i.number) }
+    // authorize.work.strict: who put the work labels on (whether that counts is the plan's call).
+    if (strictWork(config)) {
+      try {
+        issue.labeled = labeledEvents(await gh.list(`issues/${i.number}/events?per_page=100`), workLabels(config))
+      } catch (e) {
+        issue.labeled = null
+        problems.push(TEXT.noLabelEvents(i.number, firstLine(e)))
+      }
+    }
     // issues.on_merge "verify": finished before, the label not on. Did a person take it off?
     if (config.issues?.on_merge === "verify" && !issue.labels.includes(L.verify) && findMarks("finished", trustedComments(issue.comments, markAuthors)).some((k) => k.verify === true)) {
       try {

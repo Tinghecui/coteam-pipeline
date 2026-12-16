@@ -20,7 +20,9 @@
 //     issues:    [{ number, title, body, labels: [name], state_reason, created_at, comments: [comment] }]
 //                open issues carrying labels.work (with labels.verify too: merged, waiting for an owner to verify);
 //                verifyRemoved (issues.on_merge "verify", an issue with a `finished` verify mark but no
-//                labels.verify): when labels.verify was last taken off (ISO), null = never, false = unreadable
+//                labels.verify): when labels.verify was last taken off (ISO), null = never, false = unreadable;
+//                labeled (authorize.work.strict): the `labeled` events of its work labels
+//                (core/authorize.mjs labeledEvents), null = could not be read
 //     prs:       [{ number, title, body, draft, node_id, labels: [name], head: { ref, sha },
 //                   mergeable: true | false | null, mergeable_state,
 //                   comments: [comment],
@@ -126,6 +128,7 @@
 // An entry that follows from an answer (`item` set on a merge or a rework) must be skipped by
 // the role when applying that answer failed.
 import { hasWorkLabel, workLabels } from "./config.mjs"
+import { handedOver, strictWork } from "./authorize.mjs"
 import { reviewerChain, reviewersCooldown } from "./reviewers.mjs"
 import { interpretedComment } from "./answers.mjs"
 import { ciRuns, isBaseCheck, mergeable, REVIEW_RETRIES } from "./decide.mjs"
@@ -332,6 +335,14 @@ export function planTick(state, config, now = new Date()) {
   const roundAnswers = new Map((round?.answers || []).map((a) => [a.item, a]))
   const issueOf = (pr) => issueOfBranch(pr.head?.ref, prefix)
   const rowOf = (pr) => rowOfBranch(pr.head?.ref, prefix)?.row || 0
+  // authorize.work.strict: may the executor be sent to issue n, new work or a rework? "" = yes
+  // (always without strict), otherwise why not.
+  const workByNo = new Map(workIssues.map((i) => [i.number, i]))
+  const refusal = (n) => {
+    if (!strictWork(config)) return ""
+    const a = handedOver(config, workByNo.get(n) || { number: n, labels: [] }, authors)
+    return a.ok ? "" : a.reason
+  }
 
   // ---- decisions already recorded ----
   const decisionsOf = (comments) => findMarks("decision", comments).filter((d) => Number.isFinite(ms(d.at))).sort((a, b) => (isAfter(a, b) ? 1 : -1))
@@ -1110,9 +1121,13 @@ export function planTick(state, config, now = new Date()) {
       // never be started again does not hold the failure back for ever.
       plan.rerunChecks.push({ ...r, actions: [{ do: "comment", on: n, body: `${mark("rerun", { sha: r.sha, attempt: r.attempt, check: r.check })}\n${TEXT.comment.rerun(r.check, r.attempt, r.of)}` }, ...r.runs.map((run) => ({ do: "rerunFailed", run }))] })
     }
-    if (res.rework) reworkCands.push({ ...res.rework, ...tie })
+    const refused = res.rework ? refusal(issueOf(pr)) : ""
+    if (refused) {
+      note(TEXT.note.unauthorized(TEXT.note.reworkOf(n), refused))
+      shown = { state: "owner", text: B.unauthorized(refused) }
+    } else if (res.rework) reworkCands.push({ ...res.rework, ...tie })
     if (res.review) reviewCands.push(res.review)
-    if (res.rework || res.review) held.push({ on: n, comments: pr.comments })
+    if ((res.rework && !refused) || res.review) held.push({ on: n, comments: pr.comments })
     if (res.merge) shown = config.mode === "on" ? { state: "merging", text: B.merging(by === "review" ? "" : v?.by || "") } : { state: "idle", text: B.recordMerge }
     else if (!shown && v) shown = { state: "working", text: B.answered(v.by) }
     // A rework or a review that is due: where it stands is known once the slots are handed out.
@@ -1317,6 +1332,12 @@ export function planTick(state, config, now = new Date()) {
     if (skip && nowMs < skipUntil(skip)) {
       note(TEXT.note.skipWait(taskName(n, row), oneLine(skip.why, 60)))
       shownAs("queued", B.skipWait(oneLine(skip.why, 60), new Date(skipUntil(skip)).toISOString()), row)
+      continue
+    }
+    const refused = refusal(n)
+    if (refused) {
+      note(TEXT.note.unauthorized(taskName(n, row), refused))
+      shownAs("owner", B.unauthorized(refused), row)
       continue
     }
     fixCands.push({ issue: n, row })

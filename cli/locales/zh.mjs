@@ -400,12 +400,13 @@ export const REVIEW_TEXT = {
   // models.strict：预期谁跑哪个模型，以及审查员的 CLI 自己报的是什么（自报不算证明）。
   models: {
     line: (writer, reviewer, expected, reported) =>
-      `**模型**（\`models.strict\`）：写的是 \`${writer}\`（配置）；审的是 ${reviewer}，预期跑 \`${expected}\`（配置）；${reported.length ? `它的 CLI 自报 ${reported.map((m) => `\`${m}\``).join("、")}（未核实）` : "它的 CLI 没报模型：按配置判断"}。`,
+      `**模型**（\`models.strict\`）：写的是 ${writer ? `\`${writer}\`（配置）` : "没有记录的模型"}；审的是 ${reviewer}，预期跑 \`${expected}\`（配置）；${reported.length ? `它的 CLI 自报 ${reported.map((m) => `\`${m}\``).join("、")}（未核实）` : "它的 CLI 没报模型：按配置判断"}。`,
     held: (why) => `**不算独立的通过**：${why}。级别至少 2，由负责人放行这个提交：不会按推荐或到时默认合并。`,
     why: {
       same: (model) => `审查员预期跑的就是写的那个模型（${model}）`,
       writer: (model) => `它的 CLI 自报跑的是 ${model}，也就是写的那个模型`,
       other: (models, expected) => `它的 CLI 自报跑的是 ${models}，不是预期的 ${expected}`,
+      unknown: () => "写这个提交的模型没有记录（账本里没有推送它的那次运行）",
     },
     ask: (why) => `这次审查不算独立：${why}。就这样放行这个提交吗？`,
   },

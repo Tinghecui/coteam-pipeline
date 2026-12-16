@@ -558,7 +558,9 @@ export function prepare(opts, io) {
     }
   }
 
-  const order = { v: 1, role: "fix", cli: c.config.agents.executor, run: c.run, runUrl: c.runUrl, issue: c.issueNo, row: c.row, pr: c.prNo, sha: c.sha, attempt: pre.attempt, claim }
+  // The model is fixed here, with the CLI: what the agent runs and what the ledger line says it was
+  // expected to run are what the base's config named when the run started.
+  const order = { v: 1, role: "fix", cli: c.config.agents.executor, model: String(c.config.models.executor || ""), run: c.run, runUrl: c.runUrl, issue: c.issueNo, row: c.row, pr: c.prNo, sha: c.sha, attempt: pre.attempt, claim }
   let res
   try {
     res = plan(c, pre, order)
@@ -656,7 +658,7 @@ export async function agent(order, io, { bundle }) {
     const savedConfig = io.fs.exists(gitConfig) ? io.fs.read(gitConfig) : null
     let out = null
     if (!byHook) {
-      const res = await io.agent({ cli, tag: "executor", prompt: order.prompt, cwd: io.repoDir, model: config.models.executor, minutes: config.limits.executor_minutes, schema, tools: "all", maxTurns: MAX_TURNS })
+      const res = await io.agent({ cli, tag: "executor", prompt: order.prompt, cwd: io.repoDir, model: order.model ?? config.models.executor, minutes: config.limits.executor_minutes, schema, tools: "all", maxTurns: MAX_TURNS })
       if (savedConfig !== null) io.fs.write(gitConfig, savedConfig)
       usage = res?.usage || null
       if (usage?.unavailable) return { outcome: "unavailable" }
@@ -1040,13 +1042,16 @@ function finish(c, order, res) {
     pr: res.pr || c.prNo || null,
     run: c.run,
     outcome,
+    // The head it pushed, by which the review's models.strict finds who wrote it.
+    ...(res.head ? { head: res.head } : {}),
     // hooks.resolve_conflict did the work: no agent ran, and it is not one of the issue's attempts.
-    ...(c.byHook && outcome === "rework" ? { by: "hook" } : {}),
+    // Its head holds the code of the head it merged the base into (`from`), and that one's writer.
+    ...(c.byHook && outcome === "rework" ? { by: "hook", from: order.sha } : {}),
     turns: usage.turns || 0,
     usd: usage.usd || 0,
     model: usage.models?.[0] || c.config.models.executor || "",
-    // The model it was expected to run: what the review's models.strict holds the head it wrote to.
-    ...(c.config.models.executor ? { expected: c.config.models.executor } : {}),
+    // The model it was expected to run (the order's): what the review's models.strict holds the head to.
+    ...(order.model ? { expected: order.model } : {}),
     ...(usage.unavailable ? { unavailable: usage.unavailable, ...(usage.resets_at ? { resets_at: usage.resets_at } : {}) } : {}),
   }
   let ledgerError = ""

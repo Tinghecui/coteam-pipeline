@@ -438,12 +438,13 @@ export const REVIEW_TEXT = {
   // models.strict: what was expected of whom, and what the reviewer's CLI said (a report is no proof).
   models: {
     line: (writer, reviewer, expected, reported) =>
-      `**Models** (\`models.strict\`): written by \`${writer}\` (configured); reviewed by ${reviewer}, expected to run \`${expected}\` (configured); ${reported.length ? `its CLI reported ${reported.map((m) => `\`${m}\``).join(", ")} (not verified)` : "its CLI reported no model: judged by the configured ones"}.`,
+      `**Models** (\`models.strict\`): written by ${writer ? `\`${writer}\` (configured)` : "a model not on record"}; reviewed by ${reviewer}, expected to run \`${expected}\` (configured); ${reported.length ? `its CLI reported ${reported.map((m) => `\`${m}\``).join(", ")} (not verified)` : "its CLI reported no model: judged by the configured ones"}.`,
     held: (why) => `**Not taken as an independent approval**: ${why}. The level is 2 at least and an owner releases this commit: it is never merged on a recommendation or by default.`,
     why: {
       same: (model) => `the reviewer is expected to run the writer's model (${model})`,
       writer: (model) => `its CLI reported running ${model}, the writer's model`,
       other: (models, expected) => `its CLI reported running ${models}, not the expected ${expected}`,
+      unknown: () => "the model that wrote this commit is not on record (the ledger has no line of the run that pushed it)",
     },
     ask: (why) => `This review does not count as independent: ${why}. Release this commit as it is?`,
   },

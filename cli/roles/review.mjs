@@ -68,12 +68,21 @@ function fetchMerge(io, git, pr) {
   return false
 }
 
-// The model the executor was expected to run when it last wrote pull request `pr` (the `expected`
-// of its ledger line: a pull request opened or reworked; a conflict resolved by
-// hooks.resolve_conflict writes nothing of its own). "" when no line says.
-function writtenBy(entries, pr) {
-  const wrote = (entries || []).filter((e) => e?.role === "executor" && Number(e.pr) === pr && (e.outcome === "pr" || e.outcome === "rework") && e.by !== "hook")
-  return String(wrote.toSorted((a, b) => Date.parse(a.at) - Date.parse(b.at)).at(-1)?.expected || "")
+// The model the executor was expected to run when it pushed head `sha` of pull request `pr`: the
+// `expected` of the ledger line of that run (a pull request opened or reworked). A head
+// hooks.resolve_conflict made holds no code of its own: its writer is the one of the head it was
+// made `from`. "" when no line says: then who wrote this head is not known.
+function writtenBy(entries, pr, sha) {
+  const pushed = (entries || []).filter((e) => e?.role === "executor" && Number(e.pr) === pr && (e.outcome === "pr" || e.outcome === "rework") && typeof e.head === "string" && e.head)
+  const seen = new Set()
+  for (let head = sha; head && !seen.has(head); ) {
+    seen.add(head)
+    const line = pushed.findLast((e) => e.head === head)
+    if (!line) return ""
+    if (line.by !== "hook") return String(line.expected || "")
+    head = String(line.from || "")
+  }
+  return ""
 }
 
 // Text from the agent's job that ends up in a comment or a status: one line, and not able to
@@ -164,7 +173,8 @@ function writer(io, o) {
     // models.strict (prepare put the expected models in the order): a review that is not
     // independent of the writer's model is no approval. A rejection stands; anything else waits
     // for an owner at SAME_AUTHOR_LEVEL at least, with no option that could apply by itself.
-    const check = ran && o.models ? modelCheck({ ...o.models, reported: usage?.models || [], aliases: config.models?.aliases }) : null
+    // A head whose writer is not on record (writer "") is no more independent than one of the writer's model.
+    const check = ran && o.models ? (o.models.writer ? modelCheck({ ...o.models, reported: usage?.models || [], aliases: config.models?.aliases }) : { held: "unknown", why: "unknown", model: "" }) : null
     const models = check && { ...o.models, reviewer: linkOf().name, reported: usage?.models || [], held: check.held, why: check.held ? TEXT.models.why[check.why](check.model, o.models.expected) : "" }
     if (check?.held) {
       if (d.verdict === "approve") judged = { ...judged, verdict: "needs_human", ask: TEXT.models.ask(models.why) }
@@ -350,11 +360,11 @@ export function prepare(opts, io) {
   // Which reviewer: the first of the chain that is not cooling down after it could not be used.
   // models.strict, on the pipeline's own pull requests only (a person's has no executor model):
   // one expected to run the writer's model reviews only when no other can now. The writer's model
-  // is the one the executor was expected to run when it last wrote this pull request (its ledger
-  // line), or the one the base branch's config names now when no line says.
+  // is the one the executor was expected to run when it pushed this very head (its ledger line);
+  // "" when that is not on record, and then what the review finds is put to an owner.
   const chain = reviewerChain(config)
-  const writerModel = kind === "managed" && config.models?.strict === true ? writtenBy(entries, number) || String(config.models.executor || "") : null
-  const sameAsWriter = (l) => modelId(l.model, config.models.aliases) === modelId(writerModel, config.models.aliases)
+  const writerModel = kind === "managed" && config.models?.strict === true ? writtenBy(entries, number, sha) : null
+  const sameAsWriter = (l) => Boolean(writerModel) && modelId(l.model, config.models.aliases) === modelId(writerModel, config.models.aliases)
   const pick = writerModel === null ? pickReviewer(chain, entries, io.now()) : pickIndependent(chain, entries, io.now(), sameAsWriter)
   order.link = pick.link
   order.cli = pick.link.cli || ""
@@ -364,6 +374,7 @@ export function prepare(opts, io) {
   if (writerModel !== null) {
     order.models = { writer: writerModel, expected: pick.link.model }
     if (sameAsWriter(pick.link)) io.log(`review #${number}: ${pick.link.name} is expected to run the writer's model (${writerModel}); what it finds is put to an owner`)
+    if (!writerModel) io.log(`review #${number}: who wrote ${short(sha)} is not on record; what the review finds is put to an owner`)
   }
   const b = budget(entries, { issue: -1, limits: config.limits, now: io.now() })
   if (!b.ok && shadowOn) return skip(TEXT.failure.budget(b.reason), { sha })

@@ -6,7 +6,7 @@ import assert from "node:assert/strict"
 import { readFileSync } from "node:fs"
 import { test } from "node:test"
 import { fileURLToPath } from "node:url"
-import { askedBy, askText, checkRef, planAsks, validateAsk, ASK_WORKFLOW } from "../cli/core/asks.mjs"
+import { askedBy, askKey, askText, checkRef, claimBody, planAsks, validateAsk, ASK_WORKFLOW } from "../cli/core/asks.mjs"
 import { labeledEvents } from "../cli/core/authorize.mjs"
 import { DEFAULTS, loadConfig } from "../cli/core/config.mjs"
 import { orderId } from "../cli/core/handoff.mjs"
@@ -14,7 +14,7 @@ import { budget, countedRuns } from "../cli/core/ledger.mjs"
 import { closesIssue, findMarks, mark, parseMark } from "../cli/core/marks.mjs"
 import { main, TEXT as MAIN_TEXT } from "../cli/main.mjs"
 import * as answerRole from "../cli/roles/answer.mjs"
-import { prepare, publish, run as ask } from "../cli/roles/ask.mjs"
+import { agent as askAgent, prepare, publish, run as ask } from "../cli/roles/ask.mjs"
 import { run as tick } from "../cli/roles/tick.mjs"
 
 const HOME = fileURLToPath(new URL("..", import.meta.url)).replace(/[\\/]$/, "")
@@ -368,7 +368,8 @@ test("ask: started by hand, without the tick's claim, it claims first and reads 
   const lost = await ask({ issue: 5, event: 77 }, g.io)
   assert.deepEqual([lost.outcome, lost.reason], ["skipped", "another run took this question first"])
   assert.deepEqual([g.calls.agent, g.calls.ledger], [[], []])
-  assert.equal(parseMark("ask", g.state.comments.find((c) => c.id !== 790).body).outcome, "skipped")
+  // its own claim is let go, with no outcome: the question is settled on the earlier claim
+  assert.deepEqual(parseMark("ask", g.state.comments.find((c) => c.id !== 790).body), { repo: REPO, issue: 5, event: 77, released: true })
   assert.equal(parseMark("ask", rival.body).outcome, undefined)
 })
 
@@ -662,4 +663,64 @@ test("in-memory GitHub: past the day's limit nothing is dispatched or written, a
   await w.round()
   assert.deepEqual([w.mine(n), w.runs, w.calls], [[], [], []])
   assert.match(w.notes().join("\n"), new RegExp(`question in #${n} waits`))
+})
+
+// The io of a run whose first post lands only after `between` has run: another run's read, claim
+// and read-back, or the tick's claim, falling between this run's read and its claim.
+const racing = (io, between) => ({
+  ...io,
+  gh: {
+    ...io.gh,
+    post(path, body) {
+      const b = between
+      between = null
+      b?.()
+      return io.gh.post(path, body)
+    },
+  },
+})
+
+test("in-memory GitHub: two runs started by hand for one label event: the later claim stands down with no outcome, the earlier one answers, and nothing is lost", async () => {
+  const w = world()
+  const n = w.as("carol").open("Can the agent change the workflows?", "Asking before we hand it work.")
+  w.as(OWNER).label(n, "question")
+  const event = w.events.get(n).findLast((e) => e.event === "labeled").id
+  // run B reads, claims and reads back between run A's read and run A's claim
+  let b = null
+  const a = await ask({ issue: n, event }, racing(w.io(), () => (b = prepare({ issue: n, event }, w.io()))))
+  assert.deepEqual([a.outcome, a.reason], ["skipped", "another run took this question first"])
+  assert.equal(b.go, true)
+  const order = JSON.parse(JSON.stringify(b.order))
+  const res = publish(order, JSON.stringify(await askAgent(order, w.io())), w.io())
+  assert.equal(res.outcome, "answered", JSON.stringify(res))
+  const [claim, released] = w.mine(n)
+  assert.equal(order.claim, claim.id)
+  assert.deepEqual(parseMark("ask", claim.body), { repo: REPO, issue: n, event, outcome: "answered" })
+  assert.deepEqual(parseMark("ask", released.body), { repo: REPO, issue: n, event, released: true })
+  assert.equal(w.calls.length, 1)
+  // later rounds: nothing dispatched again, nothing said to be lost
+  w.advance(6 * 60 * MINUTE)
+  await w.round()
+  assert.deepEqual(w.runs, [])
+  assert.doesNotMatch(w.notes().join("\n"), /did not come back/)
+})
+
+test("in-memory GitHub: a run started by hand that loses to the tick's claim stands down; the run the tick dispatched still answers", async () => {
+  const w = world()
+  const n = w.as("carol").open("Can the agent change the workflows?", "Asking before we hand it work.")
+  w.as(OWNER).label(n, "question")
+  const event = w.events.get(n).findLast((e) => e.event === "labeled").id
+  // the tick's claim and dispatch land between the hand run's read and its claim
+  const tickClaims = () => {
+    w.gh.post(`issues/${n}/comments`, { body: claimBody(askKey(REPO, n, event), OWNER) })
+    w.gh.dispatch(ASK_WORKFLOW, w.cfg.base, { issue: String(n), event: String(event) })
+  }
+  const hand = await ask({ issue: n, event }, racing(w.io(), tickClaims))
+  assert.deepEqual([hand.outcome, hand.reason], ["skipped", "another run took this question first"])
+  await w.round()
+  assert.deepEqual(w.roleRuns.map((r) => r.outcome), ["answered"])
+  assert.deepEqual(w.mine(n).map((c) => parseMark("ask", c.body)), [
+    { repo: REPO, issue: n, event, outcome: "answered" },
+    { repo: REPO, issue: n, event, released: true },
+  ])
 })

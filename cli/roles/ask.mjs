@@ -20,7 +20,7 @@
 // (core/features.mjs): publish posts one question back on the request, or writes the spec issue
 // from the agent's draft, checks it and opens it (without the work label), once per label event,
 // and the claim becomes the link to it.
-import { askComment, askedBy, askInputs, askKey, askLabel, askMarks, buildAskPrompt, checkAnswer, claimBody, droppedBody, failedBody, featureLabel, hasAskLabel, labelOf, validateAsk, wayOf } from "../core/asks.mjs"
+import { askComment, askedBy, askInputs, askKey, askLabel, askMarks, buildAskPrompt, checkAnswer, claimBody, droppedBody, failedBody, featureLabel, hasAskLabel, labelOf, releasedBody, validateAsk, wayOf } from "../core/asks.mjs"
 import { issueDigest, labeledEvents } from "../core/authorize.mjs"
 import { hasWorkLabel } from "../core/config.mjs"
 import { checkFeature, clarifyBody, draftedBody, findSpec, renderSpec, validateFeature } from "../core/features.mjs"
@@ -190,7 +190,7 @@ export function prepare(opts, io) {
     mine = askMarks(trustedComments(all, authors), key)
     if (mine[0] && String(mine[0].id) !== String(posted?.id)) {
       order.claim = Number(posted?.id) || 0
-      writer(io, order).settle(droppedBody(key, TEXT.skip.claimed))
+      writer(io, order).settle(releasedBody(key, TEXT.skip.claimed, way))
       return skip(TEXT.skip.claimed)
     }
   }

@@ -71,8 +71,11 @@ export function askedBy(config, q, bots = null, way = "ask") {
 
 export const askKey = (repo, issue, event) => ({ repo: String(repo || ""), issue: Number(issue), event: Number(event) })
 const sameKey = (m, key) => lower(m.repo) === lower(key.repo) && Number(m.issue) === key.issue && Number(m.event) === key.event
-// The `ask` marks of one question, earliest first.
-export const askMarks = (comments, key) => findMarks("ask", comments).filter((m) => sameKey(m, key)).toSorted((a, b) => (isAfter(a, b) ? 1 : -1))
+// The `ask` marks that are claims: not the claim of a run that stood down for an earlier one
+// (releasedBody), which neither holds the question nor settles it.
+const claimMarks = (comments) => findMarks("ask", comments).filter((m) => m.released !== true)
+// The claims of one question, earliest first.
+export const askMarks = (comments, key) => claimMarks(comments).filter((m) => sameKey(m, key)).toSorted((a, b) => (isAfter(a, b) ? 1 : -1))
 
 // ---------- what the agent is shown ----------
 
@@ -208,6 +211,9 @@ const said = (way) => (way === "feature" ? TEXT.feature : TEXT)
 export const claimBody = (key, by, way = "ask") => `${mark("ask", key)}\n${said(way).pending(by)}`
 export const failedBody = (key, { by, why, label, way = "ask" }) => `${mark("ask", { ...key, outcome: "failed" })}\n${said(way).failed(by, askText(why), label)}`
 export const droppedBody = (key, why, way = "ask") => `${mark("ask", { ...key, outcome: "skipped" })}\n${said(way).dropped(askText(why))}`
+// The claim of a run that lost the read-back to an earlier claim: let go, with no outcome, so
+// that the question is still settled on the earlier one.
+export const releasedBody = (key, why, way = "ask") => `${mark("ask", { ...key, released: true })}\n${said(way).dropped(askText(why))}`
 
 // c: checkAnswer's result. url(ref) -> the link to that place at the commit that was read.
 export function askComment(c, { key, by, author, base, sha, label, url }) {
@@ -265,7 +271,7 @@ export function planAsks(state, config, now = new Date()) {
     }
     const ev = asked.event
     const key = askKey(q.repo, n, ev.id)
-    const marks = findMarks("ask", trustedComments(q.comments, authors)).filter((m) => lower(m.repo) === lower(key.repo) && Number(m.issue) === n)
+    const marks = claimMarks(trustedComments(q.comments, authors)).filter((m) => lower(m.repo) === lower(key.repo) && Number(m.issue) === n)
     const mine = marks.filter((m) => sameKey(m, key))
     if (mine.length) {
       if (!mine.some((m) => m.outcome) && lost(mine[0])) note(TEXT.note.lost(n, label))

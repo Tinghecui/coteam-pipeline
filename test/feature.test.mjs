@@ -16,7 +16,7 @@ import { ALWAYS_FORBIDDEN, forbiddenHits } from "../cli/core/policy.mjs"
 import { checkSpec, parseSpec } from "../cli/core/spec.mjs"
 import { useLocale } from "../cli/core/text.mjs"
 import { main } from "../cli/main.mjs"
-import { run as ask } from "../cli/roles/ask.mjs"
+import { agent as askAgent, prepare as askPrepare, publish as askPublish, run as ask } from "../cli/roles/ask.mjs"
 import { callersOf, neededLabels } from "../cli/roles/doctor.mjs"
 import { run as fix } from "../cli/roles/fix.mjs"
 import { run as tick } from "../cli/roles/tick.mjs"
@@ -531,6 +531,32 @@ test("in-memory GitHub: the spec is opened and linking it back fails; run again,
   for (let k = 0; k < 2; k++) await w.round()
   assert.equal(w.fingerprint().replace(/"runs":\d+/, ""), before.replace(/"runs":\d+/, ""))
   assert.deepEqual([w.specs().length, w.fixRuns().length], [1, 0])
+})
+
+test("in-memory GitHub: two runs started by hand for one request: the later one stands down, in the words of a feature request; the earlier one drafts the spec and links it", async () => {
+  const w = world()
+  const n = w.as("carol").open("Keep drafts local", "Off by default, says the owner.")
+  w.as(OWNER).label(n, "feature")
+  const event = w.events.get(n).findLast((e) => e.event === "labeled").id
+  // run B reads, claims and reads back between run A's read and run A's claim
+  let b = null
+  const io = w.io()
+  const post = (path, body) => {
+    b ??= askPrepare({ issue: n, event }, w.io())
+    return io.gh.post(path, body)
+  }
+  const a = await ask({ issue: n, event }, { ...io, gh: { ...io.gh, post } })
+  assert.equal(a.outcome, "skipped")
+  assert.equal(b.go, true)
+  const order = JSON.parse(JSON.stringify(b.order))
+  const res = askPublish(order, JSON.stringify(await askAgent(order, w.io())), w.io())
+  assert.equal(res.outcome, "drafted", JSON.stringify(res))
+  const [claim, released] = w.mine(n)
+  assert.deepEqual([outcomeOf(claim), parseMark("ask", claim.body).spec], ["drafted", w.specs()[0].number])
+  assert.deepEqual(parseMark("ask", released.body), { repo: REPO, issue: n, event, released: true })
+  assert.match(released.body, /No spec was drafted from this request/)
+  assert.doesNotMatch(released.body, /This question was not answered/)
+  assert.equal(w.specs().length, 1)
 })
 
 test("in-memory GitHub: a draft that does not pass the check is not opened; a request labelled by someone not allowed is not read", async () => {

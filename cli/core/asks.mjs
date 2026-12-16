@@ -6,9 +6,10 @@
 // One question is one label event: the newest `labeled` event of labels.ask on an open issue,
 // put there by an owner or by a login of authorize.ask.people, never by a bot (who counts is
 // core/authorize.mjs, the same rule as authorize.work). Its key is { repo, issue, event }. The
-// `ask` mark carries it, first on the claim the tick writes before it dispatches the role, then
-// (with `outcome`) on that same comment once the answer is in. A key that has a mark is never
-// dispatched again; putting the label on again is a new event, so a new question (a follow-up).
+// `ask` mark carries it: first on the reservation the tick writes before it dispatches the role
+// (no run in it), then on the claim of the one run that answers it (`run`), and (with `outcome`)
+// on that run's claim once the answer is in. A key that has a mark is never dispatched again;
+// putting the label on again is a new event, so a new question (a follow-up).
 import { authorization, commentsBefore } from "./authorize.mjs"
 import { hasWorkLabel } from "./config.mjs"
 import { agentCooldown, budget } from "./ledger.mjs"
@@ -71,8 +72,11 @@ export function askedBy(config, q, bots = null, way = "ask") {
 
 export const askKey = (repo, issue, event) => ({ repo: String(repo || ""), issue: Number(issue), event: Number(event) })
 const sameKey = (m, key) => lower(m.repo) === lower(key.repo) && Number(m.issue) === key.issue && Number(m.event) === key.event
-// The `ask` marks of one question, earliest first.
-export const askMarks = (comments, key) => findMarks("ask", comments).filter((m) => sameKey(m, key)).toSorted((a, b) => (isAfter(a, b) ? 1 : -1))
+// The `ask` marks that are claims: not the claim of a run that stood down for an earlier one
+// (releasedBody), which neither holds the question nor settles it.
+const claimMarks = (comments) => findMarks("ask", comments).filter((m) => m.released !== true)
+// The claims of one question, earliest first.
+export const askMarks = (comments, key) => claimMarks(comments).filter((m) => sameKey(m, key)).toSorted((a, b) => (isAfter(a, b) ? 1 : -1))
 
 // ---------- what the agent is shown ----------
 
@@ -205,9 +209,13 @@ export const askText = (s) =>
 
 // way: "feature" for a feature request, whose comments say so; a question's otherwise.
 const said = (way) => (way === "feature" ? TEXT.feature : TEXT)
-export const claimBody = (key, by, way = "ask") => `${mark("ask", key)}\n${said(way).pending(by)}`
+// run: the claim of the run that answers (cli/roles/ask.mjs); none: the tick's reservation.
+export const claimBody = (key, by, way = "ask", run = "") => (run ? `${mark("ask", { ...key, run })}\n${said(way).pending(by)}` : `${mark("ask", key)}\n${said(way).queued(by)}`)
 export const failedBody = (key, { by, why, label, way = "ask" }) => `${mark("ask", { ...key, outcome: "failed" })}\n${said(way).failed(by, askText(why), label)}`
 export const droppedBody = (key, why, way = "ask") => `${mark("ask", { ...key, outcome: "skipped" })}\n${said(way).dropped(askText(why))}`
+// The claim of a run that lost the read-back to an earlier claim: let go, with no outcome, so
+// that the question is still settled on the earlier one.
+export const releasedBody = (key, why, way = "ask", run = "") => `${mark("ask", { ...key, ...(run ? { run } : {}), released: true })}\n${said(way).dropped(askText(why))}`
 
 // c: checkAnswer's result. url(ref) -> the link to that place at the commit that was read.
 export function askComment(c, { key, by, author, base, sha, label, url }) {
@@ -265,14 +273,16 @@ export function planAsks(state, config, now = new Date()) {
     }
     const ev = asked.event
     const key = askKey(q.repo, n, ev.id)
-    const marks = findMarks("ask", trustedComments(q.comments, authors)).filter((m) => lower(m.repo) === lower(key.repo) && Number(m.issue) === n)
+    const marks = claimMarks(trustedComments(q.comments, authors)).filter((m) => lower(m.repo) === lower(key.repo) && Number(m.issue) === n)
     const mine = marks.filter((m) => sameKey(m, key))
     if (mine.length) {
       if (!mine.some((m) => m.outcome) && lost(mine[0])) note(TEXT.note.lost(n, label))
       continue
     }
-    // A follow-up waits for the answer before it: the agent is to see it.
-    if (marks.some((m) => !m.outcome && !lost(m))) {
+    // A follow-up waits for the answer before it: the agent is to see it. A question is answered
+    // when any mark of its key has an outcome (the tick's reservation never gets one).
+    const settled = (m) => marks.some((o) => o.outcome && sameKey(o, askKey(m.repo, m.issue, m.event)))
+    if (marks.some((m) => !m.outcome && !settled(m) && !lost(m))) {
       note(TEXT.note.waits(n))
       continue
     }

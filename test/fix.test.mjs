@@ -247,12 +247,31 @@ test("happy path: branch, agent, checks, commit by the role, push, PR, ledger, c
   assert.match(w.created[0].body, /^Fixes #5\n/)
   assert.match(w.created[0].body, /`test\/list\.test\.js`/)
 
-  assert.deepEqual(w.entries, [{ at: AT, role: "executor", agent: "claude", issue: 5, row: null, pr: 50, run: "77", outcome: "pr", turns: 20, usd: 1.5, model: "model-a" }])
+  assert.deepEqual(w.entries, [{ at: AT, role: "executor", agent: "claude", issue: 5, row: null, pr: 50, run: "77", outcome: "pr", head: sh(w.root, "--git-dir", w.remote, "rev-parse", branch), turns: 20, usd: 1.5, model: "model-a" }])
   const claims = w.marks("claim", 5)
   assert.equal(claims.length, 1)
   assert.equal(claims[0].released, true)
   assert.deepEqual(w.marks("result", 5).map((m) => [m.outcome, m.pr]), [["pr", 50]])
   assert.equal(w.marks("skip", 5).length, 0)
+})
+
+test("the model the executor is expected to run (models.executor) is fixed in the order: the agent runs it, and the ledger line names it next to the model reported and the head pushed", async () => {
+  const w = world()
+  w.config.models = { ...w.config.models, executor: "model-x" }
+  const first = prepare({ issue: 5 }, w.io)
+  assert.equal(first.order.model, "model-x")
+  // the base's config names another model by the time the agent's and the publishing jobs read it
+  w.config.models.executor = "model-y"
+  const order = JSON.parse(JSON.stringify(first.order))
+  const bundle = join(mkdtempSync(join(w.root, "handoff-")), "change.bundle")
+  const res = publish(order, JSON.stringify(await agent(order, w.io, { bundle })), w.io, { bundle })
+  assert.equal(res.outcome, "pr", JSON.stringify(res))
+  assert.equal(w.prompts[0].model, "model-x")
+  const head = sh(w.root, "--git-dir", w.remote, "rev-parse", res.branch)
+  assert.deepEqual([w.entries.at(-1).model, w.entries.at(-1).expected, w.entries.at(-1).head], ["model-a", "model-x", head])
+  const plain = world()
+  await run({ issue: 5 }, plain.io)
+  assert.equal(Object.hasOwn(plain.entries.at(-1), "expected"), false)
 })
 
 test("a level 3 path opens the PR as a draft", async () => {
@@ -864,7 +883,7 @@ test("the order carries what publish needs and no credential; the agent part lea
     assert.deepEqual(w.created, [])
     assert.equal(w.entries.length, 0)
   })
-  assert.deepEqual(Object.keys(order).sort(), ["attempt", "baseSha", "branch", "claim", "cli", "conflict", "issue", "pr", "prompt", "pull", "role", "row", "run", "runUrl", "sha", "shape", "spec", "v"])
+  assert.deepEqual(Object.keys(order).sort(), ["attempt", "baseSha", "branch", "claim", "cli", "conflict", "issue", "model", "pr", "prompt", "pull", "role", "row", "run", "runUrl", "sha", "shape", "spec", "v"])
   assert.deepEqual([order.role, order.issue, order.pr, order.shape, order.branch], ["fix", 5, 0, "new", "pipeline/5-list-loses-its-last-entry"])
   assert.equal(order.prompt, w.prompts[0].prompt)
   assert.deepEqual(Object.keys(result).sort(), ["order", "outcome", "output", "usage", "v"])
@@ -1170,6 +1189,8 @@ test("hooks.resolve_conflict: a conflict the resolver resolves is pushed as a me
   assert.ok(w.posted.some((p) => /The repository's own resolver \(hooks\.resolve_conflict\) resolved it in `src\/list\.js`; no agent ran/.test(p.body)))
   // on the ledger, and not one of the issue's attempts
   assert.deepEqual(w.entries.map((e) => [e.outcome, e.by, e.turns]), [["rework", "hook", 0]])
+  // the head it pushed, and the head it merged from: whoever wrote that one wrote this one's code
+  assert.deepEqual([w.entries[0].head, w.entries[0].from], [head, sha])
   const { countedRuns } = await import("../cli/core/ledger.mjs")
   assert.deepEqual(countedRuns(w.entries, { issue: 5 }), [])
 })

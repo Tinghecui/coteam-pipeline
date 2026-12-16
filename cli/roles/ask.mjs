@@ -20,7 +20,7 @@
 // (core/features.mjs): publish posts one question back on the request, or writes the spec issue
 // from the agent's draft, checks it and opens it (without the work label), once per label event,
 // and the claim becomes the link to it.
-import { askComment, askedBy, askInputs, askKey, askLabel, askMarks, buildAskPrompt, checkAnswer, claimBody, droppedBody, failedBody, featureLabel, hasAskLabel, labelOf, validateAsk, wayOf } from "../core/asks.mjs"
+import { askComment, askedBy, askInputs, askKey, askLabel, askMarks, buildAskPrompt, checkAnswer, claimBody, droppedBody, failedBody, featureLabel, labelOf, releasedBody, validateAsk, wayOf } from "../core/asks.mjs"
 import { issueDigest, labeledEvents } from "../core/authorize.mjs"
 import { hasWorkLabel } from "../core/config.mjs"
 import { checkFeature, clarifyBody, draftedBody, findSpec, renderSpec, validateFeature } from "../core/features.mjs"
@@ -55,6 +55,26 @@ function whoAsked(io, issue, way = "ask") {
   return askedBy(io.config, { labels: issue.labels, labeled }, markAuthors(io.botLogin, io.env?.PIPELINE_BOT), way)
 }
 
+// Is `issue` (as GitHub has it now) a question, or a feature request, that may be answered: open,
+// one way in and no work label, the newest label event of that way's label put on by someone who
+// may ask. prepare and publish both ask this; publish also gives the way it was asked, the label
+// event and the text it was asked with, and the issue has to be the same question still.
+// -> { ok: true, way, event: { id, by, at } } | { ok: false, why, reason?, latest? }
+function entry(io, issue, { way = "", event = 0, digest = "" } = {}) {
+  const no = (why, more = {}) => ({ ok: false, why, ...more })
+  if (!issue || issue.pull_request) return no("not_issue")
+  if (issue.state !== "open") return no("closed")
+  const now = wayOf(io.config, issue.labels)
+  if (now === "both") return no("both_ways")
+  if (!now || (way && now !== way)) return no("no_label")
+  if (hasWorkLabel(names(issue.labels), io.config)) return no("work")
+  const asked = whoAsked(io, { number: issue.number, labels: issue.labels }, now)
+  if (!asked.ok) return no("refused", { reason: asked.reason })
+  if (event && Number(asked.event.id) !== event) return no("not_latest", { latest: Number(asked.event.id) })
+  if (digest && issueDigest(issue) !== digest) return no("edited")
+  return { ok: true, way: now, event: { ...asked.event, id: Number(asked.event.id) } }
+}
+
 // The spec already drafted for this order's request and label event (core/features.mjs
 // findSpec), among the issues opened or changed since the label event: { spec } | { error }.
 function specOf(io, o) {
@@ -69,7 +89,8 @@ function specOf(io, o) {
 // Everything that writes. o: the order. The claim comment is where every outcome is said.
 function writer(io, o) {
   const errors = []
-  const key = askKey(o.repo, o.issue, o.event)
+  // The outcome stays the claim's: it names the run that answered.
+  const key = { ...askKey(o.repo, o.issue, o.event), run: o.run || "local" }
   const way = o.kind === "feature" ? "feature" : "ask"
   const label = labelOf(io.config, way)
   const write = (what, fn) => {
@@ -110,11 +131,12 @@ function writer(io, o) {
     if (usage) ledger(usage.unavailable ? "unavailable" : "failed", usage)
     return end("failed", why)
   }
-  // The answer came too late for the question: said on the claim, the run still in the ledger.
+  // The answer came too late for the question: said on the claim, the run still in the ledger as
+  // `stale`, a run that counts (`skipped` is for a run that did not start the agent).
   const drop = (why, usage) => {
     io.log(`ask #${o.issue}: not posted, ${why}`)
     settle(droppedBody(key, why, way))
-    ledger("skipped", usage)
+    ledger("stale", usage)
     return end("skipped", why)
   }
   // A feature request: the claim becomes the link to the spec drafted from it.
@@ -147,23 +169,24 @@ export function prepare(opts, io) {
   // ---- the question: open, labelled, the newest label event, by someone who may ask ----
   // (a feature request: the same, by the feature label)
   const issue = gh.get(`issues/${n}`)
-  if (!issue || issue.pull_request) return skip(TEXT.skip.notIssue(n))
-  if (issue.state !== "open") return skip(TEXT.skip.closed(n))
-  const way = wayOf(config, issue.labels)
-  if (way === "both") return skip(TEXT.skip.bothWays(n, askLabel(config), featureLabel(config)))
-  if (!way) return skip(TEXT.skip.noLabel(n, askLabel(config) || featureLabel(config)))
-  const label = labelOf(config, way)
-  if (hasWorkLabel(names(issue.labels), config)) return skip(TEXT.skip.both(n, label))
-  const asked = whoAsked(io, { number: n, labels: issue.labels }, way)
-  if (!asked.ok) return skip(asked.reason)
-  const ev = { ...asked.event, id: Number(asked.event.id) }
-  if (ev.id !== eventId) return skip(TEXT.skip.notLatest(eventId, ev.id))
+  const e = entry(io, issue, { event: eventId })
+  if (!e.ok) {
+    const S = TEXT.skip
+    const label = labelOf(config, wayOf(config, issue?.labels))
+    return skip({ not_issue: S.notIssue(n), closed: S.closed(n), both_ways: S.bothWays(n, askLabel(config), featureLabel(config)), no_label: S.noLabel(n, askLabel(config) || featureLabel(config)), work: S.both(n, label), refused: e.reason, not_latest: S.notLatest(eventId, e.latest) }[e.why])
+  }
+  const { way, event: ev } = e
   const authors = markAuthors(io.botLogin, io.env?.PIPELINE_BOT)
   const key = askKey(gh.repo || io.env?.GITHUB_REPOSITORY, n, ev.id)
   const read = () => gh.list(`issues/${n}/comments?per_page=100`)
   let all = read()
-  let mine = askMarks(trustedComments(all, authors), key)
+  const mine = askMarks(trustedComments(all, authors), key)
   if (mine.some((m) => m.outcome)) return skip(TEXT.skip.done)
+  // One run per label event: a run's claim (it names the run) holds it, unless it is this very
+  // workflow run's (run again, it goes on with its own claim; a run by hand is "local", never the same).
+  const runId = String(io.env?.GITHUB_RUN_ID || "")
+  const held = mine.find((m) => m.run)
+  if (held && !(runId && String(held.run) === runId)) return skip(TEXT.skip.claimed)
 
   const order = {
     v: 1,
@@ -179,22 +202,23 @@ export function prepare(opts, io) {
     digest: issueDigest(issue),
     base: config.base,
     sha: "",
-    claim: 0,
+    claim: Number(held?.id) || 0,
     dry,
-    run: String(io.env?.GITHUB_RUN_ID || ""),
+    run: runId,
   }
-  // ---- the claim: the tick's, or (started by hand) one of our own, read back: the earliest wins ----
-  if (!mine.length && !dry) {
-    const posted = gh.post(`issues/${n}/comments`, { body: claimBody(key, ev.by, way) })
+  // ---- the claim: this run's own, read back. The earliest run's claim wins; the tick's
+  // reservation (no run in it) is nobody's, and only the run that wins takes it. ----
+  if (!held && !dry) {
+    const who = order.run || "local"
+    const posted = gh.post(`issues/${n}/comments`, { body: claimBody(key, ev.by, way, who) })
+    order.claim = Number(posted?.id) || 0
     all = read()
-    mine = askMarks(trustedComments(all, authors), key)
-    if (mine[0] && String(mine[0].id) !== String(posted?.id)) {
-      order.claim = Number(posted?.id) || 0
-      writer(io, order).settle(droppedBody(key, TEXT.skip.claimed))
+    const first = askMarks(trustedComments(all, authors), key).find((m) => m.run)
+    if (first && String(first.id) !== String(posted?.id)) {
+      writer(io, order).settle(releasedBody(key, TEXT.skip.claimed, way, who))
       return skip(TEXT.skip.claimed)
     }
   }
-  order.claim = Number(mine[0]?.id) || 0
   const x = writer(io, order)
 
   // ---- a feature request whose spec is open already (a run that could not link it back): linked, no agent ----
@@ -292,43 +316,43 @@ function fileAt(gh, path, sha) {
 export function publish(order, result, io) {
   const x = writer(io, order)
   const r = cleanResult(result)
+  const ran = r && r.order === orderId(order) && !r.error ? r.usage : null
+  const gh = io.gh
+
+  // ---- before anything is written, of success or failure: the claim is this run's, and the
+  // question is not settled meanwhile. Otherwise nothing is written over it. ----
+  if (!order.dry) {
+    let mine
+    try {
+      mine = askMarks(trustedComments(gh.list(`issues/${order.issue}/comments?per_page=100`), markAuthors(io.botLogin, io.env?.PIPELINE_BOT)), x.key)
+    } catch (e) {
+      io.log(`ask #${order.issue}: the comments could not be read again (${firstLine(e)}); nothing is posted`)
+      if (ran) x.ledger("failed", ran)
+      return { ...x.end("failed", firstLine(e)), ok: false }
+    }
+    const own = mine.find((m) => String(m.id) === String(order.claim))
+    const why = mine.some((m) => m.outcome) ? TEXT.skip.done : !own?.run || mine.find((m) => m.run) !== own ? TEXT.skip.claimed : ""
+    if (why) {
+      io.log(`ask #${order.issue}: ${why}; nothing is posted`)
+      if (ran) x.ledger("stale", ran)
+      return x.end("skipped", why)
+    }
+  }
+
   if (!r || r.order !== orderId(order)) return x.fail(TEXT.failure.noResult)
   if (r.error === "checkout") return x.fail(TEXT.failure.checkout(plain(r.reason)))
   if (r.error) return x.fail(TEXT.failure.crashed(plain(r.reason)))
   const usage = r.usage
   if (usage.unavailable) return x.fail(TEXT.failure.unavailable(usage.unavailable), usage)
 
-  // ---- answered meanwhile (the same question run twice)? Then this answer is not posted ----
-  const gh = io.gh
-  const authors = markAuthors(io.botLogin, io.env?.PIPELINE_BOT)
-  let mine
-  try {
-    mine = askMarks(trustedComments(gh.list(`issues/${order.issue}/comments?per_page=100`), authors), x.key)
-  } catch (e) {
-    // Nothing is written over a claim that another run may have answered meanwhile.
-    io.log(`ask #${order.issue}: the comments could not be read again (${firstLine(e)}); nothing is posted`)
-    x.ledger("failed", usage)
-    return { ...x.end("failed", firstLine(e)), ok: false }
-  }
-  if (mine.some((m) => m.outcome)) {
-    io.log(`ask #${order.issue}: answered already; this answer is not posted`)
-    x.ledger("skipped", usage)
-    return x.end("skipped", TEXT.skip.done)
-  }
-
-  // ---- still the question that was asked: open, asked by the same event that still counts, not edited ----
+  // ---- still the question that was asked, as prepare judges one: open, one way in, no work
+  // label, asked by the same event that still counts, not edited ----
   const way = order.kind === "feature" ? "feature" : "ask"
   let stale = ""
   try {
-    const issue = gh.get(`issues/${order.issue}`)
-    if (issue?.state !== "open") stale = TEXT.stale.closed
-    else if (!hasAskLabel(issue.labels, io.config, way)) stale = TEXT.stale.label(x.label)
-    else {
-      const asked = whoAsked(io, { number: order.issue, labels: issue.labels }, way)
-      if (!asked.ok) stale = asked.reason
-      else if (Number(asked.event.id) !== order.event) stale = TEXT.stale.again
-      else if (issueDigest(issue) !== order.digest) stale = TEXT.stale.edited(x.label)
-    }
+    const e = entry(io, gh.get(`issues/${order.issue}`), { way, event: order.event, digest: order.digest })
+    const S = TEXT.stale
+    if (!e.ok) stale = { not_issue: S.closed, closed: S.closed, both_ways: S.bothWays(askLabel(io.config), featureLabel(io.config)), no_label: S.label(x.label), work: S.work, refused: e.reason, not_latest: S.again, edited: S.edited(x.label) }[e.why]
   } catch (e) {
     stale = TEXT.stale.unreadable(firstLine(e))
   }

@@ -5,7 +5,7 @@ import { mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { test } from "node:test"
-import { cleanResult, cleanUsage, digest, MAX_RESULT_BYTES, openOrder, orderId, ORDER_FILE, sealOrder } from "../cli/core/handoff.mjs"
+import { cleanResult, cleanUsage, digest, MAX_MODELS, MAX_RESULT_BYTES, openOrder, orderId, ORDER_FILE, sealOrder } from "../cli/core/handoff.mjs"
 import { main } from "../cli/main.mjs"
 
 test("the order is believed only with the digest prepare reported, and only for its own role", () => {
@@ -34,6 +34,24 @@ test("cleanUsage: numbers that are numbers, model names that look like names, an
   assert.deepEqual(cleanUsage({ unavailable: "quota", resets_at: "<!-- x -->" }), { turns: 0, usd: 0, models: [], unavailable: "quota" })
   // a reason nobody knows is no outage, and a reset time without an outage is dropped
   assert.deepEqual(cleanUsage({ unavailable: "<script>", resets_at: "2026-01-10T15:00:00Z" }), { turns: 0, usd: 0, models: [] })
+})
+
+test("cleanUsage: a model name a gateway gives (provider/model) is a name, as models.* in the config takes it; one that reads as a path is not", () => {
+  const names = ["anthropic/claude-opus-5-5", "openai/gpt-6", "meta-llama/llama-5-405b:free", "claude-opus-5-5"]
+  assert.deepEqual(cleanUsage({ models: names }).models, names)
+  assert.deepEqual(cleanUsage({ models: ["../etc/passwd", "a/../b", "/abs/model", "x/..", "ok/model"] }).models, ["ok/model"])
+})
+
+test("cleanUsage: every model reported is kept for the check, once each, past the eighth; more than MAX_MODELS is cut and says so", () => {
+  const helpers = Array.from({ length: 8 }, (_, i) => `helper-${i}`)
+  assert.deepEqual(cleanUsage({ models: [...helpers, "gpt-6"] }).models, [...helpers, "gpt-6"])
+  assert.deepEqual(cleanUsage({ models: [...Array(20).fill("helper"), "gpt-6", "helper"] }).models, ["helper", "gpt-6"])
+  const many = Array.from({ length: MAX_MODELS + 5 }, (_, i) => `m-${i}`)
+  const cut = cleanUsage({ models: many })
+  assert.deepEqual([cut.models.length, cut.models_truncated], [MAX_MODELS, true])
+  assert.equal(Object.hasOwn(cleanUsage({ models: helpers }), "models_truncated"), false)
+  // and the flag survives cleanResult, which is what publish reads
+  assert.equal(cleanResult({ order: "x", usage: { models: many } }).usage.models_truncated, true)
 })
 
 test("cleanResult: only the known fields, each of its type; anything else is no result", () => {

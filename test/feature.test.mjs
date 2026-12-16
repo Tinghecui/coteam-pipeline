@@ -7,7 +7,7 @@ import assert from "node:assert/strict"
 import { readFileSync } from "node:fs"
 import { test } from "node:test"
 import { fileURLToPath } from "node:url"
-import { ASK_WORKFLOW, planAsks } from "../cli/core/asks.mjs"
+import { ASK_WORKFLOW, askKey, claimBody, planAsks } from "../cli/core/asks.mjs"
 import { DEFAULTS, loadConfig } from "../cli/core/config.mjs"
 import { checkFeature, featureBy, findSpec, isGeneratedSpec, renderSpec, validateFeature, wayOf } from "../cli/core/features.mjs"
 import { findMarks, parseMark } from "../cli/core/marks.mjs"
@@ -16,7 +16,7 @@ import { ALWAYS_FORBIDDEN, forbiddenHits } from "../cli/core/policy.mjs"
 import { checkSpec, parseSpec } from "../cli/core/spec.mjs"
 import { useLocale } from "../cli/core/text.mjs"
 import { main } from "../cli/main.mjs"
-import { run as ask } from "../cli/roles/ask.mjs"
+import { agent as askAgent, prepare as askPrepare, publish as askPublish, run as ask } from "../cli/roles/ask.mjs"
 import { callersOf, neededLabels } from "../cli/roles/doctor.mjs"
 import { run as fix } from "../cli/roles/fix.mjs"
 import { run as tick } from "../cli/roles/tick.mjs"
@@ -228,7 +228,7 @@ test("planAsks: a feature request is claimed and sent to the ask role; one that 
   assert.deepEqual(p.dispatch.map((d) => [d.issue, d.event]), [[1, 101]])
   const [claim, dispatch] = p.dispatch[0].actions
   assert.deepEqual(parseMark("ask", claim.body), { repo: REPO, issue: 1, event: 101 })
-  assert.match(claim.body, /drafting a spec/i)
+  assert.match(claim.body, /a spec is to be drafted/i)
   assert.deepEqual(dispatch, { do: "dispatch", workflow: ASK_WORKFLOW, inputs: { issue: "1", event: "101" } })
   const work = planAsks(state([q(1, ["feature", "pipeline"])]), config(), now)
   assert.deepEqual(work.dispatch, [])
@@ -459,10 +459,10 @@ test("in-memory GitHub: a complete request gets one spec issue of its own, linke
   assert.deepEqual(parseMark("spec", spec.body), { repo: REPO, origin: n, event: labeled.id })
   assert.match(spec.body, new RegExp(`from #${n}\\b`))
   assert.deepEqual(checkFeature(spec.body, { isForbidden }), [])
-  // the request: its claim is now the link to the spec
-  const [link] = w.mine(n)
-  assert.equal(w.mine(n).length, 1)
-  assert.deepEqual(parseMark("ask", link.body), { repo: REPO, issue: n, event: labeled.id, outcome: "drafted", spec: spec.number })
+  // the request: the tick's reservation, and the claim of the run it dispatched, now the link to the spec
+  const [, link] = w.mine(n)
+  assert.equal(w.mine(n).length, 2)
+  assert.deepEqual(parseMark("ask", link.body), { repo: REPO, issue: n, event: labeled.id, run: String(w.runs[0].id), outcome: "drafted", spec: spec.number })
   assert.match(link.body, new RegExp(`#${spec.number}\\b`))
   assert.match(link.body, /"pipeline" label/)
   // the agent read the request with read-only tools and the feature schema
@@ -485,7 +485,7 @@ test("in-memory GitHub: a request that leaves a decision open is asked once per 
   w.script = () => ({ output: clarifyOutput() })
   for (let k = 0; k < 4; k++) await w.round()
   assert.equal(w.calls.length, 1)
-  const asked = w.mine(n)
+  const asked = w.mine(n).filter(outcomeOf)
   assert.deepEqual(asked.map(outcomeOf), ["clarify"])
   assert.match(asked[0].body, /Should the switch be on or off/)
   assert.match(asked[0].body, /take the "feature" label off and put it on again/)
@@ -501,7 +501,7 @@ test("in-memory GitHub: a request that leaves a decision open is asked once per 
   assert.equal(w.calls.length, 2)
   assert.match(w.calls[1].prompt, /Off by default\./)
   assert.match(w.calls[1].prompt, /Should the switch be on or off/)
-  assert.deepEqual(w.mine(n).map(outcomeOf), ["clarify", "drafted"])
+  assert.deepEqual(w.mine(n).filter(outcomeOf).map(outcomeOf), ["clarify", "drafted"])
   assert.equal(w.specs().length, 1)
   for (let k = 0; k < 2; k++) await w.round()
   assert.deepEqual([w.calls.length, w.specs().length, w.fixRuns().length], [2, 1, 0])
@@ -516,21 +516,79 @@ test("in-memory GitHub: the spec is opened and linking it back fails; run again,
   await w.round()
   assert.equal(w.specs().length, 1)
   assert.equal(w.roleRuns[0].ok, false)
-  assert.equal(outcomeOf(w.mine(n)[0]), undefined)
-  // the same run again (a re-run of the workflow, or started by hand)
+  assert.deepEqual(w.mine(n).map(outcomeOf), [undefined, undefined])
+  // the same workflow run again (re-run): it goes on with its own claim
   fail = false
-  const ev = parseMark("ask", w.mine(n)[0].body).event
-  const again = await w.runAsk(n, ev)
+  const ev = parseMark("ask", w.mine(n)[1].body).event
+  const again = await w.runAsk(n, ev, w.runs[0].id)
   assert.equal(again.outcome, "drafted", JSON.stringify(again))
   assert.equal(w.specs().length, 1)
   assert.equal(w.calls.length, 1, "the agent is not paid for twice")
-  assert.deepEqual(w.mine(n).map((c) => [outcomeOf(c), parseMark("ask", c.body).spec]), [["drafted", w.specs()[0].number]])
-  // and a third time: nothing new
+  assert.deepEqual(w.mine(n).map((c) => [outcomeOf(c), parseMark("ask", c.body).spec]), [[undefined, undefined], ["drafted", w.specs()[0].number]])
+  // and another run (by hand): nothing new
   const before = w.fingerprint()
   assert.equal((await w.runAsk(n, ev)).outcome, "skipped")
   for (let k = 0; k < 2; k++) await w.round()
   assert.equal(w.fingerprint().replace(/"runs":\d+/, ""), before.replace(/"runs":\d+/, ""))
   assert.deepEqual([w.specs().length, w.fixRuns().length], [1, 0])
+})
+
+test("in-memory GitHub: two runs started by hand for one request: the later one stands down, in the words of a feature request; the earlier one drafts the spec and links it", async () => {
+  const w = world()
+  const n = w.as("carol").open("Keep drafts local", "Off by default, says the owner.")
+  w.as(OWNER).label(n, "feature")
+  const event = w.events.get(n).findLast((e) => e.event === "labeled").id
+  // run B reads, claims and reads back between run A's read and run A's claim
+  let b = null
+  const io = w.io({ GITHUB_RUN_ID: "401" })
+  const post = (path, body) => {
+    b ??= askPrepare({ issue: n, event }, w.io({ GITHUB_RUN_ID: "402" }))
+    return io.gh.post(path, body)
+  }
+  const a = await ask({ issue: n, event }, { ...io, gh: { ...io.gh, post } })
+  assert.equal(a.outcome, "skipped")
+  assert.equal(b.go, true)
+  const order = JSON.parse(JSON.stringify(b.order))
+  const res = askPublish(order, JSON.stringify(await askAgent(order, w.io())), w.io({ GITHUB_RUN_ID: "402" }))
+  assert.equal(res.outcome, "drafted", JSON.stringify(res))
+  const [claim, released] = w.mine(n)
+  assert.deepEqual([outcomeOf(claim), parseMark("ask", claim.body).spec], ["drafted", w.specs()[0].number])
+  assert.deepEqual(parseMark("ask", released.body), { repo: REPO, issue: n, event, run: "401", released: true })
+  assert.match(released.body, /No spec was drafted from this request/)
+  assert.doesNotMatch(released.body, /This question was not answered/)
+  assert.equal(w.specs().length, 1)
+})
+
+test("in-memory GitHub: the run the tick dispatched and a run started by hand for one request: one drafts, the other stops before the agent; one spec", async () => {
+  const w = world()
+  const n = w.as("carol").open("Keep drafts local", "Off by default, says the owner.")
+  w.as(OWNER).label(n, "feature")
+  const event = w.events.get(n).findLast((e) => e.event === "labeled").id
+  // the tick's reservation, then both runs prepare before either publishes
+  w.gh.post(`issues/${n}/comments`, { body: claimBody(askKey(REPO, n, event), OWNER, "feature") })
+  const a = askPrepare({ issue: n, event }, w.io({ GITHUB_RUN_ID: "301" }))
+  const b = askPrepare({ issue: n, event }, w.io({ GITHUB_RUN_ID: "302" }))
+  assert.deepEqual([a.go, b.go], [true, false])
+  const order = JSON.parse(JSON.stringify(a.order))
+  const res = askPublish(order, JSON.stringify(await askAgent(order, w.io())), w.io({ GITHUB_RUN_ID: "301" }))
+  assert.equal(res.outcome, "drafted", JSON.stringify(res))
+  assert.deepEqual([w.specs().length, w.calls.length], [1, 1])
+})
+
+test("in-memory GitHub: the ask label put on a feature request while it was drafted: no spec is opened, the run is in the ledger", async () => {
+  const w = world({ cfg: config({ labels: { ask: "question" } }) })
+  const n = w.as("carol").open("Keep drafts local", "Off by default, says the owner.")
+  w.as(OWNER).label(n, "feature")
+  const event = w.events.get(n).findLast((e) => e.event === "labeled").id
+  const io = w.io({ GITHUB_RUN_ID: "301" })
+  const first = askPrepare({ issue: n, event }, io)
+  assert.equal(first.go, true)
+  const order = JSON.parse(JSON.stringify(first.order))
+  const result = JSON.stringify(await askAgent(order, io))
+  w.as(OWNER).label(n, "question")
+  const res = askPublish(order, result, io)
+  assert.deepEqual([res.outcome, res.reason], ["skipped", `"question" and "feature" were both put on meanwhile`])
+  assert.deepEqual([w.specs().length, w.ledger.map((e) => e.outcome)], [0, ["stale"]])
 })
 
 test("in-memory GitHub: a draft that does not pass the check is not opened; a request labelled by someone not allowed is not read", async () => {
@@ -540,8 +598,8 @@ test("in-memory GitHub: a draft that does not pass the check is not opened; a re
   w.script = () => ({ output: draftOutput({ rows: [{ what: "CI", where: [".github/workflows/ci.yml"], depends: [], verify: "it runs" }] }) })
   await w.round()
   assert.equal(w.specs().length, 0)
-  assert.deepEqual(w.mine(n).map(outcomeOf), ["failed"])
-  assert.match(w.mine(n)[0].body, /\.github\/workflows\/ci\.yml/)
+  assert.deepEqual(w.mine(n).map(outcomeOf), [undefined, "failed"])
+  assert.match(w.mine(n)[1].body, /\.github\/workflows\/ci\.yml/)
 
   w = world()
   n = w.as("mallory").open("Keep drafts local", "Please.")

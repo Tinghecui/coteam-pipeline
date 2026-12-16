@@ -10,6 +10,7 @@ import { readFileSync } from "node:fs"
 import { test } from "node:test"
 import { fileURLToPath } from "node:url"
 import { DEFAULTS, loadConfig } from "../cli/core/config.mjs"
+import { MAX_MODELS } from "../cli/core/handoff.mjs"
 import { decisionComment, prReleaseItem } from "../cli/core/items.mjs"
 import { parseMark } from "../cli/core/marks.mjs"
 import { planTick } from "../cli/core/plan.mjs"
@@ -85,8 +86,11 @@ const pull = (o = {}) => ({
   ...o,
 })
 
-function fake({ cfg, result, pr = pull(), ledger = [], now = NOW }) {
+// written: the ledger has the line of the executor run that pushed this head, expected to run
+// models.executor (a day earlier, so it neither counts today nor ends a cooldown). false: only `ledger`.
+function fake({ cfg, result, pr = pull(), ledger = [], now = NOW, written = true }) {
   const sha = pr.head.sha
+  if (written) ledger = [{ at: "2026-01-09T09:00:00Z", role: "executor", agent: cfg.agents.executor, issue: 12, row: null, pr: pr.number, run: "40", outcome: "pr", turns: 9, usd: 1, model: cfg.models.executor, expected: cfg.models.executor, head: sha }, ...ledger]
   const calls = { writes: [], agent: [], ledger: [], log: [] }
   const gh = {
     repo: REPO,
@@ -299,6 +303,74 @@ test("a rework makes a new commit: it is judged again, by the reviewer that can 
   const later = new Date(NOW.getTime() + 40 * 60000)
   const fresh = await review({ cfg, now: later, ledger: [codexOut], pr: pull({ head: { sha: NEWER, ref: "pipeline/12-fix-paging", repo: { full_name: REPO } } }), result: fromCodex(verdict(), "gpt-6") })
   assert.deepEqual([fresh.f.calls.agent[0].cli, fresh.r.sha, fresh.r.state, fresh.f.mark().models.held], ["codex", NEWER, "success", ""])
+})
+
+test("the writer's model is the one recorded for this very head: the ledger line of the run that pushed it, or, for a resolver's merge, of the head it merged", async () => {
+  // The head was written while the base named claude-opus-5-5 for the executor. Since then the
+  // base swapped: the executor runs gpt-6, and the first reviewer is claude on claude-opus-5-5.
+  const cfg = strict("  executor: codex\n  reviewer:\n    - cli: claude\n      model: claude-opus-5-5\n    - command: .coteam/hooks/gem.sh\n      name: gem\n      model: gem-3\n", "  executor: gpt-6\n")
+  const H1 = "1".repeat(40)
+  const wrote = (o = {}) => ({ at: "2026-01-10T09:00:00Z", role: "executor", agent: "claude", issue: 12, row: null, pr: 7, run: "41", outcome: "pr", turns: 9, usd: 1, model: "claude-haiku-4-5", expected: "claude-opus-5-5", head: HEAD, ...o })
+  const recorded = await review({ cfg, written: false, ledger: [wrote()], result: fromCommand(verdict(), "", "gem-3") })
+  assert.deepEqual([recorded.f.calls.agent[0].command, recorded.r.state], [".coteam/hooks/gem.sh", "success"])
+  assert.deepEqual([recorded.f.mark().models.writer, recorded.f.mark().reviewer, recorded.f.mark().instead_of], ["claude-opus-5-5", "gem", ["claude"]])
+  // a rework by gpt-6 pushed this head; the run that opened the pull request pushed another one
+  const reworked = await review({ cfg, written: false, ledger: [wrote({ head: H1 }), wrote({ at: "2026-01-10T10:00:00Z", outcome: "rework", expected: "gpt-6", head: HEAD })], result: fromClaude(verdict(), ["claude-opus-5-5"]) })
+  assert.deepEqual([reworked.f.calls.agent[0].cli, reworked.f.mark().models.writer, reworked.f.mark().models.held], ["claude", "gpt-6", ""])
+  // hooks.resolve_conflict merged the base into H1 and wrote nothing of its own: H1's writer
+  const merged = [wrote({ head: H1 }), wrote({ at: "2026-01-10T10:00:00Z", outcome: "rework", by: "hook", turns: 0, expected: "gpt-6", head: HEAD, from: H1 })]
+  const hook = await review({ cfg, written: false, ledger: merged, result: fromCommand(verdict(), "", "gem-3") })
+  assert.deepEqual([hook.f.calls.agent[0].command, hook.f.mark().models.writer, hook.r.state], [".coteam/hooks/gem.sh", "claude-opus-5-5", "success"])
+})
+
+test("models.strict with no record of who wrote this head: an approval is put to an owner, a rejection stands; without models.strict nothing changes", async () => {
+  const cfg = strict(CHAIN, WRITER)
+  const H1 = "1".repeat(40)
+  const line = (o = {}) => ({ at: "2026-01-10T09:00:00Z", role: "executor", agent: "claude", issue: 12, row: null, pr: 7, run: "41", outcome: "pr", turns: 9, usd: 1, model: "claude-opus-5-5", expected: "claude-opus-5-5", head: HEAD, ...o })
+  const missing = {
+    // the rework that pushed this head could not write its line: the head before it does not stand in
+    "only an older head": [line({ head: H1 })],
+    "a line from before heads were recorded": [line({ head: undefined })],
+    "another pull request's": [line({ pr: 8 })],
+    "a resolver's merge of a head with no line": [line({ outcome: "rework", by: "hook", turns: 0, from: H1 })],
+    none: [],
+  }
+  for (const [name, ledger] of Object.entries(missing)) {
+    const { f, r } = await review({ cfg, written: false, ledger, result: fromCodex(verdict(), "gpt-6") })
+    assert.deepEqual([r.verdict, r.level, r.state, r.waits], ["needs_human", 2, "pending", "owner"], name)
+    assert.deepEqual([f.mark().models.writer, f.mark().models.held], ["", "unknown"], name)
+    assert.match(f.body(), /not on record/, name)
+  }
+  const no = await review({ cfg, written: false, ledger: [], result: fromCodex(verdict({ verdict: "reject", problems: [{ kind: "logic", where: "a.js", what: "off by one" }] }), "gpt-6") })
+  assert.deepEqual([no.r.verdict, no.r.state], ["reject", "failure"])
+  const off = await review({ cfg: loadConfig(`${BASE}agents:\n${CHAIN}models:\n${WRITER}`), written: false, ledger: [], result: fromCodex(verdict(), "gpt-6") })
+  assert.deepEqual([off.r.verdict, off.r.state, off.f.mark().models], ["approve", "success", undefined])
+})
+
+test("the writer's model reported after eight others, or among names said many times, is still a conflict; a report too long to check is no approval; the comment shows eight", async () => {
+  // Codex (gpt-6) writes; Claude Code on claude-sonnet-5 reviews
+  const cfg = strict("  executor: codex\n  reviewer: claude\n", "  executor: gpt-6\n  reviewer: claude-sonnet-5\n")
+  const helpers = Array.from({ length: 8 }, (_, i) => `helper-${i}`)
+  const ninth = await review({ cfg, result: fromClaude(verdict(), ["claude-sonnet-5", ...helpers, "gpt-6"]) })
+  assert.deepEqual([ninth.r.verdict, ninth.r.state, ninth.f.mark().models.held, ninth.f.mark().models.why], ["needs_human", "pending", "conflict", ninth.f.mark().models.why])
+  assert.match(ninth.f.mark().models.why, /gpt-6, the writer's model/)
+  assert.equal(ninth.f.mark().models.reported.length, 8)
+  const many = Array.from({ length: MAX_MODELS + 1 }, (_, i) => `helper-${i}`)
+  const long = await review({ cfg, result: fromClaude(verdict(), ["claude-sonnet-5", ...many]) })
+  assert.deepEqual([long.r.verdict, long.r.state, long.f.mark().models.held], ["needs_human", "pending", "conflict"])
+  assert.match(long.f.mark().models.why, /more models than can be checked/)
+  // a short report of the expected model and its helpers: the ordinary rules
+  const fine = await review({ cfg, result: fromClaude(verdict(), ["claude-sonnet-5", ...helpers]) })
+  assert.deepEqual([fine.r.state, fine.f.mark().models.held], ["success", ""])
+})
+
+test("a gateway command that reports the writer's model by its provider/model name is no approval", async () => {
+  const cfg = strict("  executor: claude\n  reviewer:\n    - command: .coteam/hooks/gw.sh\n      name: gw\n      model: openai/gpt-6\n", "  executor: claude-opus-5-5\n  aliases:\n    claude-opus-5-5: [anthropic/claude-opus-5-5]\n")
+  const writer = await review({ cfg, result: fromCommand(verdict(), "anthropic/claude-opus-5-5", "openai/gpt-6") })
+  assert.deepEqual([writer.r.verdict, writer.r.state, writer.f.mark().models.reported, writer.f.mark().models.held], ["needs_human", "pending", ["anthropic/claude-opus-5-5"], "conflict"])
+  // the one expected, by the same kind of name: the ordinary rules of the level
+  const expected = await review({ cfg, result: fromCommand(verdict(), "openai/gpt-6", "openai/gpt-6") })
+  assert.deepEqual([expected.r.state, expected.f.mark().models.reported, expected.f.mark().models.held], ["success", ["openai/gpt-6"], ""])
 })
 
 // ---------- what the tick makes of it ----------

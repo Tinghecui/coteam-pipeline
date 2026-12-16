@@ -400,12 +400,14 @@ export const REVIEW_TEXT = {
   // models.strict：预期谁跑哪个模型，以及审查员的 CLI 自己报的是什么（自报不算证明）。
   models: {
     line: (writer, reviewer, expected, reported) =>
-      `**模型**（\`models.strict\`）：写的是 \`${writer}\`（配置）；审的是 ${reviewer}，预期跑 \`${expected}\`（配置）；${reported.length ? `它的 CLI 自报 ${reported.map((m) => `\`${m}\``).join("、")}（未核实）` : "它的 CLI 没报模型：按配置判断"}。`,
+      `**模型**（\`models.strict\`）：写的是 ${writer ? `\`${writer}\`（配置）` : "没有记录的模型"}；审的是 ${reviewer}，预期跑 \`${expected}\`（配置）；${reported.length ? `它的 CLI 自报 ${reported.map((m) => `\`${m}\``).join("、")}（未核实）` : "它的 CLI 没报模型：按配置判断"}。`,
     held: (why) => `**不算独立的通过**：${why}。级别至少 2，由负责人放行这个提交：不会按推荐或到时默认合并。`,
     why: {
       same: (model) => `审查员预期跑的就是写的那个模型（${model}）`,
       writer: (model) => `它的 CLI 自报跑的是 ${model}，也就是写的那个模型`,
       other: (models, expected) => `它的 CLI 自报跑的是 ${models}，不是预期的 ${expected}`,
+      unknown: () => "写这个提交的模型没有记录（账本里没有推送它的那次运行）",
+      truncated: () => "它的 CLI 自报的模型太多，查不完，写的那个模型可能在没查的里面",
     },
     ask: (why) => `这次审查不算独立：${why}。就这样放行这个提交吗？`,
   },
@@ -720,6 +722,7 @@ export const ANSWERS_TEXT = {
 // 关于代码的提问（labels.ask），用只读工具回答。
 export const ASK_TEXT = {
   pending: (by) => `正在读代码回答这个问题（@${by} 让问的）。不会改任何东西。`,
+  queued: (by) => `排上了：要读代码回答这个问题（@${by} 让问的）。不会改任何东西。`,
   head: (author, by) => (author && author.toLowerCase() !== String(by).toLowerCase() ? `@${author}，代码里是这样的（@${by} 让问的）。` : `@${by}，代码里是这样的。`),
   facts: (base, sha) => `**代码里写着**（\`${base}\`，\`${sha}\`）：`,
   inferences: "**由此推断**（是推断，代码里没直接这么写）：",
@@ -762,6 +765,8 @@ export const ASK_TEXT = {
     closed: "这期间 issue 被关了",
     label: (label) => `这期间「${label}」标签被摘了`,
     again: "这期间标签又重新打了一次；改为回答那一次",
+    work: "这期间打上了工作标签",
+    bothWays: (ask, feature) => `这期间「${ask}」和「${feature}」都打上了`,
     edited: (label) => `这期间问题被改过；要回答新内容，把「${label}」标签重新打一次`,
     unreadable: (why) => `重新读 issue 失败（${why}）`,
   },
@@ -792,6 +797,7 @@ export const ASK_TEXT = {
   // 功能请求（labels.feature）：整理成一个单独的规格 issue（cli/core/features.mjs）。
   feature: {
     pending: (by) => `正在读代码，把这个请求整理成规格（@${by} 要的）。不改任何东西，也不开工。`,
+    queued: (by) => `排上了：要把这个请求整理成规格（@${by} 要的）。不改任何东西，也不开工。`,
     clarify: (by, question, label) => `@${by}，要把这个请求整理成规格，得先定下这件事：\n\n${question}\n\n在这里回答，然后把「${label}」标签摘掉重新打上。`,
     drafted: (by, spec, work) => `@${by}，规格已经写在 #${spec} 里了。现在还不开工：先读一遍，不对的地方直接改；要开工，由负责人给 #${spec} 打上「${work}」标签。`,
     failed: (by, why, label) => `@${by}，这个请求没能整理成规格：${why}。要再试一次，把「${label}」标签摘掉重新打上。`,

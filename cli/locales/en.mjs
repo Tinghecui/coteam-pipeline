@@ -438,12 +438,14 @@ export const REVIEW_TEXT = {
   // models.strict: what was expected of whom, and what the reviewer's CLI said (a report is no proof).
   models: {
     line: (writer, reviewer, expected, reported) =>
-      `**Models** (\`models.strict\`): written by \`${writer}\` (configured); reviewed by ${reviewer}, expected to run \`${expected}\` (configured); ${reported.length ? `its CLI reported ${reported.map((m) => `\`${m}\``).join(", ")} (not verified)` : "its CLI reported no model: judged by the configured ones"}.`,
+      `**Models** (\`models.strict\`): written by ${writer ? `\`${writer}\` (configured)` : "a model not on record"}; reviewed by ${reviewer}, expected to run \`${expected}\` (configured); ${reported.length ? `its CLI reported ${reported.map((m) => `\`${m}\``).join(", ")} (not verified)` : "its CLI reported no model: judged by the configured ones"}.`,
     held: (why) => `**Not taken as an independent approval**: ${why}. The level is 2 at least and an owner releases this commit: it is never merged on a recommendation or by default.`,
     why: {
       same: (model) => `the reviewer is expected to run the writer's model (${model})`,
       writer: (model) => `its CLI reported running ${model}, the writer's model`,
       other: (models, expected) => `its CLI reported running ${models}, not the expected ${expected}`,
+      unknown: () => "the model that wrote this commit is not on record (the ledger has no line of the run that pushed it)",
+      truncated: () => "its CLI reported more models than can be checked, and the writer's may be among the rest",
     },
     ask: (why) => `This review does not count as independent: ${why}. Release this commit as it is?`,
   },
@@ -772,6 +774,7 @@ export const ANSWERS_TEXT = {
 // A question about the code (labels.ask), answered with read-only tools.
 export const ASK_TEXT = {
   pending: (by) => `Reading the code to answer this question (asked for by @${by}). Nothing is changed.`,
+  queued: (by) => `Queued: the code is to be read to answer this question (asked for by @${by}). Nothing is changed.`,
   head: (author, by) => (author && author.toLowerCase() !== String(by).toLowerCase() ? `@${author}, this is what the code says (asked for by @${by}).` : `@${by}, this is what the code says.`),
   facts: (base, sha) => `**In the code** (\`${base}\` at \`${sha}\`):`,
   inferences: "**What follows from it** (a conclusion, not written in the code as such):",
@@ -814,6 +817,8 @@ export const ASK_TEXT = {
     closed: "the issue was closed meanwhile",
     label: (label) => `the "${label}" label was taken off meanwhile`,
     again: "the label was put on again meanwhile; that question is answered instead",
+    work: "a work label was put on meanwhile",
+    bothWays: (ask, feature) => `"${ask}" and "${feature}" were both put on meanwhile`,
     edited: (label) => `the question was edited meanwhile; put the "${label}" label on again to have the new text answered`,
     unreadable: (why) => `the issue could not be read again (${why})`,
   },
@@ -844,6 +849,7 @@ export const ASK_TEXT = {
   // A feature request (labels.feature): drafted into a spec issue of its own (cli/core/features.mjs).
   feature: {
     pending: (by) => `Reading the code and drafting a spec from this request (asked for by @${by}). Nothing is changed and no work starts.`,
+    queued: (by) => `Queued: a spec is to be drafted from this request (asked for by @${by}). Nothing is changed and no work starts.`,
     clarify: (by, question, label) => `@${by}, before a spec can be drafted from this request, this has to be settled:\n\n${question}\n\nAnswer here, then take the "${label}" label off and put it on again.`,
     drafted: (by, spec, work) => `@${by}, the spec is drafted in #${spec}. Nothing starts yet: read it, change what is not right, and an owner puts the "${work}" label on #${spec} to have it worked on.`,
     failed: (by, why, label) => `@${by}, no spec could be drafted from this request: ${why}. To try again, take the "${label}" label off and put it on again.`,

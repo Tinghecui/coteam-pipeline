@@ -15,11 +15,12 @@ import { lockBody, specGate } from "../cli/core/approval.mjs"
 import { issueDigest } from "../cli/core/authorize.mjs"
 import { DEFAULTS } from "../cli/core/config.mjs"
 import { specMark } from "../cli/core/features.mjs"
-import { findMarks, mark } from "../cli/core/marks.mjs"
+import { orderId } from "../cli/core/handoff.mjs"
+import { findMarks, mark, parseMark } from "../cli/core/marks.mjs"
 import { planTick } from "../cli/core/plan.mjs"
 import { makeGit } from "../cli/io/git.mjs"
 import { prepare, run as fix } from "../cli/roles/fix.mjs"
-import { prepare as reviewPrepare } from "../cli/roles/review.mjs"
+import { agent as reviewAgent, prepare as reviewPrepare, publish as reviewPublish } from "../cli/roles/review.mjs"
 import { gather } from "../cli/roles/tick.mjs"
 
 const HOME = resolve(fileURLToPath(new URL("..", import.meta.url)))
@@ -484,4 +485,86 @@ test("the review of a row of a spec that is frozen, or cannot be read, does not 
   const off = reviewIo({ comments: [lock], issue: edited, cfg: OFF })
   reviewPrepare({ pr: 50 }, off.io)
   assert.ok(off.writes.some(([m, p]) => m === "POST" && p === `statuses/${SHA1}`))
+})
+
+// The reviewer of row 1 as far as publish: the merge ref fetched, the agent approving.
+function reviewRun({ cfg = config() } = {}) {
+  const s = { spec: { number: 5, title: "Keep drafts local", body: BODY, state: "open", labels: [{ name: "pipeline" }], user: { login: BOT } }, events: [rawEv(OWNER)] }
+  s.comments = [{ id: 90, body: lockBody({ digest: issueDigest(s.spec), event: 4242, by: OWNER, issue: 5, row: 1 }), created_at: at("10:05"), updated_at: at("10:05"), user: { login: BOT } }]
+  const r = reviewIo({ cfg, issue: () => structuredClone(s.spec), comments: s.comments, events: s.events })
+  const answer = (args) => {
+    const a = args.join(" ")
+    if (a.startsWith("rev-parse -q --verify refs/pipeline/merge^2")) return SHA1
+    if (a === "rev-parse refs/pipeline/merge^1") return `${"b".repeat(40)}\n`
+    if (a === "rev-parse refs/pipeline/merge") return `${"d".repeat(40)}\n`
+    if (a.includes("--name-status")) return "M\0src/server/account.js\0"
+    if (a.includes("--stat")) return " src/server/account.js | 4 ++--\n"
+    if (a.startsWith("diff ")) return "diff --git a b\n"
+    return ""
+  }
+  r.io.makeGit = ({ cwd }) => ({ cwd, url: `https://github.test/${REPO}.git`, git: answer, remote: answer, try: (a) => ({ rc: 0, stdout: answer(a), stderr: "" }), tryRemote: (a) => ({ rc: 0, stdout: answer(a), stderr: "" }) })
+  r.io.nonce = () => "n0nce"
+  r.io.home = HOME
+  r.io.agent = async () => ({ ok: true, rc: 0, output: { verdict: "approve", level: 0, problems: [], followups: [], summary: "Row 1 as the spec says." }, usage: { turns: 9, usd: 0.31, models: ["m-review"] } })
+  return { ...r, s }
+}
+
+test("the spec edited, or its approval taken back, while the reviewer runs: publish posts no verdict, no success and no level label; the run is in the ledger", async () => {
+  const one = async (name, change) => {
+    const r = reviewRun()
+    const first = reviewPrepare({ pr: 50 }, r.io)
+    assert.equal(first.go, true, name)
+    const order = JSON.parse(JSON.stringify(first.order))
+    const result = JSON.stringify(await reviewAgent(order, r.io))
+    change(r.s)
+    const before = r.writes.length
+    const res = reviewPublish(order, result, r.io)
+    const after = r.writes.slice(before)
+    assert.deepEqual([res.outcome, res.sha], ["skipped", SHA1], name)
+    assert.match(res.reason, /#5/, name)
+    // no verdict and no approval: nothing but a status that is not success, and the ledger line
+    assert.deepEqual(after.filter(([m]) => m !== "LEDGER").map(([m, p, b]) => [m, p, b?.state]), [["POST", `statuses/${SHA1}`, "pending"]], name)
+    assert.equal(after.find(([m]) => m === "POST")[2].description, res.reason.slice(0, 140), name)
+    assert.deepEqual(after.filter(([m]) => m === "LEDGER").map(([, e]) => [e.role, e.pr, e.outcome, e.usd]), [["reviewer", 50, "stale", 0.31]], name)
+  }
+  await one("body edited", (s) => (s.spec.body = `${BODY}\nAlso for teams.`))
+  await one("label taken off", (s) => {
+    s.spec.labels = []
+    s.events.push(rawEv(OWNER, at("11:30"), { id: 4300, event: "unlabeled" }))
+  })
+  await one("label put on again", (s) => s.events.push(rawEv(OWNER, at("11:30"), { id: 4301 })))
+
+  // as approved, the same run posts its verdict: success, the approval, the level label
+  const r = reviewRun()
+  const order = JSON.parse(JSON.stringify(reviewPrepare({ pr: 50 }, r.io).order))
+  const res = reviewPublish(order, JSON.stringify(await reviewAgent(order, r.io)), r.io)
+  assert.deepEqual([res.outcome, res.verdict, res.state], ["reviewed", "approve", "success"])
+  const comment = r.writes.find(([m, p]) => m === "POST" && p === "issues/50/comments")
+  assert.equal(parseMark("review", comment[2].body).verdict, "approve")
+})
+
+test("the spec frozen while the reviewer ran, whatever the reviewer left: no result, a failed checkout, a hook that failed, a timeout, an outage, a rejection: no review comment, no failure counted, no label; the status says why", () => {
+  const verdict = (o) => ({ verdict: "reject", level: 0, problems: [{ kind: "logic", where: "src/server/account.js", what: "off by one" }], followups: [], summary: "No.", ...o })
+  const usage = { turns: 9, usd: 0.31, models: ["m-review"] }
+  const results = {
+    "no result": [() => null, []],
+    "checkout failed": [(id) => ({ v: 1, order: id, error: "checkout", reason: "fetch failed" }), []],
+    "hook failed": [(id) => ({ v: 1, order: id, error: "hook", reason: "the review_extra hook failed", usage }), ["stale"]],
+    "timed out": [(id) => ({ v: 1, order: id, rc: 124, output: null, usage }), ["stale"]],
+    "not usable": [(id) => ({ v: 1, order: id, rc: 1, output: null, usage: { turns: 0, usd: 0, models: [], unavailable: "quota" } }), ["unavailable"]],
+    rejected: [(id) => ({ v: 1, order: id, rc: 0, output: verdict(), usage }), ["stale"]],
+  }
+  for (const [name, [result, ledger]] of Object.entries(results)) {
+    const r = reviewRun()
+    const order = JSON.parse(JSON.stringify(reviewPrepare({ pr: 50 }, r.io).order))
+    r.s.spec.body = `${BODY}\nAlso for teams.`
+    const before = r.writes.length
+    const made = result(orderId(order))
+    const res = reviewPublish(order, made === null ? null : JSON.stringify(made), r.io)
+    const after = r.writes.slice(before)
+    assert.deepEqual([res.outcome, res.sha], ["skipped", SHA1], name)
+    assert.match(res.reason, /changed after the work started/, name)
+    assert.deepEqual(after.filter(([m]) => m !== "LEDGER").map(([m, p, b]) => [m, p, b?.state]), [["POST", `statuses/${SHA1}`, "pending"]], name)
+    assert.deepEqual(after.filter(([m]) => m === "LEDGER").map(([, e]) => e.outcome), ledger, name)
+  }
 })

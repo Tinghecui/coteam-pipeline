@@ -68,6 +68,26 @@ function fetchMerge(io, git, pr) {
   return false
 }
 
+// The model the executor was expected to run when it pushed head `sha` of pull request `pr`: the
+// `expected` of the ledger line of that run (a pull request opened or reworked). A head
+// hooks.resolve_conflict made holds no code of its own: its writer is the one of the head it was
+// made `from`. "" when no line says: then who wrote this head is not known.
+function writtenBy(entries, pr, sha) {
+  const pushed = (entries || []).filter((e) => e?.role === "executor" && Number(e.pr) === pr && (e.outcome === "pr" || e.outcome === "rework") && typeof e.head === "string" && e.head)
+  const seen = new Set()
+  for (let head = sha; head && !seen.has(head); ) {
+    seen.add(head)
+    const line = pushed.findLast((e) => e.head === head)
+    if (!line) return ""
+    if (line.by !== "hook") return String(line.expected || "")
+    head = String(line.from || "")
+  }
+  return ""
+}
+
+// The models a reviewer's CLI reported that the review comment names (all of them are checked).
+const SHOWN_MODELS = 8
+
 // Text from the agent's job that ends up in a comment or a status: one line, and not able to
 // write a mark (marks are HTML comments, believed by who posted them).
 const plain = (s) => String(s || "").replace(/\s+/g, " ").replace(/<!--/g, "&lt;!--").trim().slice(0, 300)
@@ -156,8 +176,10 @@ function writer(io, o) {
     // models.strict (prepare put the expected models in the order): a review that is not
     // independent of the writer's model is no approval. A rejection stands; anything else waits
     // for an owner at SAME_AUTHOR_LEVEL at least, with no option that could apply by itself.
-    const check = ran && o.models ? modelCheck({ ...o.models, reported: usage?.models || [], aliases: config.models?.aliases }) : null
-    const models = check && { ...o.models, reviewer: linkOf().name, reported: usage?.models || [], held: check.held, why: check.held ? TEXT.models.why[check.why](check.model, o.models.expected) : "" }
+    // A head whose writer is not on record (writer "") is no more independent than one of the writer's model.
+    const check = ran && o.models ? (o.models.writer ? modelCheck({ ...o.models, reported: usage?.models || [], aliases: config.models?.aliases, truncated: usage?.models_truncated === true }) : { held: "unknown", why: "unknown", model: "" }) : null
+    // Every model reported is checked; the comment shows the first SHOWN_MODELS.
+    const models = check && { ...o.models, reviewer: linkOf().name, reported: (usage?.models || []).slice(0, SHOWN_MODELS), held: check.held, why: check.held ? TEXT.models.why[check.why](check.model, o.models.expected) : "" }
     if (check?.held) {
       if (d.verdict === "approve") judged = { ...judged, verdict: "needs_human", ask: TEXT.models.ask(models.why) }
       d = { ...reviewDecision({ config, out: judged, pathLevel: d.level < SAME_AUTHOR_LEVEL ? SAME_AUTHOR_LEVEL : byPath }), pathLevel: d.pathLevel }
@@ -341,11 +363,12 @@ export function prepare(opts, io) {
   }
   // Which reviewer: the first of the chain that is not cooling down after it could not be used.
   // models.strict, on the pipeline's own pull requests only (a person's has no executor model):
-  // one expected to run the writer's model reviews only when no other can now. The writer is
-  // the executor the base branch's config names, which writes every head of these pull requests.
+  // one expected to run the writer's model reviews only when no other can now. The writer's model
+  // is the one the executor was expected to run when it pushed this very head (its ledger line);
+  // "" when that is not on record, and then what the review finds is put to an owner.
   const chain = reviewerChain(config)
-  const writerModel = kind === "managed" && config.models?.strict === true ? String(config.models.executor || "") : null
-  const sameAsWriter = (l) => modelId(l.model, config.models.aliases) === modelId(writerModel, config.models.aliases)
+  const writerModel = kind === "managed" && config.models?.strict === true ? writtenBy(entries, number, sha) : null
+  const sameAsWriter = (l) => Boolean(writerModel) && modelId(l.model, config.models.aliases) === modelId(writerModel, config.models.aliases)
   const pick = writerModel === null ? pickReviewer(chain, entries, io.now()) : pickIndependent(chain, entries, io.now(), sameAsWriter)
   order.link = pick.link
   order.cli = pick.link.cli || ""
@@ -355,6 +378,7 @@ export function prepare(opts, io) {
   if (writerModel !== null) {
     order.models = { writer: writerModel, expected: pick.link.model }
     if (sameAsWriter(pick.link)) io.log(`review #${number}: ${pick.link.name} is expected to run the writer's model (${writerModel}); what it finds is put to an owner`)
+    if (!writerModel) io.log(`review #${number}: who wrote ${short(sha)} is not on record; what the review finds is put to an owner`)
   }
   const b = budget(entries, { issue: -1, limits: config.limits, now: io.now() })
   if (!b.ok && shadowOn) return skip(TEXT.failure.budget(b.reason), { sha })
@@ -556,6 +580,19 @@ export function publish(order, result, io) {
   const handsOver = order.last === false
   const cleaned = cleanResult(result)
   const r = cleaned && cleaned.order === orderId(order) ? cleaned : null
+  // A row of a drafted spec: the version its work started on has to hold still, whatever the
+  // reviewer left. Changed, no longer approved or not readable while the reviewer ran: no review
+  // comment, no failure counted, no level label and nothing approved; the status says why, and
+  // the ledger has the run when it cost something (or the outage, for the cooldown).
+  const bound = order.shadow || order.people ? null : specHold(io, { issue: order.issue, row: order.row })
+  if (bound?.hold) {
+    io.log(`review #${order.pr}: not posted, ${bound.hold}`)
+    x.setStatus("pending", bound.hold)
+    const spent = r?.usage
+    if (spent?.unavailable) x.ledger("unavailable", spent)
+    else if (spent && (spent.turns > 0 || spent.usd > 0)) x.ledger("stale", spent)
+    return { ok: !x.errors.length, pr: order.pr, sha: order.sha, outcome: "skipped", reason: bound.hold, errors: x.errors }
+  }
   if (!r && !handsOver) return x.fail(TEXT.failure.noResult, { level })
   if (r?.error === "checkout") return x.fail(TEXT.failure.checkout(plain(r.reason)))
   // The reviewer answered and the repository's hook failed: not the reviewer's doing, so no

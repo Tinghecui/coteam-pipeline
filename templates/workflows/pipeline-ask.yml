@@ -1,7 +1,7 @@
 # Copy to .github/workflows/pipeline-ask.yml in your repository (on the default branch),
 # only if you set labels.ask in .coteam/pipeline.yml.
 #
-# The ask role: an owner (or a login of ask.allow) puts that label on an issue, and the
+# The ask role: an owner (or a login of authorize.ask.people) puts that label on an issue, and the
 # question in it is answered from the code of the base branch, with read-only tools, in a
 # comment on the issue. Started by the dispatcher, once per label event.
 #

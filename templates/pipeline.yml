@@ -197,11 +197,6 @@ answers:
   # from pull requests, and a reading it steered must leave the owner time to see it.
   apply_after_minutes: 15
 
-# Questions about the code (labels.ask, off while that label is not set).
-ask:
-  # Who may put that label on besides the owners. Empty: the owners only.
-  allow: []
-
 # Releases (only in mode "on" for tagging; tracking works in every mode).
 release:
   # true: after a round that merged pipeline pull requests, the pipeline tags the newest merge
@@ -246,10 +241,11 @@ labels:
   # More labels that hand an issue over just as the one above does, for a repository that
   # already marks ready issues its own way. Taking every one of them off an issue pauses it.
   # work_also: [ready-to-build]
-  # Put on an issue by an owner (or a login of ask.allow): the question in it is answered
-  # from the code of the base branch, read-only, in a comment. Nothing is changed and no
-  # work starts. Needs the pipeline-ask.yml workflow; each answer is an agent run and counts
-  # towards the limits. To ask a follow-up, take the label off and put it on again.
+  # Put on an issue by an owner: the question in it is answered from the code of the base
+  # branch, read-only, in a comment. Nothing is changed and no work starts. Needs owners and
+  # the pipeline-ask.yml workflow; each answer is an agent run and counts towards the limits.
+  # More people who may put it on: authorize: { ask: { people: [login] } }. To ask a
+  # follow-up, take the label off and put it on again.
   # ask: question
   # On the issues the pipeline opens when it needs a decision from an owner.
   decide: "pipeline:decide"

@@ -74,10 +74,9 @@ export const DEFAULTS = deepFreeze({
   // owner or one of work.people and never by a bot. The executor is then shown only the comments
   // written before that event, and its result is pushed only while that event and the issue's
   // title and body are still what the run started from (cli/core/authorize.mjs).
-  authorize: { work: { strict: false, people: [] } },
-  // Questions about the code (labels.ask): besides the owners, the logins that may put that
-  // label on. Empty = the owners only.
-  ask: { allow: [] },
+  // ask.people: a question (labels.ask) is always held to the same rule; besides the owners,
+  // these logins may put that label on. Empty = the owners only.
+  authorize: { work: { strict: false, people: [] }, ask: { people: [] } },
   limits: {
     max_parallel: 2,
     max_rework: 4,
@@ -93,7 +92,7 @@ export const DEFAULTS = deepFreeze({
     work: "pipeline",
     // More labels that hand an issue to the pipeline exactly as labels.work does.
     work_also: [],
-    // Put on an issue by an owner (or a login of ask.allow): the question in it is answered
+    // Put on an issue by an owner (or a login of authorize.ask.people): the question in it is answered
     // from the code, read-only (cli/roles/ask.mjs). "" = off.
     ask: "",
     decide: "pipeline:decide",
@@ -192,8 +191,7 @@ const SCHEMA = {
   },
   issues: { on_merge: oneOf("close", "verify"), followups: yesNo },
   answers: { agent: yesNo, apply_after_minutes: int(5, 10080) },
-  authorize: { work: { strict: yesNo, people: list } },
-  ask: { allow: list },
+  authorize: { work: { strict: yesNo, people: list }, ask: { people: list } },
   release: {
     tag: yesNo,
     prefix: (v) => (typeof v === "string" && /^[A-Za-z0-9._/-]*$/.test(v) && !v.includes("..") ? "" : "must be a tag prefix such as v (letters, digits, . _ / -)"),
@@ -305,6 +303,13 @@ function crossChecks(c, problems) {
     problems.push(`authorize.work.strict: only a label put on by an owner (or by authorize.work.people) counts, and owners is empty; name the owners`)
   if (work?.strict === false && Array.isArray(work.people) && work.people.length)
     problems.push(`authorize.work.people: anyone's work label counts while authorize.work.strict is false; set it to true, or leave the list empty`)
+  // authorize.ask: the same two mistakes for questions, which are off while labels.ask is "".
+  const ask = isMap(c.authorize) && isMap(c.authorize.ask) ? c.authorize.ask : null
+  const asking = isMap(labels) && filled(labels.ask)
+  if (asking && Array.isArray(c.owners) && !c.owners.length)
+    problems.push(`labels.ask: only a label put on by an owner (or by authorize.ask.people) counts, and owners is empty; name the owners`)
+  if (!asking && Array.isArray(ask?.people) && ask.people.length)
+    problems.push(`authorize.ask.people: nobody's question is answered while labels.ask is not set; set it, or leave the list empty`)
 }
 
 // The preset the user's file asks for (null if none), so the caller knows which preset file to read.

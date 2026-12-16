@@ -25,10 +25,11 @@ export function labeledEvents(events, labels) {
 }
 
 // labels: the labels of the way in that the issue carries; events: labeledEvents(), null = not
-// readable; people: the logins whose label counts; bots: the pipeline's own logins.
+// readable; people: the logins whose label counts; bots: the pipeline's own logins; text: how
+// the reasons are worded (T.auth, said of the work label; the ask way in has its own).
 // -> { ok: true, event: { id, label, by, at } } | { ok: false, why, reason }
-export function authorization({ labels, events, people, bots = null }) {
-  const A = T.auth
+export function authorization({ labels, events, people, bots = null, text = T.auth }) {
+  const A = text
   if (!Array.isArray(events)) return { ok: false, why: "unreadable", reason: A.unreadable }
   const may = new Set((people || []).map(lower))
   const own = new Set((bots || []).map(lower))

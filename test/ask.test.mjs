@@ -6,7 +6,8 @@ import assert from "node:assert/strict"
 import { readFileSync } from "node:fs"
 import { test } from "node:test"
 import { fileURLToPath } from "node:url"
-import { askEvent, askText, checkRef, mayAsk, planAsks, validateAsk, ASK_WORKFLOW } from "../cli/core/asks.mjs"
+import { askedBy, askText, checkRef, planAsks, validateAsk, ASK_WORKFLOW } from "../cli/core/asks.mjs"
+import { labeledEvents } from "../cli/core/authorize.mjs"
 import { DEFAULTS, loadConfig } from "../cli/core/config.mjs"
 import { orderId } from "../cli/core/handoff.mjs"
 import { budget, countedRuns } from "../cli/core/ledger.mjs"
@@ -37,9 +38,11 @@ const config = (over = {}) =>
     board: false,
     ...over,
     labels: { ...DEFAULTS.labels, ask: "question", ...over.labels },
-    ask: { allow: [], ...over.ask },
+    authorize: { ...DEFAULTS.authorize, ...over.authorize },
     limits: { ...DEFAULTS.limits, ...over.limits },
   })
+// authorize.ask.people
+const people = (...logins) => ({ authorize: { ask: { people: logins } } })
 
 const goodOutput = (over = {}) => ({
   answer: "Nothing under .github/ or .coteam/ can be changed by the agent, whatever the config says.",
@@ -52,23 +55,33 @@ const goodOutput = (over = {}) => ({
 
 // ---------- the pure parts ----------
 
-test("askEvent: the newest labeled event of the ask label, with its id, who and when; one that does not say is none", () => {
-  const ev = (id, event, name, login, at) => ({ id, event, label: { name }, actor: login ? { login } : null, created_at: at })
-  const events = [ev(1, "labeled", "question", "ann", "2026-12-16T09:00:00Z"), ev(2, "labeled", "bug", "bob", "2026-12-16T09:01:00Z"), ev(3, "unlabeled", "question", "ann", "2026-12-16T09:02:00Z"), ev(4, "labeled", "Question", "bob", "2026-12-16T09:03:00Z")]
-  assert.deepEqual(askEvent(events, "question"), { id: 4, by: "bob", at: "2026-12-16T09:03:00Z" })
-  assert.equal(askEvent(events.slice(1, 3), "question"), null)
-  assert.equal(askEvent([ev(5, "labeled", "question", "", "2026-12-16T09:00:00Z")], "question"), null)
-  assert.equal(askEvent([ev(undefined, "labeled", "question", "ann", "2026-12-16T09:00:00Z")], "question"), null)
-  assert.equal(askEvent([ev(6, "labeled", "question", "ann", "")], "question"), null)
+// A REST issue event, and who asked as askedBy reads the events (core/authorize.mjs underneath).
+const ev = (id, event, name, login, at, type = "User") => ({ id, event, label: { name }, actor: login ? { login, type } : null, created_at: at })
+const asked = (events, over = {}) => askedBy(config(over), { labels: ["question"], labeled: events === null ? null : labeledEvents(events, ["question"]) }, [BOT, "helper"])
+
+test("askedBy: the newest labeled event of the ask label counts, with its id, who and when; a record that does not say counts for nothing", () => {
+  const events = [ev(1, "labeled", "question", "ann", "2026-12-16T09:00:00Z"), ev(2, "labeled", "bug", "bob", "2026-12-16T09:01:00Z"), ev(3, "unlabeled", "question", "ann", "2026-12-16T09:02:00Z"), ev(4, "labeled", "question", "ann", "2026-12-16T09:03:00Z")]
+  assert.deepEqual(asked(events), { ok: true, event: { id: 4, label: "question", by: "ann", at: "2026-12-16T09:03:00Z" } })
+  // the newest one is what counts: put on again by someone else, the owner's earlier event does not
+  assert.match(asked([...events, ev(5, "labeled", "question", "bob", "2026-12-16T09:04:00Z")]).reason, /@bob, who may not ask/)
+  assert.match(asked(events.slice(1, 3)).reason, /no record of who put the "question" label on/)
+  assert.match(asked([ev(5, "labeled", "question", "", "2026-12-16T09:00:00Z")]).reason, /incomplete/)
+  assert.match(asked([ev(undefined, "labeled", "question", "ann", "2026-12-16T09:00:00Z")]).reason, /incomplete/)
+  assert.match(asked([ev(6, "labeled", "question", "ann", "")]).reason, /incomplete/)
+  assert.match(asked(null).reason, /who put the question label on could not be read/)
 })
 
-test("mayAsk: an owner, or a login ask.allow names; with ask.allow empty only an owner; never a bot", () => {
-  assert.equal(mayAsk("Ann", { owners: ["ann"], allow: [] }), true)
-  assert.equal(mayAsk("bob", { owners: ["ann"], allow: [] }), false)
-  assert.equal(mayAsk("bob", { owners: ["ann"], allow: ["Bob"] }), true)
-  assert.equal(mayAsk("", { owners: ["ann"], allow: [""] }), false)
-  assert.equal(mayAsk(BOT, { owners: [BOT], allow: [] }), false)
-  assert.equal(mayAsk("helper", { owners: ["helper"], allow: [], bots: ["helper"] }), false)
+test("askedBy: an owner, or a login of authorize.ask.people; with that list empty only an owner; never a bot", () => {
+  const by = (login, over = {}, type = "User") => asked([ev(7, "labeled", "question", login, "2026-12-16T09:00:00Z", type)], over)
+  assert.equal(by("Ann").ok, true)
+  assert.match(by("bob").reason, /the "question" label was put on by @bob, who may not ask/)
+  assert.equal(by("bob", people("Bob")).ok, true)
+  assert.match(by("").reason, /incomplete/)
+  assert.match(by(BOT, { owners: [BOT] }).reason, /a bot/)
+  assert.match(by("helper", { owners: ["helper"] }).reason, /a bot/)
+  assert.match(by("ci-helper", { owners: ["ci-helper"] }, "Bot").reason, /a bot/)
+  // a work label's people are not the ask label's
+  assert.equal(by("bob", { authorize: { work: { strict: true, people: ["bob"] } } }).ok, false)
 })
 
 test("references: a real one checks out; a missing file, lines out of range, a wrong snippet or a path out of the repository does not", () => {
@@ -107,7 +120,8 @@ test("askText: what the agent wrote can carry no mark, no closing keyword and no
 test("planAsks: off without labels.ask; an issue that is also work, a label by someone not allowed, an answered event, or the daily limit: nothing dispatched", () => {
   const at = "2026-12-16T09:00:00Z"
   const now = new Date("2026-12-16T09:05:00Z")
-  const q = (n, over = {}) => ({ number: n, title: `Q ${n}`, labels: ["question"], repo: REPO, labeled: { id: 100 + n, by: OWNER, at }, comments: [], ...over })
+  const labeled = (id, by) => [{ id, label: "question", by, bot: false, at }]
+  const q = (n, over = {}) => ({ number: n, title: `Q ${n}`, labels: ["question"], repo: REPO, labeled: labeled(100 + n, OWNER), comments: [], ...over })
   const state = (asks, over = {}) => ({ asks, ledger: [], maintainers: [], markAuthors: [BOT], ...over })
   const p = planAsks(state([q(1)]), config(), now)
   assert.deepEqual(p.dispatch.map((d) => [d.issue, d.event, d.by]), [[1, 101, OWNER]])
@@ -119,10 +133,10 @@ test("planAsks: off without labels.ask; an issue that is also work, a label by s
   const both = planAsks(state([q(1, { labels: ["question", "pipeline"] })]), config(), now)
   assert.deepEqual(both.dispatch, [])
   assert.match(both.notes.join("\n"), /#1 carries both "question" and a work label/)
-  const stranger = planAsks(state([q(1, { labeled: { id: 101, by: "mallory", at } })]), config(), now)
+  const stranger = planAsks(state([q(1, { labeled: labeled(101, "mallory") })]), config(), now)
   assert.deepEqual(stranger.dispatch, [])
-  assert.match(stranger.notes.join("\n"), /@mallory .*may not ask/)
-  assert.equal(planAsks(state([q(1, { labeled: { id: 101, by: "mallory", at } })]), config({ ask: { allow: ["mallory"] } }), now).dispatch.length, 1)
+  assert.match(stranger.notes.join("\n"), /#1 .*@mallory, who may not ask/)
+  assert.equal(planAsks(state([q(1, { labeled: labeled(101, "mallory") })]), config(people("mallory")), now).dispatch.length, 1)
   assert.match(planAsks(state([q(1, { labeled: null })]), config(), now).notes.join("\n"), /could not be read/)
   const claimed = { id: 9, body: mark("ask", { repo: REPO, issue: 1, event: 101 }), created_at: at, user: { login: BOT } }
   assert.deepEqual(planAsks(state([q(1, { comments: [claimed] })]), config(), now).dispatch, [])
@@ -135,14 +149,18 @@ test("planAsks: off without labels.ask; an issue that is also work, a label by s
   assert.equal(planAsks(state([1, 2, 3, 4, 5].map((n) => q(n))), config(), now).dispatch.length, 3)
 })
 
-test("config: labels.ask and ask.allow load and are off by default; a label used twice or an allow that is not a list is refused", () => {
+test("config: labels.ask and authorize.ask.people load and are off by default; a label used twice, people that is not a list, no owners, or people without the label are refused", () => {
   const base = loadConfig("version: 1\n")
   assert.equal(base.labels.ask, "")
-  assert.deepEqual(base.ask, { allow: [] })
-  const on = loadConfig('version: 1\nlabels:\n  ask: question\nask:\n  allow: [bob]\n')
-  assert.deepEqual([on.labels.ask, on.ask.allow], ["question", ["bob"]])
-  assert.throws(() => loadConfig('version: 1\nlabels:\n  ask: "pipeline"\n'), /labels\.ask: "pipeline" is already used by labels\.work/)
-  assert.throws(() => loadConfig("version: 1\nask:\n  allow: bob\n"), /ask\.allow/)
+  assert.deepEqual(base.authorize.ask, { people: [] })
+  const on = loadConfig("version: 1\nowners: [ann]\nlabels:\n  ask: question\nauthorize:\n  ask:\n    people: [bob]\n")
+  assert.deepEqual([on.labels.ask, on.authorize.ask.people, on.authorize.work], ["question", ["bob"], { strict: false, people: [] }])
+  assert.throws(() => loadConfig('version: 1\nowners: [ann]\nlabels:\n  ask: "pipeline"\n'), /labels\.ask: "pipeline" is already used by labels\.work/)
+  assert.throws(() => loadConfig("version: 1\nowners: [ann]\nlabels:\n  ask: question\nauthorize:\n  ask:\n    people: bob\n"), /authorize\.ask\.people/)
+  assert.throws(() => loadConfig("version: 1\nlabels:\n  ask: question\n"), /labels\.ask: .*owners is empty/)
+  assert.throws(() => loadConfig("version: 1\nowners: [ann]\nauthorize:\n  ask:\n    people: [bob]\n"), /authorize\.ask\.people: .*labels\.ask/)
+  // the key this used to have is gone
+  assert.throws(() => loadConfig("version: 1\nask:\n  allow: [bob]\n"), /unknown key "ask"/)
 })
 
 test("ledger: an ask run counts towards the day's runs and never against an issue's executor runs", () => {
@@ -293,17 +311,20 @@ test("ask: a result for another order, a second publish, an exhausted budget or 
   }
 })
 
-test("ask: a question edited, closed, unlabelled or labelled again while it was answered: the answer is not posted, the run is in the ledger", async () => {
+test("ask: a question edited, closed, unlabelled, labelled again or no longer authorized while it was answered: the answer is not posted, the run is in the ledger", async () => {
   const changes = [
     [(s) => (s.issue.body = "Something else now."), /edited meanwhile/],
     [(s) => (s.issue.state = "closed"), /closed meanwhile/],
     [(s) => (s.issue.labels = []), /taken off meanwhile/],
     [(s) => s.events.push({ id: 78, event: "labeled", label: { name: "question" }, actor: { login: OWNER }, created_at: "2026-12-16T09:01:30Z" }), /put on again meanwhile/],
+    // the owner who asked is not an owner any more (the config the publishing job reads)
+    [(s, io) => (io.config = config({ owners: ["zed"] })), /@ann, who may not ask/],
+    [(s, io) => (io.gh.list = (p) => (/events/.test(p) ? assert.fail("events unreadable") : s.comments)), /could not be read/],
   ]
   for (const [change, why] of changes) {
     const f = fake()
     const order = JSON.parse(JSON.stringify(prepare({ issue: 5, event: 77 }, f.io).order))
-    change(f.state)
+    change(f.state, f.io)
     const res = publish(order, JSON.stringify({ v: 1, order: orderId(order), rc: 0, output: goodOutput(), usage: { turns: 4, usd: 0.07, models: ["m"] } }), f.io)
     assert.equal(res.outcome, "skipped", String(why))
     assert.match(res.reason, why)
@@ -316,7 +337,8 @@ test("ask: a question edited, closed, unlabelled or labelled again while it was 
 test("ask: nothing is read for a label put on by someone not allowed, an older label event, a question answered already, an issue that is also work, or with labels.ask unset", async () => {
   const answered = { id: 701, body: `${mark("ask", { repo: REPO, issue: 5, event: 77, outcome: "answered" })}\nIt is.`, created_at: "2026-12-16T09:01:00Z", updated_at: "2026-12-16T09:01:00Z", user: { login: BOT } }
   const cases = [
-    [{ labeledBy: "mallory" }, 77, /@mallory may not ask/],
+    [{ labeledBy: "mallory" }, 77, /@mallory, who may not ask/],
+    [{ labeledBy: "mallory", cfg: config({ authorize: { work: { strict: true, people: ["mallory"] } } }) }, 77, /@mallory, who may not ask/],
     [{}, 76, /not the newest/],
     [{ comments: [answered] }, 77, /answered already/],
     [{ issue: { labels: [{ name: "question" }, { name: "pipeline" }] } }, 77, /both "question" and a work label/],
@@ -586,15 +608,15 @@ test("in-memory GitHub: an owner's question gets one answer comment; no branch, 
   assert.equal(budget(w.ledger, { issue: -1, limits: w.cfg.limits, now: new Date(Date.parse(w.ledger[0].at)) }).runsToday, 1)
 })
 
-test("in-memory GitHub: a question labelled by someone not allowed is not answered; a login in ask.allow is", async () => {
+test("in-memory GitHub: a question labelled by someone not allowed is not answered; a login of authorize.ask.people is", async () => {
   let w = world()
   let n = w.as("mallory").open("What does the board do?", "Tell me.")
   w.as("mallory").label(n, "question")
   for (let k = 0; k < 2; k++) await w.round()
   assert.deepEqual([w.mine(n), w.runs, w.calls, w.ledger], [[], [], [], []])
-  assert.match(w.notes().join("\n"), new RegExp(`#${n}: @mallory .*may not ask`))
+  assert.match(w.notes().join("\n"), new RegExp(`#${n} .*@mallory, who may not ask`))
 
-  w = world({ cfg: config({ ask: { allow: ["mallory"] } }) })
+  w = world({ cfg: config(people("mallory")) })
   n = w.as("mallory").open("What does the board do?", "Tell me.")
   w.as("mallory").label(n, "question")
   await w.round()

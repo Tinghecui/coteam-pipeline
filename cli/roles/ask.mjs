@@ -3,8 +3,9 @@
 //
 // Three parts, each a job of its own, like the reviewer (cli/core/handoff.mjs):
 //   prepare  check the label event (the newest one, put on by an owner or a login of
-//            ask.allow), take the tick's claim (or claim and read back) -> the base commit
-//            -> prompt. Holds the bot's credential; starts no agent and runs no code.
+//            authorize.ask.people: core/authorize.mjs), take the tick's claim (or claim and
+//            read back) -> the base commit -> prompt. Holds the bot's credential; starts no
+//            agent and runs no code.
 //   agent    fetch that commit into a directory of its own and run the agent there with
 //            read-only tools: no project setup, no tests, no hooks, no credential that can
 //            write to GitHub.
@@ -14,9 +15,10 @@
 // `run` does the three in one process (the tests, a person's machine).
 //
 // It opens no branch and no pull request, dispatches nothing and never counts as an executor run.
-import { askComment, askEvent, askInputs, askKey, askLabel, askMarks, buildAskPrompt, checkAnswer, claimBody, droppedBody, failedBody, hasAskLabel, mayAsk, validateAsk } from "../core/asks.mjs"
+import { askComment, askedBy, askInputs, askKey, askLabel, askMarks, buildAskPrompt, checkAnswer, claimBody, droppedBody, failedBody, hasAskLabel, validateAsk } from "../core/asks.mjs"
+import { issueDigest, labeledEvents } from "../core/authorize.mjs"
 import { hasWorkLabel } from "../core/config.mjs"
-import { cleanResult, digest, orderId } from "../core/handoff.mjs"
+import { cleanResult, orderId } from "../core/handoff.mjs"
 import { budget } from "../core/ledger.mjs"
 import { markAuthors, trustedComments } from "../core/marks.mjs"
 import { firstCli } from "../core/reviewers.mjs"
@@ -33,22 +35,17 @@ const names = (labels) => (labels || []).map((l) => (typeof l === "string" ? l :
 const plain = (s) => String(s || "").replace(/\s+/g, " ").replace(/<!--/g, "&lt;!--").trim().slice(0, 300)
 // A branch name in a URL path: each part encoded, the slashes kept.
 const refPath = (name) => String(name).split("/").map(encodeURIComponent).join("/")
-const questionDigest = (issue) => digest(`${issue?.title || ""}\n${issue?.body || ""}`)
 
-// May this login ask? An owner (config.owners, or when that is empty an admin or maintainer),
-// or a login of ask.allow.
-function allowed(io, login) {
-  const config = io.config
-  const bots = markAuthors(io.botLogin, io.env?.PIPELINE_BOT) || []
-  const allow = config.ask?.allow || []
-  if ((config.owners || []).length) return mayAsk(login, { owners: config.owners, allow, bots })
-  if (mayAsk(login, { allow, bots })) return true
+// Who asked the question on this issue now (core/asks.mjs askedBy). Events that cannot be
+// read count as no one.
+function whoAsked(io, issue, label) {
+  let labeled = null
   try {
-    const p = io.gh.get(`collaborators/${encodeURIComponent(login)}/permission`)
-    return ["admin", "maintain"].includes(String(p?.role_name || p?.permission || "")) && mayAsk(login, { owners: [login], bots })
+    labeled = labeledEvents(io.gh.list(`issues/${issue.number}/events?per_page=100`), [label])
   } catch {
-    return false
+    // not readable: authorization() says so
   }
+  return askedBy(io.config, { labels: issue.labels, labeled }, markAuthors(io.botLogin, io.env?.PIPELINE_BOT))
 }
 
 // Everything that writes. o: the order. The claim comment is where every outcome is said.
@@ -129,10 +126,10 @@ export function prepare(opts, io) {
   if (issue.state !== "open") return skip(TEXT.skip.closed(n))
   if (!hasAskLabel(issue.labels, config)) return skip(TEXT.skip.noLabel(n, label))
   if (hasWorkLabel(names(issue.labels), config)) return skip(TEXT.skip.both(n, label))
-  const ev = askEvent(gh.list(`issues/${n}/events?per_page=100`), label)
-  if (!ev) return skip(TEXT.skip.noEvent(n, label))
+  const asked = whoAsked(io, { number: n, labels: issue.labels }, label)
+  if (!asked.ok) return skip(asked.reason)
+  const ev = { ...asked.event, id: Number(asked.event.id) }
   if (ev.id !== eventId) return skip(TEXT.skip.notLatest(eventId, ev.id))
-  if (!allowed(io, ev.by)) return skip(TEXT.skip.notAllowed(ev.by))
   const authors = markAuthors(io.botLogin, io.env?.PIPELINE_BOT)
   const key = askKey(gh.repo || io.env?.GITHUB_REPOSITORY, n, ev.id)
   const read = () => gh.list(`issues/${n}/comments?per_page=100`)
@@ -150,7 +147,7 @@ export function prepare(opts, io) {
     by: ev.by,
     at: ev.at,
     author: String(issue.user?.login || ""),
-    digest: questionDigest(issue),
+    digest: issueDigest(issue),
     base: config.base,
     sha: "",
     claim: 0,
@@ -192,7 +189,7 @@ export function prepare(opts, io) {
   order.prompt = buildAskPrompt({
     template: io.fs.read(`${io.home}/prompts/ask.md`),
     issue: { number: n, title: issue.title, body: issue.body },
-    comments: askInputs(all, { at: ev.at, authors }),
+    comments: askInputs(all, { event: ev, authors }),
     by: ev.by,
     base: config.base,
     sha: order.sha,
@@ -281,15 +278,18 @@ export function publish(order, result, io) {
     return x.end("skipped", TEXT.skip.done)
   }
 
-  // ---- still the question that was asked: open, labelled by the same event, not edited ----
+  // ---- still the question that was asked: open, asked by the same event that still counts, not edited ----
   let stale = ""
   try {
     const issue = gh.get(`issues/${order.issue}`)
-    const ev = askEvent(gh.list(`issues/${order.issue}/events?per_page=100`), x.label)
     if (issue?.state !== "open") stale = TEXT.stale.closed
     else if (!hasAskLabel(issue.labels, io.config)) stale = TEXT.stale.label(x.label)
-    else if (ev?.id !== order.event) stale = TEXT.stale.again
-    else if (questionDigest(issue) !== order.digest) stale = TEXT.stale.edited(x.label)
+    else {
+      const asked = whoAsked(io, { number: order.issue, labels: issue.labels }, x.label)
+      if (!asked.ok) stale = asked.reason
+      else if (Number(asked.event.id) !== order.event) stale = TEXT.stale.again
+      else if (issueDigest(issue) !== order.digest) stale = TEXT.stale.edited(x.label)
+    }
   } catch (e) {
     stale = TEXT.stale.unreadable(firstLine(e))
   }
@@ -342,8 +342,12 @@ export async function gatherAsks(io, problems = []) {
   for (const i of list.filter((x) => !x.pull_request)) {
     const q = { number: i.number, title: i.title || "", labels: names(i.labels), repo: gh.repo || io.env?.GITHUB_REPOSITORY || "", labeled: null, unreadable: false, comments: [] }
     try {
-      q.labeled = askEvent(await gh.list(`issues/${i.number}/events?per_page=100`), label)
-      q.comments = (await gh.list(`issues/${i.number}/comments?per_page=100`)).map((c) => ({ id: c.id, body: c.body || "", created_at: c.created_at, updated_at: c.updated_at || c.created_at, user: { login: c.user?.login || "" } }))
+      q.labeled = labeledEvents(await gh.list(`issues/${i.number}/events?per_page=100`), [label])
+    } catch {
+      // not readable: planAsks says who asked could not be read
+    }
+    try {
+      q.comments =(await gh.list(`issues/${i.number}/comments?per_page=100`)).map((c) => ({ id: c.id, body: c.body || "", created_at: c.created_at, updated_at: c.updated_at || c.created_at, user: { login: c.user?.login || "" } }))
     } catch {
       q.unreadable = true
     }

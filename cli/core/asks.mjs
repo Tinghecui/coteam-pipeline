@@ -4,10 +4,12 @@
 // the tick dispatches (planAsks, called from core/plan.mjs).
 //
 // One question is one label event: the newest `labeled` event of labels.ask on an open issue,
-// put there by an owner or by a login of ask.allow. Its key is { repo, issue, event }. The
+// put there by an owner or by a login of authorize.ask.people, never by a bot (who counts is
+// core/authorize.mjs, the same rule as authorize.work). Its key is { repo, issue, event }. The
 // `ask` mark carries it, first on the claim the tick writes before it dispatches the role, then
 // (with `outcome`) on that same comment once the answer is in. A key that has a mark is never
 // dispatched again; putting the label on again is a new event, so a new question (a follow-up).
+import { authorization, commentsBefore } from "./authorize.mjs"
 import { hasWorkLabel } from "./config.mjs"
 import { agentCooldown, budget } from "./ledger.mjs"
 import { findMarks, hasMark, isAfter, mark, trustedComments } from "./marks.mjs"
@@ -40,23 +42,20 @@ const oneLine = (s) => String(s ?? "").replace(/\s+/g, " ").trim()
 const squash = oneLine
 
 export const askLabel = (config) => String(config?.labels?.ask || "").trim()
-export const hasAskLabel = (labels, config) => Boolean(askLabel(config)) && namesOf(labels).some((l) => lower(l) === lower(askLabel(config)))
+export const hasAskLabel = (labels, config) => Boolean(askLabel(config)) && namesOf(labels).includes(askLabel(config))
 
-// The newest `labeled` event of `label` among an issue's events: { id, by, at }. null when
-// there is none, or when it does not say which event it is, who put the label on or when.
-export function askEvent(events, label) {
-  const mine = (events || []).filter((e) => e?.event === "labeled" && lower(e.label?.name) === lower(label))
-  const last = mine.toSorted((a, b) => ms(a.created_at) - ms(b.created_at) || Number(a.id) - Number(b.id)).pop()
-  if (!last) return null
-  const ev = { id: Number(last.id), by: String(last.actor?.login || ""), at: String(last.created_at || "") }
-  return Number.isInteger(ev.id) && ev.id > 0 && ev.by && Number.isFinite(ms(ev.at)) ? ev : null
-}
-
-// May this login ask? An owner, or a login of ask.allow; never a bot, whatever a list says.
-export function mayAsk(login, { owners = [], allow = [], bots = [] } = {}) {
-  const who = lower(login)
-  if (!who || who.endsWith("[bot]") || (bots || []).map(lower).includes(who)) return false
-  return [...(owners || []), ...(allow || [])].map(lower).includes(who)
+// Who asked the question on an issue: q = { labels: [name], labeled: core/authorize.mjs
+// labeledEvents() of labels.ask, null = not readable }; bots: the pipeline's own logins.
+// -> { ok: true, event: { id, label, by, at } } | { ok: false, why, reason }
+export function askedBy(config, q, bots = null) {
+  const label = askLabel(config)
+  return authorization({
+    labels: hasAskLabel(q?.labels, config) ? [label] : [],
+    events: Array.isArray(q?.labeled) ? q.labeled : null,
+    people: [...(config.owners || []), ...(config.authorize?.ask?.people || [])],
+    bots,
+    text: TEXT.auth,
+  })
 }
 
 export const askKey = (repo, issue, event) => ({ repo: String(repo || ""), issue: Number(issue), event: Number(event) })
@@ -66,14 +65,12 @@ export const askMarks = (comments, key) => findMarks("ask", comments).filter((m)
 
 // ---------- what the agent is shown ----------
 
-// The thread as it stood when the label was put on: what people wrote before then and did not
-// edit since, and the pipeline's earlier answers. A comment whose time is unknown is left out.
-// -> [{ by, body, answer }], oldest first.
-export function askInputs(comments, { at, authors = null }) {
-  const before = (t) => Number.isFinite(ms(t)) && ms(t) <= ms(at)
-  return trustedComments(comments, authors)
+// The thread as it stood when the label was put on (core/authorize.mjs commentsBefore: written
+// and last edited before the event; a comment of the same second or with no time is left out):
+// what people wrote, and the pipeline's earlier answers. -> [{ by, body, answer }], oldest first.
+export function askInputs(comments, { event, authors = null }) {
+  return commentsBefore(trustedComments(comments, authors), event, authors)
     .flatMap((c) => {
-      if (!before(c.created_at) || !before(c.updated_at || c.created_at)) return []
       const body = String(c.body || "").replace(/\r/g, "").trim()
       if (!hasMark(body)) return body ? [{ by: String(c.user?.login || ""), body, answer: false }] : []
       if (findMarks("ask", [c])[0]?.outcome !== "answered") return []
@@ -214,8 +211,8 @@ export function askComment(c, { key, by, author, base, sha, label, url }) {
 // ---------- the tick's part ----------
 
 // Which questions are handed to the ask role this round.
-//   state.asks: [{ number, labels, repo, labeled: askEvent | null, unreadable, comments }]
-//   plus state.ledger, state.maintainers and state.markAuthors as core/plan.mjs reads them.
+//   state.asks: [{ number, labels, repo, labeled: labeledEvents() | null, unreadable, comments }]
+//   plus state.ledger and state.markAuthors as core/plan.mjs reads them.
 // -> { dispatch: [{ issue, event, by, actions }], notes: [line] }
 export function planAsks(state, config, now = new Date()) {
   const out = { dispatch: [], notes: [] }
@@ -225,7 +222,6 @@ export function planAsks(state, config, now = new Date()) {
     if (!out.notes.includes(line)) out.notes.push(line)
   }
   const authors = Array.isArray(state.markAuthors) && state.markAuthors.length ? state.markAuthors : null
-  const owners = (config.owners || []).length ? config.owners : state.maintainers || []
   const ledger = state.ledger || []
   const cli = firstCli(config)
   const spend = budget(ledger, { issue: -1, limits: config.limits, now })
@@ -241,15 +237,12 @@ export function planAsks(state, config, now = new Date()) {
       note(TEXT.note.unreadable(n))
       continue
     }
-    const ev = q.labeled
-    if (!ev) {
-      note(TEXT.note.noEvent(n, label))
+    const asked = askedBy(config, q, authors)
+    if (!asked.ok) {
+      note(TEXT.note.refused(n, asked.reason))
       continue
     }
-    if (!mayAsk(ev.by, { owners, allow: config.ask?.allow, bots: authors })) {
-      note(TEXT.note.notAllowed(n, ev.by))
-      continue
-    }
+    const ev = asked.event
     const key = askKey(q.repo, n, ev.id)
     const marks = findMarks("ask", trustedComments(q.comments, authors)).filter((m) => lower(m.repo) === lower(key.repo) && Number(m.issue) === n)
     const mine = marks.filter((m) => sameKey(m, key))

@@ -681,6 +681,14 @@ export const ASK_TEXT = {
     snippet: "引的原文不在这几行里",
     none: "没指出代码里的位置",
   },
+  // 谁能提问（cli/core/authorize.mjs authorization，按提问标签的说法）。
+  auth: {
+    unreadable: "读不出提问标签是谁打的",
+    noEvent: (label) => `GitHub 上没有「${label}」标签是谁打的记录`,
+    incomplete: (label) => `「${label}」标签的打标记录不完整`,
+    bot: (label, login) => `「${label}」标签是机器人 @${login} 打的`,
+    notAllowed: (label, login) => `「${label}」标签是 @${login} 打的，他不能提问（负责人或 authorize.ask.people 里的人才行）`,
+  },
   invalid: { noOutput: "智能体没给出回答", empty: "回答是空的" },
   failure: {
     budget: (reason) => `没回答：${reason}`,
@@ -706,17 +714,14 @@ export const ASK_TEXT = {
     closed: (n) => `#${n} 已经关了`,
     noLabel: (n, label) => `#${n} 没有「${label}」标签`,
     both: (n, label) => `#${n} 同时有「${label}」和工作标签`,
-    noEvent: (n, label) => `读不到是谁、什么时候给 #${n} 打的「${label}」`,
     notLatest: (event, latest) => `标签事件 ${event} 不是最新的那次（${latest || "没有"}）`,
-    notAllowed: (login) => `@${login} 不能提问（不是负责人，也不在 ask.allow 里）`,
     done: "这个问题已经回答过了",
     claimed: "另一次运行先领了这个问题",
   },
   note: {
     both: (n, label) => `#${n} 同时有「${label}」和工作标签：不回答这个问题；两个摘掉一个`,
     unreadable: (n) => `#${n} 的标签事件或评论读不到；它的问题等下一轮`,
-    noEvent: (n, label) => `读不到是谁、什么时候给 #${n} 打的「${label}」：不回答`,
-    notAllowed: (n, login) => `#${n}：提问标签是 @${login} 打的，他不能提问（负责人或 ask.allow 里的人才行）：不回答`,
+    refused: (n, reason) => `#${n} 的问题不回答：${reason}`,
     lost: (n, label) => `#${n} 的问题一直没等到回答；要再问一次，把「${label}」摘掉重新打上`,
     waits: (n) => `#${n}：前一个问题还在回答；新的先等着`,
     held: (n, why) => `#${n} 的问题在等：${why}`,

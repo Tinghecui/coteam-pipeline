@@ -727,6 +727,14 @@ export const ASK_TEXT = {
     snippet: "the quoted text is not in those lines",
     none: "it names no place in the code",
   },
+  // Who may ask (cli/core/authorize.mjs authorization, worded for the question label).
+  auth: {
+    unreadable: "who put the question label on could not be read",
+    noEvent: (label) => `GitHub has no record of who put the "${label}" label on`,
+    incomplete: (label) => `the record of who put the "${label}" label on is incomplete`,
+    bot: (label, login) => `the "${label}" label was put on by @${login}, a bot`,
+    notAllowed: (label, login) => `the "${label}" label was put on by @${login}, who may not ask (an owner or a login of authorize.ask.people may)`,
+  },
   invalid: { noOutput: "the agent gave no answer", empty: "the answer is empty" },
   failure: {
     budget: (reason) => `not answered: ${reason}`,
@@ -752,17 +760,14 @@ export const ASK_TEXT = {
     closed: (n) => `#${n} is closed`,
     noLabel: (n, label) => `#${n} does not carry the "${label}" label`,
     both: (n, label) => `#${n} carries both "${label}" and a work label`,
-    noEvent: (n, label) => `who put "${label}" on #${n}, and when, could not be read`,
     notLatest: (event, latest) => `label event ${event} is not the newest one (${latest || "none"})`,
-    notAllowed: (login) => `@${login} may not ask (not an owner, not in ask.allow)`,
     done: "this question was answered already",
     claimed: "another run took this question first",
   },
   note: {
     both: (n, label) => `#${n} carries both "${label}" and a work label: the question is not answered; take one of the two off`,
     unreadable: (n) => `the label events or the comments of #${n} could not be read; its question waits for the next round`,
-    noEvent: (n, label) => `who put "${label}" on #${n}, and when, could not be read: it is not answered`,
-    notAllowed: (n, login) => `#${n}: @${login} put the question label on and may not ask (an owner or a login of ask.allow may): it is not answered`,
+    refused: (n, reason) => `the question in #${n} is not answered: ${reason}`,
     lost: (n, label) => `the answer to the question in #${n} did not come back; take "${label}" off and put it on again to ask once more`,
     waits: (n) => `#${n}: an earlier question there is still being answered; the new one waits`,
     held: (n, why) => `the question in #${n} waits: ${why}`,

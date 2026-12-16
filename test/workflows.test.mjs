@@ -440,6 +440,18 @@ test("the starter config loads together with the preset it names, and explains e
     assert.match(text, new RegExp(`^\\s*(#\\s*)?${key}:`, "m"), `templates/pipeline.yml does not mention ${key}`)
 })
 
+test("the starter config shows authorize.work: the commented block loads as written, with the defaults, and the work label's note no longer says labelling alone keeps strangers out", () => {
+  const text = read("templates/pipeline.yml")
+  const block = /^# authorize:\n((?:# {3}.*\n)+)/m.exec(text)
+  assert.ok(block, "the commented example is there")
+  const c = loadConfig(`version: 1\nowners: [ann]\nauthorize:\n${block[1].replace(/^# /gm, "")}`)
+  assert.deepEqual(c.authorize.work, loadConfig("version: 1\n").authorize.work)
+  assert.deepEqual(c.authorize.work, { strict: false, people: [] })
+  assert.doesNotMatch(text, /which is what keeps issues written by strangers away from the agent/)
+  const work = text.slice(text.indexOf("\nlabels:\n"), text.indexOf("\n  work: pipeline\n"))
+  assert.match(work, /authorize\.work\.strict/)
+})
+
 test("docs/install.md names the same things as the workflows and the doctor", async () => {
   const doc = read("docs/install.md")
   const { NEEDED, SECRETS, VARIABLES, BOT_VARIABLE } = await import("../cli/roles/doctor.mjs")

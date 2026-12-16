@@ -39,6 +39,20 @@ base: main
 # safer and does not depend on what the bot is allowed to list.
 owners: []
 
+# Who may hand an issue to the executor with the work label. Off by default: a work label
+# hands an issue over whoever put it on, so anyone who can label issues (triage access is
+# enough) can start paid work.
+# authorize:
+#   work:
+#     # true: only the newest time the label was put on counts, by an owner or a login of
+#     # people below, never by a bot. The executor is then shown only the comments written
+#     # before that, and its result is pushed only while that label and the issue's title and
+#     # body are still what the run started from. Needs owners.
+#     strict: false
+#     # Besides the owners, these logins may hand work over (with strict: true only).
+#     people: []
+#   # Besides the owners, who may put labels.ask and labels.feature on: see those labels.
+
 # How to work in this codebase. The commands run on the CI runner, in a checkout of this
 # repository, without any GitHub token in their environment.
 stack:
@@ -250,8 +264,9 @@ limits:
 
 # The labels the pipeline uses. Create them once (the doctor command prints the lines).
 labels:
-  # Put this on an issue to hand it to the pipeline. Only people who can label issues can
-  # do that, which is what keeps issues written by strangers away from the agent.
+  # Put this on an issue to hand it to the pipeline. Anyone who can label issues can do that
+  # (triage access is enough); with authorize.work.strict, only the label an owner (or a login
+  # of authorize.work.people) put on hands an issue over.
   work: pipeline
   # More labels that hand an issue over just as the one above does, for a repository that
   # already marks ready issues its own way. Taking every one of them off an issue pauses it.

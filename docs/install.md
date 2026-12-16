@@ -550,12 +550,14 @@ review:
 
 ## A review status on pull requests people open
 
-To have the pipeline's review hold the pull requests that people (or a session they run)
-open, the way it holds its own, but without its levels holding them back:
+To have the pipeline review the pull requests that people (or a session they run) open, and
+say so in their commit status, without its levels holding them back:
 
 ```yaml
 review:
   people: true
+  # true: a rejection holds the merge (failure); false, the default: it is said, not enforced
+  people_blocks: false
   # agents outside this pipeline: their pull requests are never taken for a person's
   agent_branches: [bots/]
 ```
@@ -564,11 +566,14 @@ review:
   review per head commit. Not the pipeline's own (`branch_prefix`), not those on
   `review.shadow` (they stay a second opinion) and not those on `agent_branches`.
 - The review sets the commit status (`status_context`) and the level label, and leaves its
-  comment: **approved is success at every level**, the level is only a label; rejected, or
-  approved with a problem listed, is failure; a reviewer that could not decide is failure,
-  with the question for a person; a review that did not run (out of time, no valid answer,
-  the agent's quota, the day's budget, a conflict with the base) is error. Nothing is ever
-  merged, sent back or put to an owner, and no decision item is opened.
+  comment. **Approved is success at every level**; the level is only a label.
+- With `people_blocks: false` (the default) every other outcome is success too, and the
+  status description says what it was: "Does not hold the merge: Rejected: 2 problems, ...".
+- With `people_blocks: true`: rejected, or approved with a problem listed, is failure; a
+  reviewer that could not decide is failure, with the question for a person; a review that
+  did not run (out of time, no valid answer, the agent's quota, the day's budget, a conflict
+  with the base) is error.
+- Either way nothing is merged, sent back or put to an owner, and no decision item is opened.
 - A new commit is reviewed again. A review that ends after a newer commit was pushed sets
   the status of its own commit and leaves the level label alone.
 - The dispatcher asks for three a round at most and tries a head twice; a try the agent's

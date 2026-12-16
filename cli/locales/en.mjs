@@ -189,6 +189,8 @@ export const DECIDE_TEXT = {
   needsHuman: "Waiting for an owner: the reviewer could not decide, see the review comment",
   // review.people: nothing waits for an owner on a pull request people opened.
   peopleNeedsHuman: "Not approved: the reviewer could not decide, a person has to judge; see the review comment",
+  // review.people_blocks off: the status is success and says what the review found.
+  peopleNotHeld: (description) => `Does not hold the merge: ${description}`,
   waitsOwner: (level, label) => `Approved, level ${level}: waiting for an owner (label "${label}" releases it)`,
   waitsDefault: (level, hours) => `Approved, level ${level}: decision item opened, the recommended option applies after ${hours} h`,
   waitsDecision: (level) => `Approved, level ${level}: decision item opened, waiting for an owner`,
@@ -384,6 +386,8 @@ export const REVIEW_TEXT = {
     success: "approved, so the status is success at any level; the level is a label for whoever merges.",
     failure: "the status is failure: fix the problems above and push, and the new commit is reviewed again.",
     needsHuman: "the status is failure until a person judges the question above; a new commit is reviewed again.",
+    notHeld: "this review does not hold the merge (`review.people_blocks` is off): the status is success and its description says what the review found. Whoever merges decides; a new commit is reviewed again.",
+    problems: "**Problems** (why the reviewer rejected it)",
   },
   verdict: { approve: "approved", reject: "changes needed", needs_human: "an owner has to look" },
   heading: (verdict, level) => `${verdict}, level ${level}`,

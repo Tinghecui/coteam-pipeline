@@ -110,6 +110,7 @@ function render(decision, out, meta) {
     if (shadow) lines.push(TEXT.shadow.note)
     else if (meta.unavailable) lines.push(TEXT.failed.unavailable)
     else lines.push(`${TEXT.failed.attempt(attempt)} ${attempt <= retries ? TEXT.failed.retry(retries) : TEXT.failed.noRetry(retries)}`)
+    if (meta.people && decision.state === "success") lines.push("", TEXT.people.notHeld)
     lines.push("", footer(meta, false), "", hidden)
     return lines.join("\n")
   }
@@ -147,7 +148,8 @@ function render(decision, out, meta) {
 
   const problems = list(decision.problems)
   if (problems.length) {
-    lines.push(`${TEXT.problems}:`, "")
+    // On a pull request people opened whose status does not hold the merge, they block nothing.
+    lines.push(`${meta.people && decision.state === "success" ? TEXT.people.problems : TEXT.problems}:`, "")
     problems.slice(0, MAX_ITEMS).forEach((p, k) => {
       const where = oneLine(p.where, 300)
       lines.push(`${k + 1}. [${TEXT.problemKind[p.kind] || oneLine(p.kind, 40) || TEXT.followupKind.other}]${where ? ` ${code(where)}:` : ""} ${oneLine(p.what) || TEXT.notWritten}`)
@@ -165,7 +167,9 @@ function render(decision, out, meta) {
   }
 
   let next
-  if (meta.people) next = decision.state === "success" ? TEXT.people.success : decision.verdict === "reject" ? TEXT.people.failure : TEXT.people.needsHuman
+  const P = TEXT.people
+  // A pull request people opened: success that is not an approval holds nothing (review.people_blocks off).
+  if (meta.people) next = decision.verdict === "approve" ? P.success : decision.state === "success" ? P.notHeld : decision.verdict === "reject" ? P.failure : P.needsHuman
   else if (decision.state === "failure") next = N.failure
   else if (decision.state === "success") next = meta.mode && meta.mode !== "on" ? N.record(meta.mode) : N.success
   else if (decision.waits === "owner") next = decision.verdict === "approve" && decision.level < 3 ? N.decision : N.owner(meta.approvedLabel || "")

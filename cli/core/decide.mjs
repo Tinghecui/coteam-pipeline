@@ -70,15 +70,15 @@ export function reviewDecision({ config, out, pathLevel, failure = "" }) {
 // review.people: the commit status of a pull request people opened. The verdict, the level and
 // the problems are reviewDecision's (an approval that lists a problem is a rejection); what the
 // pipeline does with them for its own work is not: nothing waits for an owner, no decision
-// item, nothing merges. Approved is success at every level (the level is a label), rejected and
-// "could not decide" are failure, a review that did not happen is error. Same arguments and
-// shape as reviewDecision; waits is always null.
+// item, nothing merges. Approved is success at every level (the level is a label). With
+// review.people_blocks, rejected and "could not decide" are failure and a review that did not
+// happen is error; without it every one of them is success too, its description saying what
+// the review found. Same arguments and shape as reviewDecision; waits is always null.
 export function peopleDecision({ config, out, pathLevel, failure = "" }) {
   const d = reviewDecision({ config, out, pathLevel, failure })
-  if (d.failed) return { ...d, state: "error" }
   if (d.verdict === "approve") return { ...d, state: "success", waits: null, description: cut(TEXT.approved(d.level)) }
-  if (d.verdict === "reject") return { ...d, waits: null }
-  return { ...d, state: "failure", waits: null, description: cut(TEXT.peopleNeedsHuman) }
+  const held = d.failed ? { ...d, state: "error" } : { ...d, state: "failure", waits: null, description: d.verdict === "reject" ? d.description : cut(TEXT.peopleNeedsHuman) }
+  return config.review?.people_blocks === true ? held : { ...held, state: "success", description: cut(TEXT.peopleNotHeld(held.description)) }
 }
 
 const filledText = (v) => typeof v === "string" && v.trim() !== ""

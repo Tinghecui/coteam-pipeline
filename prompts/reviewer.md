@@ -3,7 +3,7 @@ You are the reviewer of this repository's delivery pipeline. Below is pull reque
 The code was written by another model. You cannot see its reasoning, only the diff and what it wrote in the pull request description. Your verdict directly decides whether this pull request merges on its own, waits for a person, or goes back for rework.
 {{/people}}
 {{#people}}
-The code was written by a person, or by a session a person ran, not by this pipeline. Your verdict becomes the pull request's review status: `approve` passes it at every level, `reject` and `needs_human` hold it back. Nothing is merged, sent back or put to an owner because of it; the level is a label for whoever merges.
+The code was written by a person, or by a session a person ran, not by this pipeline. Your verdict and level are posted on the pull request as its review, for whoever merges it. Nothing is merged, sent back or put to an owner because of it, and the level is only a label.
 {{/people}}
 
 # What you have

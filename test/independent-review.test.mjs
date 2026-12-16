@@ -20,12 +20,14 @@ const REPO = "acme/app"
 // The product's rules (cowork-codeg .cowork/autopilot/policy.yml:4-8, 54-59, 137-141, 150-162)
 // as the engine writes them: agent pull requests of the product's own scheduler sit on
 // autopilot/ and claude/; the rest are people's (or their local sessions') and the level does
-// not hold them back.
+// not hold them back. Most tests below hold the merge on a rejection (people_blocks: true);
+// the product's own rule today (lib.mjs:1633-1636, 1656-1659) is the default, which does not.
 const PRODUCT = `version: 1
 mode: on
 base: main
 review:
   people: true
+  people_blocks: true
   agent_branches: [autopilot/, claude/]
   shadow: [team/]
 risk:
@@ -237,6 +239,48 @@ test("could not decide, out of time, no valid answer, out of quota, over the day
   const b = await run({ pr: 7 }, spent.io)
   assert.deepEqual([b.state, b.unavailable, spent.calls.agent.length], ["error", "budget", 0])
   assert.match(spent.statuses().at(-1).description, /^Review did not run: budget:/)
+})
+
+test("review.people_blocks off, the default: every conclusion is a success status that says what the review found; labels as ever", async () => {
+  const open = loadConfig(PRODUCT.replace("  people_blocks: true\n", ""))
+  assert.equal(open.review.people_blocks, false)
+  const problems = [{ kind: "logic", where: "e2e/web/lib.mjs:3", what: "The wait never ends." }]
+  const cases = [
+    ["approve", answer(good()), "approve", /^Approved, level 2$/],
+    ["reject", answer(good({ verdict: "reject", problems })), "reject", /^Does not hold the merge: Rejected: 1 problem, see the review comment$/],
+    ["approve with a problem", answer(good({ problems })), "reject", /^Does not hold the merge: Rejected: 1 problem/],
+    ["needs_human", answer(good({ verdict: "needs_human", ask: "Is a shared wait wanted?" })), "needs_human", /^Does not hold the merge: Not approved: the reviewer could not decide/],
+    ["timeout", { ok: false, output: null, usage: { turns: 30, usd: 1, models: [] }, rc: 124 }, undefined, /^Does not hold the merge: Review did not run: the reviewer did not finish within 20 minutes/],
+    ["quota", { ok: false, output: null, usage: { turns: 0, usd: 0, models: [], unavailable: "quota" }, rc: 1 }, undefined, /^Does not hold the merge: Review did not run: the agent is unavailable/],
+  ]
+  const fakes = cases.map(([, claude]) => fake({ cfg: open, claude }))
+  const results = await Promise.all(fakes.map((f) => run({ pr: 7 }, f.io)))
+  for (const [i, [what, , verdict, description]] of cases.entries()) {
+    const [r, f] = [results[i], fakes[i]]
+    assert.deepEqual([r.state, r.verdict, f.statuses().at(-1).state], ["success", verdict, "success"], what)
+    assert.match(f.statuses().at(-1).description, description, what)
+    assert.equal(f.takesOver(), false, what)
+    // a review that ran labels the level, whatever it concluded; one that did not, nothing
+    assert.equal(f.labels().some(([m, p, b]) => m === "POST" && p === "issues/7/labels" && b.labels[0] === "level:2"), verdict !== undefined, what)
+  }
+  // the mark keeps the real verdict; the comment says the status does not hold the merge
+  const rejected = fakes[1]
+  assert.deepEqual([parseMark("review", rejected.body()).verdict, parseMark("review", rejected.body()).state], ["reject", "success"])
+  assert.ok(rejected.body().includes("1. [logic] `e2e/web/lib.mjs:3`: The wait never ends."))
+  assert.match(rejected.body(), /does not hold the merge \(`review\.people_blocks` is off\)/)
+  assert.doesNotMatch(rejected.body(), /these block the merge/)
+  assert.match(rejected.body(), /\*\*Problems\*\* \(why the reviewer rejected it\)/)
+  assert.doesNotMatch(fakes[0].body(), /people_blocks/)
+  assert.match(fakes[4].body(), /does not hold the merge/)
+  // a conflict and the day's budget: success too, saying so
+  const conflict = fake({ cfg: open, merge: false, later: pull({ mergeable: false, mergeable_state: "dirty" }) })
+  const spent = fake({ cfg: open, ledger: [{ at: "2026-01-10T08:00:00Z", role: "executor", issue: 3, usd: 31, turns: 50, outcome: "fixed" }] })
+  const [c, b] = await Promise.all([run({ pr: 7 }, conflict.io), run({ pr: 7 }, spent.io)])
+  assert.deepEqual([c.state, b.state], ["success", "success"])
+  assert.match(conflict.statuses().at(-1).description, /^Does not hold the merge: Review did not run: the PR conflicts with main/)
+  // the pipeline's own pull requests are not touched by the key
+  const own = await run({ pr: 7 }, fake({ cfg: open, pr: on("pipeline/12-auth"), files: ["src-tauri/src/web/auth.rs"] }).io)
+  assert.deepEqual([own.state, own.waits], ["pending", "owner"])
 })
 
 test("a person's pull request that conflicts with the base: error that says to resolve it, and a failed mark so it is not asked again and again", async () => {

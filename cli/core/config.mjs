@@ -42,9 +42,12 @@ export const DEFAULTS = deepFreeze({
   // people: true = every other pull request of this repository into the base branch (a
   // person's, or a session they ran) gets the review as its commit status: approved is success
   // at every level, the level is a label. Nothing is merged, sent back or put to an owner.
+  // people_blocks: true = on those pull requests a rejection or "could not decide" is failure
+  // and a review that did not run is error; false = the status is always success and its
+  // description says what the review found (the review does not hold the merge).
   // agent_branches: branch prefixes of pull requests that agents open outside this pipeline
   // (another scheduler's); they are never taken for a person's.
-  review: { independent: false, shadow: [], people: false, agent_branches: [] },
+  review: { independent: false, shadow: [], people: false, people_blocks: false, agent_branches: [] },
   // Commands of the repository's own, run at fixed moments (cli/core/hooks.mjs). "" = none.
   hooks: { review_extra: "", resolve_conflict: "", round_before: "", round_after: "" },
   // forbidden_except_new: files the executor may add under `forbidden` (not change or delete).
@@ -197,7 +200,7 @@ const SCHEMA = {
   agents: { executor: oneOf(...AGENT_CLIS), reviewer: (v) => reviewerProblem(v, AGENT_CLIS) },
   models: { executor: text, reviewer: text },
   hooks: { review_extra: hookProblem, resolve_conflict: hookProblem, round_before: hookProblem, round_after: hookProblem },
-  review: { independent: yesNo, shadow: prefixes, people: yesNo, agent_branches: prefixes },
+  review: { independent: yesNo, shadow: prefixes, people: yesNo, people_blocks: yesNo, agent_branches: prefixes },
   risk: { forbidden: list, forbidden_except_new: list, level3: riskList, level2: riskList, level1: riskList },
   ci: { base_checks: list, log_repos: (v) => list(v) || (v.every((x) => /^[\w.-]+\/[\w.-]+$/.test(x)) ? "" : "must be a list of owner/name"), flaky_reruns: int(0, 5) },
   merge: {

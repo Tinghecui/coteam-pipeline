@@ -12,7 +12,10 @@ import { hasWorkLabel, reviewKind, shadowPrefix, workLabels } from "../core/conf
 import { labeledEvents, strictWork } from "../core/authorize.mjs"
 import { renderBoard, sameBoard } from "../core/board.mjs"
 import { ciRuns } from "../core/decide.mjs"
-import { findMarks, issueOfBranch, latestReview, markAuthors as authorsOf, parseMark, trustedComments } from "../core/marks.mjs"
+import { findMarks, issueOfBranch, latestReview, markAuthors as authorsOf, parseMark, rowOfBranch, trustedComments } from "../core/marks.mjs"
+import { specGateOn } from "../core/approval.mjs"
+import { isGeneratedSpec } from "../core/features.mjs"
+import { readSpec } from "./spec-gate.mjs"
 import { parseRound, roundSummary } from "../core/hooks.mjs"
 import { parseItem } from "../core/items.mjs"
 import { GHOST_RUN_MS, FIX_WORKFLOW, REVIEW_WORKFLOW, emptyPlan, planTick } from "../core/plan.mjs"
@@ -117,9 +120,10 @@ export async function gather(io) {
   const labelled = new Map()
   for (const l of workLabels(config)) for (const i of await gh.list(`issues?state=open&labels=${label(l)}&per_page=100`)) if (!i.pull_request) labelled.set(i.number, i)
   for (const i of labelled.values()) {
-    const issue = { number: i.number, title: i.title || "", body: i.body || "", labels: names(i.labels), state_reason: i.state_reason || null, created_at: i.created_at, comments: await comments(i.number) }
-    // authorize.work.strict: who put the work labels on (whether that counts is the plan's call).
-    if (strictWork(config)) {
+    const issue = { number: i.number, title: i.title || "", body: i.body || "", labels: names(i.labels), state_reason: i.state_reason || null, created_at: i.created_at, user: { login: i.user?.login || "" }, comments: await comments(i.number) }
+    // authorize.work.strict, or a spec drafted from a feature request (core/approval.mjs): who
+    // put the work labels on (whether that counts is the plan's call).
+    if (strictWork(config) || (specGateOn(config) && isGeneratedSpec(issue, markAuthors))) {
       try {
         issue.labeled = labeledEvents(await gh.list(`issues/${i.number}/events?per_page=100`), workLabels(config))
       } catch (e) {
@@ -220,6 +224,17 @@ export async function gather(io) {
       ...upToDate,
     })
   }
+
+  // ---- labels.feature: the drafted spec of a pipeline pull request on a row whose issue is not a
+  // work issue now (the label taken off, closed, gone, not readable): the plan holds it (core/approval.mjs) ----
+  const specs = []
+  if (specGateOn(config))
+    for (const p of prs) {
+      const n = issueOfBranch(p.head?.ref, prefix)
+      if (!rowOfBranch(p.head?.ref, prefix) || issues.some((i) => i.number === n) || specs.some((s) => s.number === n)) continue
+      const s = readSpec(gh, n, config, markAuthors)
+      if (s) specs.push({ ...s, issue: undefined })
+    }
 
   // ---- PRs closed lately (merged or not) ----
   const cutoff = new Date(now.getTime() - CLOSED_PR_DAYS * 86400000).toISOString()
@@ -369,7 +384,7 @@ export async function gather(io) {
   const round = parseRound(io.env?.PIPELINE_ROUND, { expected: /^true$/i.test(String(io.env?.PIPELINE_ROUND_HOOKS || "")) })
   // ---- questions about the code (labels.ask; nothing is read when it is not set) ----
   const asks = await gatherAsks(io, problems)
-  return { state: { issues, prs, otherPrs, shadowPrs, peoplePrs, closedPrs, items, pausedIssues, ledger, runs, maintainers, markAuthors, repoHasChecks, refsDone, release, previews, round, asks }, problems, board }
+  return { state: { issues, prs, otherPrs, shadowPrs, peoplePrs, closedPrs, items, pausedIssues, ledger, runs, maintainers, markAuthors, repoHasChecks, refsDone, release, previews, round, asks, specs }, problems, board }
 }
 
 // ---------- execute ----------

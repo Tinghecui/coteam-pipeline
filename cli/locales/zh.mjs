@@ -58,6 +58,8 @@ export const T = {
       cycle: (rows) => `拆分表的「要先做完」成环了：第 ${list(rows)} 行。`,
       sectionMissing: (name) => `「## ${name}」没有或者是空的（没什么可写就写「无」）。`,
       forbiddenPath: (n, path) => `第 ${n} 行的「改哪里」写了 \`${path}\`，这是执行员不许碰的路径（risk.forbidden）。把这部分从拆分表里拿出来，由人来改。`,
+      rowNoPath: (n) => `第 ${n} 行的「改哪里」没有写路径（用反引号包住）。`,
+      rowNoVerify: (n) => `第 ${n} 行的「怎么验证」是空的。`,
       briefMissing: "没有「## 给人看的」：放在最前面。它是写给不看代码的人的白话摘要（docs/spec-format.zh.md）。",
       briefShape: (full, short) => `「## 给人看的」要么写完整版（${full.join(" / ")}），要么写简版（${short.join(" / ")}），每一项用 **加粗** 的小标题开头。`,
       briefItems: (missing) => `「## 给人看的」缺：${list(missing)}。`,
@@ -137,6 +139,34 @@ export const T = {
     incomplete: (label) => `「${label}」标签的打标记录不完整`,
     bot: (label, login) => `「${label}」标签是机器人 @${login} 打的`,
     notAllowed: (label, login) => `「${label}」标签是 @${login} 打的，他不能给执行员派活`,
+  },
+
+  // ---- 由功能请求整理出的规格，负责人批准以后（cli/core/approval.mjs）----
+  approval: {
+    auth: {
+      unreadable: "读不出工作标签是谁打的",
+      noEvent: (label) => `GitHub 上没有「${label}」标签是谁打的记录`,
+      incomplete: (label) => `「${label}」标签的打标记录不完整`,
+      bot: (label, login) => `「${label}」标签是机器人 @${login} 打的`,
+      notAllowed: (label, login) => `「${label}」标签是 @${login} 打的；整理出的规格只有负责人能批准`,
+    },
+    noLabel: (label) => `没有「${label}」标签；负责人打上这个标签就是批准`,
+    unapproved: (n, reason) => `#${n} 是整理出的规格，还没批准：${reason}`,
+    open: (n) => `#${n} 是整理出的规格，还有待定的问题；定下来之前不做`,
+    noSplit: (n) => `#${n} 是整理出的规格，可拆分表没了；它永远不会被当成一件事来做`,
+    unreadable: (n) => `#${n}（整理出的规格）读不到；下一轮再看`,
+    frozen: (n, why) => `#${n}（整理出的规格）的工作停了：${why}`,
+    why: {
+      changed: "开工以后它的标题或正文改了",
+      revoked: (reason) => `它不再是批准的状态（${reason}）`,
+      relabelled: "开工以后工作标签又重新打了一次",
+      closed: "它被关了",
+      missing: "它没了",
+    },
+    locked: (by, row) => `这个规格从现在的内容开工，按 @${by} 的批准（先做第 ${row} 行）。从这里开始，改它的标题或正文都会让工作停下；要改，另开一个后续规格。`,
+    notice: (text, merged, work) =>
+      `${text}。不再为它派活、审查或合并；开着的 PR 原样留着。已经合并的行：${merged.length ? merged.map((m) => `第 ${m.row} 行（PR #${m.pr}）`).join("、") : "无"}。要改，就另写一个后续规格（一个新的功能请求），写清哪些已经合并了，由负责人打「${work}」标签批准；这一个不会自己重新批准。`,
+    noticePr: (text) => `${text}。这个 PR 留着不动；不再为它审查或合并。`,
   },
 }
 
@@ -571,6 +601,7 @@ export const PLAN_TEXT = {
     runsUnknown: "在等：这一轮读不出管线的运行记录",
     unattributed: "在等：有一个运行正在起，还没说它做的是哪件事",
     unauthorized: (reason) => `等负责人打上工作标签：${reason}`,
+    feature: (label) => `功能请求（「${label}」）又打了工作标签：不做；两个摘掉一个`,
   },
   hold: {
     held: (why) => `round_before 钩子说先别合：${why}`,
@@ -744,6 +775,7 @@ export const ASK_TEXT = {
     notLatest: (event, latest) => `标签事件 ${event} 不是最新的那次（${latest || "没有"}）`,
     done: "这个问题已经回答过了",
     claimed: "另一次运行先领了这个问题",
+    bothWays: (n, ask, feature) => `#${n} 同时有「${ask}」和「${feature}」`,
   },
   note: {
     both: (n, label) => `#${n} 同时有「${label}」和工作标签：不回答这个问题；两个摘掉一个`,
@@ -755,6 +787,45 @@ export const ASK_TEXT = {
     cooling: (reason, until) => `智能体用不了（${reason}），到 ${until}`,
     later: (n, max) => `#${n} 的问题等下一轮（一轮最多发 ${max} 个）`,
     noCli: "labels.ask 需要一个智能体 CLI，可 agents.reviewer 里的审查员全是命令",
+    bothWays: (n, ask, feature) => `#${n} 同时有「${ask}」和「${feature}」：什么都不做；两个摘掉一个`,
+  },
+  // 功能请求（labels.feature）：整理成一个单独的规格 issue（cli/core/features.mjs）。
+  feature: {
+    pending: (by) => `正在读代码，把这个请求整理成规格（@${by} 要的）。不改任何东西，也不开工。`,
+    clarify: (by, question, label) => `@${by}，要把这个请求整理成规格，得先定下这件事：\n\n${question}\n\n在这里回答，然后把「${label}」标签摘掉重新打上。`,
+    drafted: (by, spec, work) => `@${by}，规格已经写在 #${spec} 里了。现在还不开工：先读一遍，不对的地方直接改；要开工，由负责人给 #${spec} 打上「${work}」标签。`,
+    failed: (by, why, label) => `@${by}，这个请求没能整理成规格：${why}。要再试一次，把「${label}」标签摘掉重新打上。`,
+    dropped: (why) => `这个请求没有整理成规格：${why}。`,
+    intro: (origin, by, work) => `由管线从 #${origin} 整理出来，@${by} 要的。**还没批准：** 负责人给这个 issue 打上「${work}」标签之前，什么都不做。开工以后再改这里的内容，工作就会停下；要改，另开一个后续规格。`,
+    header: ["#", "做什么", "改哪里", "要先做完", "怎么验证"],
+    source: (text, source) => `${text}（来源：${source}）`,
+    missing: { goal: "目标：要让谁看到什么变化", decision: "一个只有负责人能做的决定", acceptance: "怎样算做完" },
+    missingAsk: (what) => `请求里没说清${list(what)}。`,
+    invalid: {
+      noOutput: "智能体没给出回答",
+      title: "草稿没有标题",
+      summary: "草稿没有「给人看的」",
+      requirement: "草稿没有需求",
+      criteria: "草稿没有完成标准",
+      rows: "草稿的拆分表一行都没有",
+      decisionSource: (n) => `第 ${n} 条决定没写来源`,
+      rowWhat: (n) => `第 ${n} 行没写做什么`,
+      rowPath: (n) => `第 ${n} 行没写路径`,
+      badPath: (n, path) => `第 ${n} 行：「${path}」不是仓库里的路径`,
+      rowVerify: (n) => `第 ${n} 行没写怎么验证`,
+      rowDeps: (n) => `第 ${n} 行依赖的不是行号`,
+    },
+    incomplete: (why) => `草稿不完整：${why}`,
+    unchecked: (problems) => `草稿没通过规格检查：${problems.join(" ")}`,
+    findFailed: (why) => `读不出这个请求是不是已经开过规格了（${why}）；什么都不开`,
+    createFailed: (why) => `规格 issue 开不了（${why}）`,
+    auth: {
+      unreadable: "读不出功能请求标签是谁打的",
+      noEvent: (label) => `GitHub 上没有「${label}」标签是谁打的记录`,
+      incomplete: (label) => `「${label}」标签的打标记录不完整`,
+      bot: (label, login) => `「${label}」标签是机器人 @${login} 打的`,
+      notAllowed: (label, login) => `「${label}」标签是 @${login} 打的，他不能要规格（负责人或 authorize.feature.people 里的人才行）`,
+    },
   },
 }
 
@@ -808,7 +879,14 @@ export const TICK_TEXT = {
     nudges: (e) => `请他在待定卡 #${e.item} 上补一句话（选项 ${e.key}）`,
     closeItems: (e) => `关掉待定卡 #${e.item}：${e.why}`,
     refreshItems: (e) => `按 PR #${e.pr} 的新提交重写待定卡 #${e.item}`,
-    notices: (e) => (e.kind === "readingLost" ? `在待定卡 #${e.on} 上说明回答没读成` : e.kind === "hookFail" ? `在 PR #${e.on} 上记下 GitHub 外面的「${e.name}」没过` : `在 #${e.on} 上说明它在等当天的预算`),
+    notices: (e) =>
+      e.kind === "readingLost"
+        ? `在待定卡 #${e.on} 上说明回答没读成`
+        : e.kind === "hookFail"
+          ? `在 PR #${e.on} 上记下 GitHub 外面的「${e.name}」没过`
+          : e.kind === "specFrozen"
+            ? `在 #${e.on} 上说明它的规格停工了`
+            : `在 #${e.on} 上说明它在等当天的预算`,
     labels: (e) => (e.add ? `给 #${e.on} 打「${e.add}」标签` : `摘掉 #${e.on} 的「${e.remove}」标签`),
     release: (e) => `发布 ${e.tag}（${e.prs.map((n) => `PR #${n}`).join("、")}）`,
     released: (e) => `把 PR #${e.pr} 标成已随 ${e.tag} 发布`,
@@ -844,6 +922,8 @@ export const FIX_TEXT = {
   notIssue: (n) => `#${n} 是一个 PR，不是 issue`,
   closed: (n) => `#${n} 已经关了`,
   noLabel: (n, label) => `#${n} 没有「${label}」标签`,
+  feature: (n, label) => `#${n} 是功能请求（「${label}」）：它会被整理成一个单独的规格 issue，交给执行员的是那个规格`,
+  specLock: (n, why) => `整理出的规格 #${n} 按哪个版本开工没能记下来（${why}）`,
   openPr: (n, pr) => `#${n} 已经有开着的 PR #${pr}`,
   specProblems: (n, problems) => `#${n} 的规格没法照着做：${problems.join("；")}`,
   specOpen: (n) => `#${n} 的「待定」还没清空`,

@@ -70,6 +70,9 @@
 //                null = no screenshots, or the branch could not be read
 //     asks:      [{ number, labels, repo, labeled, unreadable, comments }]   open issues carrying labels.ask
 //                (cli/roles/ask.mjs gatherAsks; core/asks.mjs planAsks reads them)
+//     specs:     [{ number, state, title, body, labels, user, labeled, comments } | { number, missing } | { number, unreadable }]
+//                labels.feature: the drafted spec of an open pipeline PR on a row whose issue is not a
+//                work issue now (cli/roles/spec-gate.mjs readSpec; core/approval.mjs specGate reads it)
 //   }
 //
 // ---------------------------------------------------------------------------------------
@@ -137,14 +140,16 @@ import { hasWorkLabel, workLabels } from "./config.mjs"
 import { handedOver, strictWork } from "./authorize.mjs"
 import { reviewerChain, reviewersCooldown } from "./reviewers.mjs"
 import { interpretedComment } from "./answers.mjs"
-import { planAsks } from "./asks.mjs"
+import { featureLabel, hasAskLabel, planAsks } from "./asks.mjs"
 import { ciRuns, isBaseCheck, mergeable, PEOPLE_RETRIES, REVIEW_RETRIES } from "./decide.mjs"
 import { appliedWords, decisionComment, fmtTime, parseAnswer, parseItem, prAskItem, prReleaseItem, stuckItem, TEXT as ITEM_TEXT } from "./items.mjs"
 import { agentCooldown, agentOf, budget, countedRuns, NOT_AN_ATTEMPT } from "./ledger.mjs"
-import { activeClaims, believedReviews, closedRows, countSince, findMarks, hasMark, isAfter, issueOfBranch, latestReview, mark, reworkObsolete, reworks, rowOfBranch, takesIssue, trustedComments } from "./marks.mjs"
+import { activeClaims, believedReviews, closedRows, countSince, findMarks, hasMark, isAfter, issueOfBranch, latestReview, mark, reworkObsolete, reworks, rowOfBranch, rowsDone, takesIssue, trustedComments } from "./marks.mjs"
+import { frozenBody, frozenPrBody, specGate, specGateOn } from "./approval.mjs"
+import { isGeneratedSpec } from "./features.mjs"
 import { PRUNE_DAYS, staleFolders } from "./previews.mjs"
 import { parseSpec, specProgress } from "./spec.mjs"
-import { ANSWERS_TEXT, PLAN_TEXT as TEXT, taskName } from "./text.mjs"
+import { ANSWERS_TEXT, ASK_TEXT, PLAN_TEXT as TEXT, taskName } from "./text.mjs"
 import { bumpOf, nextTag } from "./release.mjs"
 import { UPDATE_RETRY_MS } from "./uptodate.mjs"
 
@@ -354,6 +359,41 @@ export function planTick(state, config, now = new Date()) {
     if (!strictWork(config)) return ""
     const a = handedOver(config, workByNo.get(n) || { number: n, labels: [] }, authors)
     return a.ok ? "" : a.reason
+  }
+  // A spec drafted from a feature request (labels.feature; core/approval.mjs): approved by an
+  // owner, and held to the version its work started on. The work issues that are drafted specs,
+  // and state.specs: the drafted spec of a pull request whose issue is not a work issue now.
+  // gateOf(n): null = not a drafted spec (or labels.feature is off); else specGate's answer.
+  const specs = new Map()
+  if (specGateOn(config)) {
+    for (const i of workIssues) if (isGeneratedSpec(i, authors)) specs.set(i.number, i)
+    for (const s of state.specs || []) if (!specs.has(s.number)) specs.set(s.number, s)
+  }
+  const gates = new Map()
+  const gateOf = (n) => {
+    if (!specs.has(n)) return null
+    if (!gates.has(n)) gates.set(n, specGate(config, specs.get(n), authors))
+    return gates.get(n)
+  }
+  // A frozen spec is said so once per version: on the spec, or on its open pull requests when it is gone.
+  const frozenSaid = new Set()
+  const sayFrozen = (n, g) => {
+    if (frozenSaid.has(n)) return
+    frozenSaid.add(n)
+    if (g.why === "missing") {
+      for (const p of prs.filter((x) => issueOf(x) === n))
+        if (!findMarks("spec-frozen", p.comments).some((m) => Number(m.issue) === n && m.version === g.version)) plan.notices.push({ on: p.number, kind: "specFrozen", actions: [{ do: "comment", on: p.number, body: frozenPrBody(g, { issue: n }) }] })
+      return
+    }
+    if (g.noted) return
+    const merged = [...rowsDone(trusted(specs.get(n).comments))].map(([row, pr]) => ({ row, pr })).toSorted((a, b) => a.row - b.row)
+    plan.notices.push({ on: n, kind: "specFrozen", actions: [{ do: "comment", on: n, body: frozenBody(g, { merged, work: L.work }) }] })
+  }
+  // Not to be worked on now: nothing is dispatched, reviewed or merged for it, and nobody is asked.
+  const specHeld = (n, g) => {
+    if (g.frozen) sayFrozen(n, g)
+    note(g.text)
+    return { state: g.frozen ? "stuck" : g.wait ? "queued" : "owner", text: g.text }
   }
 
   // ---- decisions already recorded ----
@@ -956,6 +996,15 @@ export function planTick(state, config, now = new Date()) {
   for (const pr of prs) {
     const n = pr.number
     const head = pr.head?.sha || ""
+    // A row of a drafted spec that is not to be worked on now: no answer applied, no review,
+    // rework or merge; the pull request stays as it is.
+    const gate = gateOf(issueOf(pr))
+    if (gate && !gate.ok) {
+      const item = openByPr.get(n) || records.get(n)
+      if (item) plan.waiting.push({ item: item.number, kind: item.kind, pr: n, due: null, hold: true })
+      show(`pr:${n}`, { pr: n, issue: issueOf(pr), row: rowOf(pr), ...specHeld(issueOf(pr), gate) })
+      continue
+    }
     let it = openByPr.get(n) || null
     let v = null
     let by = "review"
@@ -1166,6 +1215,21 @@ export function planTick(state, config, now = new Date()) {
   for (const issue of [...issues].sort((a, b) => a.number - b.number)) {
     const n = issue.number
     const shownAs = (state, text, row = 0, extra = {}) => show(`issue:${n}`, { issue: n, row, state, text, ...extra })
+    // A feature request (labels.feature) is drafted into a spec issue of its own; the request
+    // itself is never handed to the executor, whatever other label it carries.
+    if (hasAskLabel(issue.labels, config, "feature")) {
+      note(ASK_TEXT.note.both(n, featureLabel(config)))
+      shownAs("stuck", B.feature(featureLabel(config)))
+      continue
+    }
+    const gate = gateOf(n)
+    if (gate && !gate.ok) {
+      const item = openByIssue.get(n)
+      if (item) plan.waiting.push({ item: item.number, kind: item.kind, issue: n, due: null, hold: true })
+      const h = specHeld(n, gate)
+      shownAs(h.state, h.text)
+      continue
+    }
     let cs = issue.comments
     let it = openByIssue.get(n) || null
     let v = null

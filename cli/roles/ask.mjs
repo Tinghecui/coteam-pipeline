@@ -15,12 +15,19 @@
 // `run` does the three in one process (the tests, a person's machine).
 //
 // It opens no branch and no pull request, dispatches nothing and never counts as an executor run.
-import { askComment, askedBy, askInputs, askKey, askLabel, askMarks, buildAskPrompt, checkAnswer, claimBody, droppedBody, failedBody, hasAskLabel, validateAsk } from "../core/asks.mjs"
+//
+// A feature request (labels.feature) goes the same way, with its own prompt and output
+// (core/features.mjs): publish posts one question back on the request, or writes the spec issue
+// from the agent's draft, checks it and opens it (without the work label), once per label event,
+// and the claim becomes the link to it.
+import { askComment, askedBy, askInputs, askKey, askLabel, askMarks, buildAskPrompt, checkAnswer, claimBody, droppedBody, failedBody, featureLabel, hasAskLabel, labelOf, validateAsk, wayOf } from "../core/asks.mjs"
 import { issueDigest, labeledEvents } from "../core/authorize.mjs"
 import { hasWorkLabel } from "../core/config.mjs"
+import { checkFeature, clarifyBody, draftedBody, findSpec, renderSpec, validateFeature } from "../core/features.mjs"
 import { cleanResult, orderId } from "../core/handoff.mjs"
 import { budget } from "../core/ledger.mjs"
 import { markAuthors, trustedComments } from "../core/marks.mjs"
+import { forbiddenHits } from "../core/policy.mjs"
 import { firstCli } from "../core/reviewers.mjs"
 import { ASK_TEXT as TEXT } from "../core/text.mjs"
 
@@ -36,23 +43,35 @@ const plain = (s) => String(s || "").replace(/\s+/g, " ").replace(/<!--/g, "&lt;
 // A branch name in a URL path: each part encoded, the slashes kept.
 const refPath = (name) => String(name).split("/").map(encodeURIComponent).join("/")
 
-// Who asked the question on this issue now (core/asks.mjs askedBy). Events that cannot be
-// read count as no one.
-function whoAsked(io, issue, label) {
+// Who asked the question on this issue now (core/asks.mjs askedBy), by the label of `way`.
+// Events that cannot be read count as no one.
+function whoAsked(io, issue, way = "ask") {
   let labeled = null
   try {
-    labeled = labeledEvents(io.gh.list(`issues/${issue.number}/events?per_page=100`), [label])
+    labeled = labeledEvents(io.gh.list(`issues/${issue.number}/events?per_page=100`), [labelOf(io.config, way)])
   } catch {
     // not readable: authorization() says so
   }
-  return askedBy(io.config, { labels: issue.labels, labeled }, markAuthors(io.botLogin, io.env?.PIPELINE_BOT))
+  return askedBy(io.config, { labels: issue.labels, labeled }, markAuthors(io.botLogin, io.env?.PIPELINE_BOT), way)
+}
+
+// The spec already drafted for this order's request and label event (core/features.mjs
+// findSpec), among the issues opened or changed since the label event: { spec } | { error }.
+function specOf(io, o) {
+  try {
+    const list = io.gh.list(`issues?state=all&since=${encodeURIComponent(o.at)}&per_page=100`)
+    return { spec: findSpec(list, { repo: o.repo, origin: o.issue, event: o.event }, markAuthors(io.botLogin, io.env?.PIPELINE_BOT)) }
+  } catch (e) {
+    return { error: firstLine(e) }
+  }
 }
 
 // Everything that writes. o: the order. The claim comment is where every outcome is said.
 function writer(io, o) {
   const errors = []
   const key = askKey(o.repo, o.issue, o.event)
-  const label = askLabel(io.config)
+  const way = o.kind === "feature" ? "feature" : "ask"
+  const label = labelOf(io.config, way)
   const write = (what, fn) => {
     if (o.dry) return null
     try {
@@ -87,18 +106,24 @@ function writer(io, o) {
   const end = (outcome, reason, extra = {}) => ({ ok: !errors.length, issue: o.issue, event: o.event, outcome, reason, errors, ...extra })
   const fail = (why, usage = null) => {
     io.log(`ask #${o.issue}: ${why}`)
-    settle(failedBody(key, { by: o.by, why, label }))
+    settle(failedBody(key, { by: o.by, why, label, way }))
     if (usage) ledger(usage.unavailable ? "unavailable" : "failed", usage)
     return end("failed", why)
   }
   // The answer came too late for the question: said on the claim, the run still in the ledger.
   const drop = (why, usage) => {
     io.log(`ask #${o.issue}: not posted, ${why}`)
-    settle(droppedBody(key, why))
+    settle(droppedBody(key, why, way))
     ledger("skipped", usage)
     return end("skipped", why)
   }
-  return { key, label, errors, write, settle, ledger, end, fail, drop }
+  // A feature request: the claim becomes the link to the spec drafted from it.
+  const linked = (spec) => {
+    io.log(`ask #${o.issue}: the spec is #${spec}`)
+    settle(draftedBody(key, { by: o.by, spec, work: io.config.labels.work }))
+    return end("drafted", "", { spec })
+  }
+  return { key, label, errors, write, settle, ledger, end, fail, drop, linked }
 }
 
 // ---------- part one: prepare ----------
@@ -117,16 +142,19 @@ export function prepare(opts, io) {
     return { go: false, result: { ok: true, issue: n, event: eventId, outcome: "skipped", reason } }
   }
   if (config.mode === "off") return skip(TEXT.skip.off)
-  const label = askLabel(config)
-  if (!label) return skip(TEXT.skip.disabled)
+  if (!askLabel(config) && !featureLabel(config)) return skip(TEXT.skip.disabled)
 
   // ---- the question: open, labelled, the newest label event, by someone who may ask ----
+  // (a feature request: the same, by the feature label)
   const issue = gh.get(`issues/${n}`)
   if (!issue || issue.pull_request) return skip(TEXT.skip.notIssue(n))
   if (issue.state !== "open") return skip(TEXT.skip.closed(n))
-  if (!hasAskLabel(issue.labels, config)) return skip(TEXT.skip.noLabel(n, label))
+  const way = wayOf(config, issue.labels)
+  if (way === "both") return skip(TEXT.skip.bothWays(n, askLabel(config), featureLabel(config)))
+  if (!way) return skip(TEXT.skip.noLabel(n, askLabel(config) || featureLabel(config)))
+  const label = labelOf(config, way)
   if (hasWorkLabel(names(issue.labels), config)) return skip(TEXT.skip.both(n, label))
-  const asked = whoAsked(io, { number: n, labels: issue.labels }, label)
+  const asked = whoAsked(io, { number: n, labels: issue.labels }, way)
   if (!asked.ok) return skip(asked.reason)
   const ev = { ...asked.event, id: Number(asked.event.id) }
   if (ev.id !== eventId) return skip(TEXT.skip.notLatest(eventId, ev.id))
@@ -140,6 +168,7 @@ export function prepare(opts, io) {
   const order = {
     v: 1,
     role: "ask",
+    ...(way === "feature" ? { kind: "feature" } : {}),
     cli: firstCli(config)?.cli || "",
     repo: key.repo,
     issue: n,
@@ -156,7 +185,7 @@ export function prepare(opts, io) {
   }
   // ---- the claim: the tick's, or (started by hand) one of our own, read back: the earliest wins ----
   if (!mine.length && !dry) {
-    const posted = gh.post(`issues/${n}/comments`, { body: claimBody(key, ev.by) })
+    const posted = gh.post(`issues/${n}/comments`, { body: claimBody(key, ev.by, way) })
     all = read()
     mine = askMarks(trustedComments(all, authors), key)
     if (mine[0] && String(mine[0].id) !== String(posted?.id)) {
@@ -167,6 +196,13 @@ export function prepare(opts, io) {
   }
   order.claim = Number(mine[0]?.id) || 0
   const x = writer(io, order)
+
+  // ---- a feature request whose spec is open already (a run that could not link it back): linked, no agent ----
+  if (way === "feature") {
+    const found = specOf(io, order)
+    if (found.error) return { go: false, result: x.fail(TEXT.feature.findFailed(found.error)) }
+    if (found.spec) return { go: false, result: x.linked(found.spec.number) }
+  }
 
   // ---- the day's limits: an unreadable ledger starts nothing that costs money ----
   let entries
@@ -187,13 +223,14 @@ export function prepare(opts, io) {
   if (!/^[0-9a-f]{40,64}$/.test(order.sha)) return { go: false, result: x.fail(TEXT.failure.base(config.base, order.sha || "none")) }
 
   order.prompt = buildAskPrompt({
-    template: io.fs.read(`${io.home}/prompts/ask.md`),
+    template: io.fs.read(`${io.home}/prompts/${way === "feature" ? "feature" : "ask"}.md`),
     issue: { number: n, title: issue.title, body: issue.body },
     comments: askInputs(all, { event: ev, authors }),
     by: ev.by,
     base: config.base,
     sha: order.sha,
     nonce: io.nonce(),
+    extra: way === "feature" ? { forbidden_paths: (config.risk?.forbidden || []).map((p) => `\`${p}\``).join(", ") } : {},
   })
   return { go: true, order }
 }
@@ -219,14 +256,15 @@ export async function agent(order, io) {
     } catch (e) {
       return { v: 1, order: orderId(order), error: "checkout", reason: firstLine(e) }
     }
+    const kind = order.kind === "feature" ? "feature" : "ask"
     const res = await io.agent({
       cli,
-      tag: "ask",
+      tag: kind,
       prompt: order.prompt,
       cwd: dir,
       model: firstCli(io.config)?.model || "",
       minutes: io.config.limits.reviewer_minutes,
-      schema: io.fs.read(`${io.home}/prompts/ask.schema.json`),
+      schema: io.fs.read(`${io.home}/prompts/${kind}.schema.json`),
       tools: "readonly",
       maxTurns: MAX_TURNS,
     })
@@ -279,13 +317,14 @@ export function publish(order, result, io) {
   }
 
   // ---- still the question that was asked: open, asked by the same event that still counts, not edited ----
+  const way = order.kind === "feature" ? "feature" : "ask"
   let stale = ""
   try {
     const issue = gh.get(`issues/${order.issue}`)
     if (issue?.state !== "open") stale = TEXT.stale.closed
-    else if (!hasAskLabel(issue.labels, io.config)) stale = TEXT.stale.label(x.label)
+    else if (!hasAskLabel(issue.labels, io.config, way)) stale = TEXT.stale.label(x.label)
     else {
-      const asked = whoAsked(io, { number: order.issue, labels: issue.labels }, x.label)
+      const asked = whoAsked(io, { number: order.issue, labels: issue.labels }, way)
       if (!asked.ok) stale = asked.reason
       else if (Number(asked.event.id) !== order.event) stale = TEXT.stale.again
       else if (issueDigest(issue) !== order.digest) stale = TEXT.stale.edited(x.label)
@@ -294,6 +333,7 @@ export function publish(order, result, io) {
     stale = TEXT.stale.unreadable(firstLine(e))
   }
   if (stale) return x.drop(stale, usage)
+  if (way === "feature") return publishFeature(order, r, x, io)
 
   const v = validateAsk(r.output)
   if (v.invalid) return x.fail(r.output ? v.invalid : TEXT.failure.noOutput(r.rc ?? "?"), usage)
@@ -313,9 +353,46 @@ export function publish(order, result, io) {
   return x.end("answered", "", { facts: checked.facts.length, unverified: checked.unverified.length, body })
 }
 
+// A feature request, answered and still the one that was asked: one question back on it, or the
+// spec issue written from the draft, checked, opened once for this label event, and linked.
+function publishFeature(order, r, x, io) {
+  const F = TEXT.feature
+  const usage = r.usage
+  const v = validateFeature(r.output)
+  if (v.invalid) return x.fail(r.output ? F.incomplete(v.invalid) : TEXT.failure.noOutput(r.rc ?? "?"), usage)
+  if (v.clarify !== undefined) {
+    x.settle(clarifyBody(x.key, { by: order.by, question: v.clarify, label: x.label }))
+    x.ledger("clarify", usage)
+    io.log(`ask #${order.issue}: one question asked back`)
+    return x.end("clarify", "")
+  }
+  const { title, body } = renderSpec(v.draft, { key: { repo: order.repo, origin: order.issue, event: order.event }, by: order.by, work: io.config.labels.work })
+  const problems = checkFeature(body, { isForbidden: (path) => forbiddenHits(io.config.risk, [{ path, status: "A" }]).length > 0 })
+  if (problems.length) return x.fail(F.unchecked(problems), usage)
+  if (order.dry) {
+    io.log(body)
+    return x.end("drafted", "")
+  }
+  // Opened already for this label event (a run that could not link it back, or the same run twice): that one.
+  const found = specOf(io, order)
+  if (found.error) return x.fail(F.findFailed(found.error), usage)
+  let spec = found.spec
+  if (!spec) {
+    try {
+      spec = io.gh.post("issues", { title, body })
+    } catch (e) {
+      return x.fail(F.createFailed(firstLine(e)), usage)
+    }
+    if (!Number.isInteger(spec?.number)) return x.fail(F.createFailed("no number came back"), usage)
+    io.log(`ask #${order.issue}: opened the spec #${spec.number}`)
+  }
+  x.ledger("drafted", usage)
+  return x.linked(spec.number)
+}
+
 // ---------- run ----------
 
-// opts: { issue, event, dry } -> { ok, issue, event, outcome: "skipped" | "failed" | "answered", ... }
+// opts: { issue, event, dry } -> { ok, issue, event, outcome: "skipped" | "failed" | "answered" | "clarify" | "drafted", ... }
 export async function run(opts, io) {
   const first = prepare(opts, io)
   if (!first.go) return first.result
@@ -325,24 +402,25 @@ export async function run(opts, io) {
 
 // ---------- for the tick ----------
 
-// The open issues that carry labels.ask, with what core/asks.mjs planAsks reads of them.
-// Nothing when labels.ask is not set. Reads only.
+// The open issues that carry labels.ask (or labels.feature), with what core/asks.mjs planAsks
+// reads of them. Nothing when neither is set. Reads only.
 export async function gatherAsks(io, problems = []) {
   const { gh, config } = io
-  const label = askLabel(config)
-  if (!label) return []
-  let list
-  try {
-    list = await gh.list(`issues?state=open&labels=${encodeURIComponent(label)}&per_page=100`)
-  } catch (e) {
-    problems.push(`${label}: ${firstLine(e)}`)
-    return []
+  const labels = [askLabel(config), featureLabel(config)].filter(Boolean)
+  if (!labels.length) return []
+  const found = new Map()
+  for (const label of labels) {
+    try {
+      for (const i of await gh.list(`issues?state=open&labels=${encodeURIComponent(label)}&per_page=100`)) if (!i.pull_request) found.set(i.number, i)
+    } catch (e) {
+      problems.push(`${label}: ${firstLine(e)}`)
+    }
   }
   const out = []
-  for (const i of list.filter((x) => !x.pull_request)) {
+  for (const i of [...found.values()].toSorted((a, b) => a.number - b.number)) {
     const q = { number: i.number, title: i.title || "", labels: names(i.labels), repo: gh.repo || io.env?.GITHUB_REPOSITORY || "", labeled: null, unreadable: false, comments: [] }
     try {
-      q.labeled = labeledEvents(await gh.list(`issues/${i.number}/events?per_page=100`), [label])
+      q.labeled = labeledEvents(await gh.list(`issues/${i.number}/events?per_page=100`), labels)
     } catch {
       // not readable: planAsks says who asked could not be read
     }

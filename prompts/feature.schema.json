@@ -1,0 +1,49 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["question", "missing", "title", "summary", "requirement", "criteria", "decisions", "out_of_scope", "current", "open", "rows", "risks"],
+  "properties": {
+    "question": { "type": "string", "description": "The one question to ask back when the request does not say what it is for, leaves a decision only an owner can take, or does not say how to tell it is done; \"\" when the draft is complete" },
+    "missing": {
+      "type": "array",
+      "description": "What the request does not say: goal, decision, acceptance; [] when nothing is missing",
+      "items": { "type": "string", "enum": ["goal", "decision", "acceptance"] }
+    },
+    "title": { "type": "string", "description": "The spec issue's title: what will be different, in a few words" },
+    "summary": { "type": "string", "description": "The plain-language brief with its bold labels, as the spec format asks; no code, no file names" },
+    "requirement": { "type": "string", "description": "Who wants what, and why; quote the request where you can" },
+    "criteria": { "type": "array", "items": { "type": "string" }, "description": "One checkable result per item, with how to check it" },
+    "decisions": {
+      "type": "array",
+      "description": "What was settled, each with where it comes from",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["text", "source"],
+        "properties": {
+          "text": { "type": "string", "description": "The decision, one sentence" },
+          "source": { "type": "string", "description": "Who settled it and where: the request, a comment by whom, the code" }
+        }
+      }
+    },
+    "out_of_scope": { "type": "array", "items": { "type": "string" }, "description": "What will not be done this time" },
+    "current": { "type": "array", "items": { "type": "string" }, "description": "How the code does it today, with file and line in backticks" },
+    "open": { "type": "array", "items": { "type": "string" }, "description": "Questions still open; [] for a complete draft" },
+    "rows": {
+      "type": "array",
+      "description": "The PR split: one pull request per row, in order",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["what", "where", "depends", "verify"],
+        "properties": {
+          "what": { "type": "string", "description": "What this row delivers" },
+          "where": { "type": "array", "items": { "type": "string" }, "description": "The main paths, from the repository root" },
+          "depends": { "type": "array", "items": { "type": "integer" }, "description": "Rows that must be merged first; [] for none" },
+          "verify": { "type": "string", "description": "The tests or steps for this row, and the criteria it covers" }
+        }
+      }
+    },
+    "risks": { "type": "array", "items": { "type": "string" }, "description": "Where it is easy to get wrong" }
+  }
+}

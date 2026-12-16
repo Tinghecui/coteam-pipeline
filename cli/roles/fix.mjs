@@ -20,6 +20,9 @@
 //   - refused before starting  -> a `skip` mark on the issue (or on the PR in rework mode)
 //   - started                  -> a ledger line with the outcome, the claim released, and a
 //                                 `result` mark on the issue (plus a `rework` mark on the PR)
+import { lockBody, specGate, specGateOn } from "../core/approval.mjs"
+import { featureLabel, hasAskLabel } from "../core/asks.mjs"
+import { isGeneratedSpec } from "../core/features.mjs"
 import { hasWorkLabel, workLabels } from "../core/config.mjs"
 import { commentsBefore, handedOver, issueDigest, labeledEvents, strictWork } from "../core/authorize.mjs"
 import { actionsRef, logTail } from "../core/ci-log.mjs"
@@ -52,7 +55,7 @@ const AGENT_OUTCOMES = new Set(["staged", "skipped", "unavailable", "cannot_fix"
 
 // Refusals that stay true until a person does something. The tick should stop dispatching
 // and put the item in front of an owner. The others pass by themselves.
-const PERMANENT = new Set(["closed", "not_issue", "no_label", "spec", "no_row", "row_done", "capped", "max_rework", "head_reworked", "not_ours", "pr_closed"])
+const PERMANENT = new Set(["closed", "not_issue", "no_label", "feature", "spec", "spec_frozen", "no_row", "row_done", "capped", "max_rework", "head_reworked", "not_ours", "pr_closed"])
 
 const tail = (r, n = 3000) => `${r.stdout || ""}\n${r.stderr || ""}`.trim().slice(-n)
 // Text from the agent or from a command's output, put into a comment: it must not be able to
@@ -163,6 +166,8 @@ function precheck(c) {
   if (issue.pull_request) return skip("not_issue", TEXT.notIssue(n))
   if (issue.state !== "open") return skip("closed", TEXT.closed(n))
   if (!hasWorkLabel(labelsOf(issue), config)) return skip("no_label", TEXT.noLabel(n, config.labels.work))
+  // A feature request is drafted into a spec of its own (labels.feature); never worked on as it is.
+  if (hasAskLabel(labelsOf(issue), config, "feature")) return skip("feature", TEXT.feature(n, featureLabel(config)))
   // authorize.work.strict: dispatched by the tick, started by hand or sent back for a rework,
   // the run starts only when someone who may put the work label on.
   let auth = null
@@ -172,6 +177,24 @@ function precheck(c) {
     auth = a.event
   }
   const comments = commentsOf(c, n)
+  // A spec drafted from a feature request (labels.feature; core/approval.mjs): only an owner's
+  // work label hands it over, never as a single task, never with open questions, and once its
+  // work started only while the version it started on still holds.
+  let gate = null
+  if (specGateOn(config) && isGeneratedSpec(issue, c.authors)) {
+    let labeled = null
+    try {
+      labeled = labeledEvents(gh.list(`issues/${n}/events?per_page=100`), workLabels(config))
+    } catch {
+      // not readable: specGate says so
+    }
+    const g = specGate(config, { ...issue, labels: labelsOf(issue), labeled, comments }, c.authors)
+    if (g.wait) return skip("spec_wait", g.text)
+    if (g.refused) return skip(g.why === "unapproved" ? "unauthorized" : "spec", g.text)
+    if (g.frozen) return skip("spec_frozen", g.text)
+    auth = g.approval
+    gate = g
+  }
   const spec = parseSpec(issue.body)
   let row = null
   let prComments = []
@@ -235,7 +258,7 @@ function precheck(c) {
   const claims = activeClaims(comments, { now })
   if (claims.length) return skip("claimed", TEXT.claimed(claims[0].run))
 
-  return { issue, comments, spec, row, pr, prComments, reviews, attempt, auth }
+  return { issue, comments, spec, row, pr, prComments, reviews, attempt, auth, gate }
 }
 
 // Say on the issue (or the PR, in rework mode) why the run did not start. Without it the
@@ -494,7 +517,7 @@ function plan(c, pre, order) {
     ...(c.conflictOnly ? { conflictOnly: true } : {}),
     prompt,
     pull: pr ? { title: String(pr.title || ""), body: String(pr.body || ""), draft: Boolean(pr.draft) } : null,
-    spec: row ? { rows: spec.rows.length, summary: spec.summary } : null,
+    spec: row ? { rows: spec.rows.length, summary: spec.summary, ...(pre.lock ? { lock: pre.lock } : {}) } : null,
     ...(pre.auth ? { auth: pre.auth, input: { issue: issueDigest(issue), comments: given.map((x) => x.id) } } : {}),
   })
   return null
@@ -514,12 +537,25 @@ export function prepare(opts, io) {
 
   // Claim: comment first, then read back. When two runs claim at once, the earliest comment wins.
   const what = pre.pr ? `PR #${c.prNo} (${item(c.issueNo, c.row)})` : item(c.issueNo, c.row)
-  const claimBody = `${mark("claim", { run: c.run, row: c.row })}\n${TEXT.claim(what, c.runUrl)}`
+  const claimBody = `${mark("claim", { run: c.run, row: c.row, ...(pre.gate ? { spec: pre.gate.digest } : {}) })}\n${TEXT.claim(what, c.runUrl)}`
   const claim = { id: comment(io.gh, c.issueNo, claimBody).id, body: claimBody }
   const first = activeClaims(commentsOf(c, c.issueNo), { now: io.now() })[0]
   if (first && String(first.id) !== String(claim.id)) {
     release(c, claim, TEXT.lostClaim(first.run))
     return stop(skipped(c, { why: "claimed", text: TEXT.claimed(first.run), permanent: false }))
+  }
+  // A drafted spec: the first claim records the version the work goes by; every later one goes by that record.
+  if (pre.gate) {
+    const l = pre.gate.lock
+    pre.lock = l ? { digest: l.digest, event: Number(l.event), issue: Number(l.issue), row: Number(l.row) } : { digest: pre.gate.digest, event: Number(pre.auth.id), issue: c.issueNo, row: c.row }
+    if (!l) {
+      try {
+        comment(io.gh, c.issueNo, lockBody({ ...pre.lock, by: pre.auth.by }))
+      } catch (e) {
+        release(c, claim, TEXT.released.skipped)
+        return stop(skipped(c, { why: "spec_lock", text: TEXT.specLock(c.issueNo, String(e?.message || e).split("\n")[0]), permanent: false }))
+      }
+    }
   }
 
   const order = { v: 1, role: "fix", cli: c.config.agents.executor, run: c.run, runUrl: c.runUrl, issue: c.issueNo, row: c.row, pr: c.prNo, sha: c.sha, attempt: pre.attempt, claim }
@@ -871,7 +907,7 @@ function land(c, order, out, bundle, dir) {
     }
   }
   try {
-    comment(gh, n, `${mark("result", { outcome: "pr", pr: created.number, row: c.row, run: c.run })}\n${TEXT.opened(created.number, item(n, c.row), draft)}`)
+    comment(gh, n, `${mark("result", { outcome: "pr", pr: created.number, row: c.row, run: c.run, ...(order.spec?.lock ? { spec: order.spec.lock.digest } : {}) })}\n${TEXT.opened(created.number, item(n, c.row), draft)}`)
   } catch (e) {
     io.log(`the comment on #${n} was not posted: ${e.message}`)
   }
@@ -891,6 +927,24 @@ function staleOrder(c, order) {
   }
   if (issue?.state !== "open") return TEXT.stale.closed(n)
   if (issueDigest(issue) !== order.input.issue) return TEXT.stale.changed(n)
+  // A drafted spec: still approved by an owner, by the same event, and still the version its work goes by.
+  if (order.spec?.lock) {
+    let labeled = null
+    try {
+      labeled = labeledEvents(c.gh.list(`issues/${n}/events?per_page=100`), workLabels(c.config))
+    } catch {
+      // not readable: specGate says so
+    }
+    let comments
+    try {
+      comments = commentsOf(c, n)
+    } catch (e) {
+      return TEXT.stale.unreadable(n, String(e?.message || e).split("\n")[0])
+    }
+    const g = specGate(c.config, { ...issue, labels: labelsOf(issue), labeled, comments }, c.authors)
+    if (!g.ok) return g.text
+    return g.lock?.digest === order.spec.lock.digest && String(g.approval.id) === String(order.auth.id) ? "" : TEXT.stale.relabelled(n)
+  }
   const a = handOver(c, issue)
   if (!a.ok) return TEXT.stale.revoked(n, a.reason)
   return String(a.event.id) === String(order.auth.id) ? "" : TEXT.stale.relabelled(n)

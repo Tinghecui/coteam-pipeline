@@ -1111,15 +1111,23 @@ the `v0.5.0` callers. `v0.6.0` adds optional keys that are all off by default:
 `stack.preview` (see [Screenshots of visible changes](#screenshots-of-visible-changes)),
 both off by default. `v0.7.1` has no new keys: taking the work label off an open
 issue now pauses the decision item about it instead of closing it (put the label back and it
-carries on). `v0.8.0` adds optional keys that are all off by default and need no new caller:
+carries on). `v0.8.0` adds optional keys, all off by default. These need no new caller:
 `language`, `labels.work_also`, a chain of reviewers in `agents.reviewer`, `review.shadow`,
-`hooks`, `ci.flaky_reruns`, `issues.followups` and `merge.act_on_recommendation` (see
+`hooks`, `ci.flaky_reruns`, `issues.followups`, `merge.act_on_recommendation`,
+`review.people`, `models.strict`, `authorize.work` and `when: added` in a risk rule (see
 [More than one reviewer](#more-than-one-reviewer-and-a-reviewer-of-your-own),
 [A second opinion](#a-second-opinion-on-pull-requests-that-are-not-the-pipelines),
 [Hooks](#hooks-rules-of-your-own), [A CI that fails now and then](#a-ci-that-fails-now-and-then),
-[Follow-ups](#follow-ups-that-do-not-get-lost) and
-[Level 2 without waiting](#level-2-without-waiting)); the hooks of a round also need
-`round_hooks: true` in the tick caller, as in the new template. The `clock` command can start
+[Follow-ups](#follow-ups-that-do-not-get-lost),
+[Level 2 without waiting](#level-2-without-waiting),
+[A review status](#a-review-status-on-pull-requests-people-open),
+[Use Codex](#use-codex-as-the-executor-or-the-reviewer) for `models.strict`, and
+`templates/pipeline.yml` for the last two); the hooks of a round also need
+`round_hooks: true` in the tick caller, and `review.people` reviews a pull request as soon as
+it is opened only with `opened` and `reopened` among the tick caller's `pull_request` types
+(otherwise in a later round), both as in the new template. `labels.ask` and `labels.feature`
+(see `templates/pipeline.yml`) need `owners` and a new caller: copy
+`templates/workflows/pipeline-ask.yml` too. The `clock` command can start
 rounds from a machine of your own ([A clock of your own](#a-clock-of-your-own)).
 
 **What to do with this:**

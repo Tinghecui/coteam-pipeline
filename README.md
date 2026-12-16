@@ -70,8 +70,14 @@ yet.
 reviewers (one of them may be a command of the team's own), a second opinion on pull requests
 the pipeline did not open, hooks that can make the pipeline stricter at fixed moments,
 reruns of a flaky CI, follow-up issues after a merge, level 2 carried out at once, more work
-labels, Simplified Chinese, and a clock on a machine of one's own. So far it is tested in the
-test suite; the demonstration repository has not run this release yet.
+labels, Simplified Chinese, and a clock on a machine of one's own. It also adds, off by
+default as well: an agent with read-only tools, started by a label, that answers a question
+about the code in a comment or drafts a feature request into a spec issue (a spec an owner
+has approved is then held to that version); work handed over only by the label of an owner
+or someone listed, and held to the issue as it was then; a review, as their commit status, of
+pull requests people open; the writer and the reviewer kept apart by the models they are set
+to run rather than by their CLIs; and risk rules for the files a change adds. So far it is
+tested in the test suite; the demonstration repository has not run this release yet.
 
 What has not been verified: a codebase of real size, or any stack but a small Node
 project; a repository owned by an organisation; answers by people who are not owners and

@@ -15,6 +15,7 @@ import { lockBody, specGate } from "../cli/core/approval.mjs"
 import { issueDigest } from "../cli/core/authorize.mjs"
 import { DEFAULTS } from "../cli/core/config.mjs"
 import { specMark } from "../cli/core/features.mjs"
+import { orderId } from "../cli/core/handoff.mjs"
 import { findMarks, mark, parseMark } from "../cli/core/marks.mjs"
 import { planTick } from "../cli/core/plan.mjs"
 import { makeGit } from "../cli/io/git.mjs"
@@ -540,4 +541,30 @@ test("the spec edited, or its approval taken back, while the reviewer runs: publ
   assert.deepEqual([res.outcome, res.verdict, res.state], ["reviewed", "approve", "success"])
   const comment = r.writes.find(([m, p]) => m === "POST" && p === "issues/50/comments")
   assert.equal(parseMark("review", comment[2].body).verdict, "approve")
+})
+
+test("the spec frozen while the reviewer ran, whatever the reviewer left: no result, a failed checkout, a hook that failed, a timeout, an outage, a rejection: no review comment, no failure counted, no label; the status says why", () => {
+  const verdict = (o) => ({ verdict: "reject", level: 0, problems: [{ kind: "logic", where: "src/server/account.js", what: "off by one" }], followups: [], summary: "No.", ...o })
+  const usage = { turns: 9, usd: 0.31, models: ["m-review"] }
+  const results = {
+    "no result": [() => null, []],
+    "checkout failed": [(id) => ({ v: 1, order: id, error: "checkout", reason: "fetch failed" }), []],
+    "hook failed": [(id) => ({ v: 1, order: id, error: "hook", reason: "the review_extra hook failed", usage }), ["stale"]],
+    "timed out": [(id) => ({ v: 1, order: id, rc: 124, output: null, usage }), ["stale"]],
+    "not usable": [(id) => ({ v: 1, order: id, rc: 1, output: null, usage: { turns: 0, usd: 0, models: [], unavailable: "quota" } }), ["unavailable"]],
+    rejected: [(id) => ({ v: 1, order: id, rc: 0, output: verdict(), usage }), ["stale"]],
+  }
+  for (const [name, [result, ledger]] of Object.entries(results)) {
+    const r = reviewRun()
+    const order = JSON.parse(JSON.stringify(reviewPrepare({ pr: 50 }, r.io).order))
+    r.s.spec.body = `${BODY}\nAlso for teams.`
+    const before = r.writes.length
+    const made = result(orderId(order))
+    const res = reviewPublish(order, made === null ? null : JSON.stringify(made), r.io)
+    const after = r.writes.slice(before)
+    assert.deepEqual([res.outcome, res.sha], ["skipped", SHA1], name)
+    assert.match(res.reason, /changed after the work started/, name)
+    assert.deepEqual(after.filter(([m]) => m !== "LEDGER").map(([m, p, b]) => [m, p, b?.state]), [["POST", `statuses/${SHA1}`, "pending"]], name)
+    assert.deepEqual(after.filter(([m]) => m === "LEDGER").map(([, e]) => e.outcome), ledger, name)
+  }
 })

@@ -576,6 +576,19 @@ export function publish(order, result, io) {
   const handsOver = order.last === false
   const cleaned = cleanResult(result)
   const r = cleaned && cleaned.order === orderId(order) ? cleaned : null
+  // A row of a drafted spec: the version its work started on has to hold still, whatever the
+  // reviewer left. Changed, no longer approved or not readable while the reviewer ran: no review
+  // comment, no failure counted, no level label and nothing approved; the status says why, and
+  // the ledger has the run when it cost something (or the outage, for the cooldown).
+  const bound = order.shadow || order.people ? null : specHold(io, { issue: order.issue, row: order.row })
+  if (bound?.hold) {
+    io.log(`review #${order.pr}: not posted, ${bound.hold}`)
+    x.setStatus("pending", bound.hold)
+    const spent = r?.usage
+    if (spent?.unavailable) x.ledger("unavailable", spent)
+    else if (spent && (spent.turns > 0 || spent.usd > 0)) x.ledger("stale", spent)
+    return { ok: !x.errors.length, pr: order.pr, sha: order.sha, outcome: "skipped", reason: bound.hold, errors: x.errors }
+  }
   if (!r && !handsOver) return x.fail(TEXT.failure.noResult, { level })
   if (r?.error === "checkout") return x.fail(TEXT.failure.checkout(plain(r.reason)))
   // The reviewer answered and the repository's hook failed: not the reviewer's doing, so no
@@ -598,16 +611,6 @@ export function publish(order, result, io) {
     const res = x.fail(failure, { level, usage, unavailable })
     x.ledger(unavailable ? "unavailable" : "failed", unavailable ? { ...usage, unavailable } : usage)
     return { ...res, ok: !x.errors.length, errors: x.errors }
-  }
-  // A row of a drafted spec: the version its work started on has to hold still. Changed, no
-  // longer approved or not readable while the reviewer ran: no verdict is posted and nothing is
-  // approved; the status says why, the run is in the ledger.
-  const bound = order.shadow || order.people ? null : specHold(io, { issue: order.issue, row: order.row })
-  if (bound?.hold) {
-    io.log(`review #${order.pr}: not posted, ${bound.hold}`)
-    x.setStatus("pending", bound.hold)
-    x.ledger("stale", usage)
-    return { ok: !x.errors.length, pr: order.pr, sha: order.sha, outcome: "skipped", reason: bound.hold, errors: x.errors }
   }
   // A result with a non-zero exit (say, the turn limit hit after the answer) is still a result.
   return x.conclude(order, { out: r.output, usage, ran: true })

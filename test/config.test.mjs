@@ -189,7 +189,7 @@ test("v0.4 keys: which CLI writes and which reviews; a preset's Claude models ar
   // the startup preset names Claude models; moving the reviewer to Codex drops its model, not the executor's
   const split = loadConfig("version: 1\npreset: startup\nagents:\n  reviewer: codex\n", startup)
   assert.deepEqual(split.agents, { executor: "claude", reviewer: "codex" })
-  assert.deepEqual(split.models, { executor: "claude-opus-5-5", reviewer: "" })
+  assert.deepEqual(split.models, { executor: "claude-opus-5-5", reviewer: "", strict: false, aliases: {} })
   // a model named in the user's own file is kept
   assert.equal(loadConfig("version: 1\npreset: startup\nagents:\n  reviewer: codex\nmodels:\n  reviewer: gpt-6-sol\n", startup).models.reviewer, "gpt-6-sol")
   // naming the CLI the preset already uses moves nothing

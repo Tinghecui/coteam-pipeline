@@ -367,6 +367,18 @@ export const REVIEW_TEXT = {
   sameAuthor: (name, level) => `**级别升到 ${level}**：这个改动是 ${name} 写的，也是 ${name} 审的。\`review.independent\` 要求审的和写的不是同一个，而链上排在它前面的审查员这次用不了。`,
   sameAuthorAsk: (name) => `这个改动的写和审是同一个智能体（${name}），因为第一个审查员用不了。就这样合并吗？`,
   standIn: (name, skipped) => `**这次由 ${name} 审**，顶替 ${skipped.map((k) => `${k.name}（现在用不了：${k.reason}${k.until ? `，${k.until} 以后再试` : ""}）`).join("、")}。`,
+  // models.strict：预期谁跑哪个模型，以及审查员的 CLI 自己报的是什么（自报不算证明）。
+  models: {
+    line: (writer, reviewer, expected, reported) =>
+      `**模型**（\`models.strict\`）：写的是 \`${writer}\`（配置）；审的是 ${reviewer}，预期跑 \`${expected}\`（配置）；${reported.length ? `它的 CLI 自报 ${reported.map((m) => `\`${m}\``).join("、")}（未核实）` : "它的 CLI 没报模型：按配置判断"}。`,
+    held: (why) => `**不算独立的通过**：${why}。级别至少 2，由负责人放行这个提交：不会按推荐或到时默认合并。`,
+    why: {
+      same: (model) => `审查员预期跑的就是写的那个模型（${model}）`,
+      writer: (model) => `它的 CLI 自报跑的是 ${model}，也就是写的那个模型`,
+      other: (models, expected) => `它的 CLI 自报跑的是 ${models}，不是预期的 ${expected}`,
+    },
+    ask: (why) => `这次审查不算独立：${why}。就这样放行这个提交吗？`,
+  },
   ask: "**要负责人定的**",
   noAsk: "（审查员没说要看什么；请读上面它的总结和改动）",
   options: "**选项**",
@@ -510,6 +522,7 @@ export const PLAN_TEXT = {
     overlap: (files) => `基础分支也改了这个 PR 改的文件（${files.slice(0, 5).join("、")}${files.length > 5 ? "……" : ""}）`,
     changed: () => "这个 PR 自己的改动和审过的不一样了",
     unreadable: () => "这两个提交比不出来",
+    held: () => "那次审查和写的模型不算独立",
   },
   // 看板上每件事一句话（core/board.mjs）：到哪一步了、在等什么。
   board: {

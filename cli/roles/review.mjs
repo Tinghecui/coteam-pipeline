@@ -28,7 +28,7 @@ import { classifyPaths, nameStatus, pathLevel, withPatches } from "../core/polic
 import { cleanPreviews, PREVIEW_DIR, previewBranch, previewFolder } from "../core/previews.mjs"
 import { buildReviewPrompt } from "../core/prompts.mjs"
 import { reviewComment, TEXT } from "../core/review-comment.mjs"
-import { pickReviewer, reviewerChain } from "../core/reviewers.mjs"
+import { modelCheck, modelId, pickIndependent, pickReviewer, reviewerChain } from "../core/reviewers.mjs"
 import { parseSpec } from "../core/spec.mjs"
 import { load as loadShots } from "./preview-store.mjs"
 
@@ -152,6 +152,16 @@ function writer(io, o) {
     if (v.downgraded) io.log(`review #${number}: not taken as an approval: ${v.downgraded}`)
     let d = decide({ config, out: v.out, pathLevel: byPath })
     let judged = v.out
+    // models.strict (prepare put the expected models in the order): a review that is not
+    // independent of the writer's model is no approval. A rejection stands; anything else waits
+    // for an owner at SAME_AUTHOR_LEVEL at least, with no option that could apply by itself.
+    const check = ran && o.models ? modelCheck({ ...o.models, reported: usage?.models || [], aliases: config.models?.aliases }) : null
+    const models = check && { ...o.models, reviewer: linkOf().name, reported: usage?.models || [], held: check.held, why: check.held ? TEXT.models.why[check.why](check.model, o.models.expected) : "" }
+    if (check?.held) {
+      if (d.verdict === "approve") judged = { ...judged, verdict: "needs_human", ask: TEXT.models.ask(models.why) }
+      d = { ...reviewDecision({ config, out: judged, pathLevel: d.level < SAME_AUTHOR_LEVEL ? SAME_AUTHOR_LEVEL : byPath }), pathLevel: d.pathLevel }
+      io.log(`review #${number}: not an independent review (${models.why}): ${d.verdict}, level ${d.level}, for an owner`)
+    }
     // review.independent with a chain: a stand-in that is the CLI that wrote the change did
     // the review. Its word is taken, but not for an unattended merge at the lowest levels:
     // the level is at least SAME_AUTHOR_LEVEL, so the merge follows the rule for that level
@@ -171,6 +181,7 @@ function writer(io, o) {
     // comment, status, label, ledger
     const body = reviewComment(d, judged, {
       ...(raised ? { sameAuthor } : {}),
+      ...(models ? { models } : {}),
       shadow,
       people,
       sha,
@@ -324,13 +335,22 @@ export function prepare(opts, io) {
     io.log(`review #${number}: ledger not readable (${firstLine(e)}), the daily limit is not checked`)
   }
   // Which reviewer: the first of the chain that is not cooling down after it could not be used.
+  // models.strict, on the pipeline's own pull requests only (a person's has no executor model):
+  // one expected to run the writer's model reviews only when no other can now. The writer is
+  // the executor the base branch's config names, which writes every head of these pull requests.
   const chain = reviewerChain(config)
-  const pick = pickReviewer(chain, entries, io.now())
+  const writerModel = kind === "managed" && config.models?.strict === true ? String(config.models.executor || "") : null
+  const sameAsWriter = (l) => modelId(l.model, config.models.aliases) === modelId(writerModel, config.models.aliases)
+  const pick = writerModel === null ? pickReviewer(chain, entries, io.now()) : pickIndependent(chain, entries, io.now(), sameAsWriter)
   order.link = pick.link
   order.cli = pick.link.cli || ""
   order.last = pick.last
   order.skipped = pick.skipped
   if (pick.skipped.length) io.log(`review #${number}: ${pick.link.name} reviews; not usable now: ${pick.skipped.map((k) => `${k.name} (${k.reason}, until ${k.until})`).join(", ")}`)
+  if (writerModel !== null) {
+    order.models = { writer: writerModel, expected: pick.link.model }
+    if (sameAsWriter(pick.link)) io.log(`review #${number}: ${pick.link.name} is expected to run the writer's model (${writerModel}); what it finds is put to an owner`)
+  }
   const b = budget(entries, { issue: -1, limits: config.limits, now: io.now() })
   if (!b.ok && shadowOn) return skip(TEXT.failure.budget(b.reason), { sha })
   if (!b.ok) return stop(x.fail(TEXT.failure.budget(b.reason), { unavailable: "budget" }))

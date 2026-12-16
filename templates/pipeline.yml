@@ -79,6 +79,13 @@ stack:
 # models:
 #   executor: claude-opus-5-5
 #   reviewer: claude-opus-5-5
+#   # true: writing and reviewing count as independent by these models, not by the CLIs. Every
+#   # model must then be named (in a list of reviewers, each one's), the first reviewer's must not
+#   # be the executor's, and what a reviewer of the executor's model finds waits for an owner.
+#   strict: false
+#   # Names that are one model; nothing else makes two names the same model.
+#   aliases:
+#     claude-opus-5-5: [claude-opus-5-5-20261101]
 
 # A reviewer that is the same CLI as the executor tends to agree with it.
 # true: refuse to run with the same CLI on both sides.

@@ -835,12 +835,15 @@ export function planTick(state, config, now = new Date()) {
     // -- the head only merged the base branch into the reviewed commit: the review carries over --
     const carry = config.merge.require_up_to_date ? pr.carry : null
     if (!reviewed && st !== "success" && carry?.from && carry.from !== head && !fixRunning) {
-      if (carry.ok) {
+      // models.strict: a review that was not independent of the writer's model, or an owner's
+      // release of that commit, says nothing about this one.
+      const notIndependent = Boolean(carry.mark?.models?.held)
+      if (carry.ok && !notIndependent) {
         out.carry = { pr: n, sha: head, from: carry.from, mark: carry.mark || {}, status: carry.status || {} }
         out.show = { state: "checks", text: B.carried(carry.from.slice(0, 7)) }
         return out
       }
-      out.notes.push(TEXT.note.notCarried(n, carry.from.slice(0, 7), TEXT.carry[carry.why]?.(carry.files || []) || carry.why))
+      out.notes.push(TEXT.note.notCarried(n, carry.from.slice(0, 7), carry.ok ? TEXT.carry.held() : TEXT.carry[carry.why]?.(carry.files || []) || carry.why))
     }
 
     // -- has the head been reviewed? --
@@ -878,7 +881,12 @@ export function planTick(state, config, now = new Date()) {
 
     // -- reviewed (or released by an owner): merge, or wait for a person --
     const level = reviewed ? levelOr3(reviewed.level) : 3
-    if (st === "success" && !draft) {
+    // models.strict: a review that was not independent of the writer's model is released by an
+    // owner's word on this very commit (an answer or the label), never by a success status alone
+    // (one set before that review, or by a default).
+    const ownersWord = Boolean(lastD) && lastD.payload.action === "merge" && (Boolean(lastD.virtual) || lastD.payload.sha === head) && (lastD.virtual ? lastD.how : lastD.payload.how) !== "default"
+    const ownerOnly = Boolean(reviewMark?.models?.held) && !ownersWord
+    if (st === "success" && !draft && !ownerOnly) {
       // No check at all on the head: green only when the repository runs none. Without being
       // told, that is assumed once the head has been quiet for a while after its review.
       const quiet = released ? 0 : nowMs - ms(reviewed?.at || lastD?.at || nowIso)

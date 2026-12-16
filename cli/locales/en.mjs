@@ -402,6 +402,18 @@ export const REVIEW_TEXT = {
   sameAuthorAsk: (name) => `This change was written and reviewed by the same agent (${name}), because the first reviewer could not be used. Merge it as it is?`,
   // A chain of reviewers: this one reviewed in place of the ones before it. skipped: [{ name, reason, until }]
   standIn: (name, skipped) => `**Reviewed by ${name}**, standing in for ${skipped.map((k) => `${k.name} (cannot be used: ${k.reason}${k.until ? `, tried again after ${k.until}` : ""})`).join(", ")}.`,
+  // models.strict: what was expected of whom, and what the reviewer's CLI said (a report is no proof).
+  models: {
+    line: (writer, reviewer, expected, reported) =>
+      `**Models** (\`models.strict\`): written by \`${writer}\` (configured); reviewed by ${reviewer}, expected to run \`${expected}\` (configured); ${reported.length ? `its CLI reported ${reported.map((m) => `\`${m}\``).join(", ")} (not verified)` : "its CLI reported no model: judged by the configured ones"}.`,
+    held: (why) => `**Not taken as an independent approval**: ${why}. The level is 2 at least and an owner releases this commit: it is never merged on a recommendation or by default.`,
+    why: {
+      same: (model) => `the reviewer is expected to run the writer's model (${model})`,
+      writer: (model) => `its CLI reported running ${model}, the writer's model`,
+      other: (models, expected) => `its CLI reported running ${models}, not the expected ${expected}`,
+    },
+    ask: (why) => `This review does not count as independent: ${why}. Release this commit as it is?`,
+  },
   ask: "**For the owner to decide**",
   noAsk: "(the reviewer did not say what to look at; read its summary above and the changes)",
   options: "**Options**",
@@ -557,6 +569,7 @@ export const PLAN_TEXT = {
     overlap: (files) => `the base branch changed files this pull request changes too (${files.slice(0, 5).join(", ")}${files.length > 5 ? ", ..." : ""})`,
     changed: () => "the pull request's own changes differ from what was reviewed",
     unreadable: () => "the commits could not be compared",
+    held: () => "that review did not count as independent of the writer's model",
   },
   // One sentence per piece of work on the status board (core/board.mjs): where it is and what it waits for.
   board: {

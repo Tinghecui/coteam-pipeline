@@ -255,6 +255,17 @@ test("happy path: branch, agent, checks, commit by the role, push, PR, ledger, c
   assert.equal(w.marks("skip", 5).length, 0)
 })
 
+test("the ledger line of a run names the model it was expected to run (models.executor) next to the one it reported; none when the config names none", async () => {
+  const w = world()
+  w.config.models = { ...w.config.models, executor: "model-x" }
+  const res = await run({ issue: 5 }, w.io)
+  assert.equal(res.outcome, "pr")
+  assert.deepEqual([w.entries.at(-1).model, w.entries.at(-1).expected], ["model-a", "model-x"])
+  const plain = world()
+  await run({ issue: 5 }, plain.io)
+  assert.equal(Object.hasOwn(plain.entries.at(-1), "expected"), false)
+})
+
 test("a level 3 path opens the PR as a draft", async () => {
   const w = world()
   w.agent = (cwd) => put(cwd, "src/auth/login.js", "// changed\n")

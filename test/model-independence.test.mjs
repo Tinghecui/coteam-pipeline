@@ -301,6 +301,27 @@ test("a rework makes a new commit: it is judged again, by the reviewer that can 
   assert.deepEqual([fresh.f.calls.agent[0].cli, fresh.r.sha, fresh.r.state, fresh.f.mark().models.held], ["codex", NEWER, "success", ""])
 })
 
+test("the writer's model is the one the executor was expected to run when it last wrote this pull request (its ledger line); with no such line, the config's", async () => {
+  // The head was written while the base named claude-opus-5-5 for the executor. Since then the
+  // base swapped: the executor runs gpt-6, and the first reviewer is claude on claude-opus-5-5.
+  const cfg = strict("  executor: codex\n  reviewer:\n    - cli: claude\n      model: claude-opus-5-5\n    - command: .coteam/hooks/gem.sh\n      name: gem\n      model: gem-3\n", "  executor: gpt-6\n")
+  const wrote = (o = {}) => ({ at: "2026-01-10T09:00:00Z", role: "executor", agent: "claude", issue: 12, row: null, pr: 7, run: "41", outcome: "pr", turns: 9, usd: 1, model: "claude-haiku-4-5", expected: "claude-opus-5-5", ...o })
+  const recorded = await review({ cfg, ledger: [wrote()], result: fromCommand(verdict(), "", "gem-3") })
+  assert.deepEqual([recorded.f.calls.agent[0].command, recorded.r.state], [".coteam/hooks/gem.sh", "success"])
+  assert.deepEqual([recorded.f.mark().models.writer, recorded.f.mark().reviewer, recorded.f.mark().instead_of], ["claude-opus-5-5", "gem", ["claude"]])
+  // the rework that wrote the head counts, not the run that opened the pull request
+  const reworked = await review({ cfg, ledger: [wrote(), wrote({ at: "2026-01-10T10:00:00Z", outcome: "rework", expected: "gpt-6" })], result: fromClaude(verdict(), ["claude-opus-5-5"]) })
+  assert.deepEqual([reworked.f.calls.agent[0].cli, reworked.f.mark().models.writer, reworked.f.mark().models.held], ["claude", "gpt-6", ""])
+  // a conflict resolved by hooks.resolve_conflict wrote nothing of its own; another pull request's
+  // line and a run that pushed nothing say nothing about this head
+  const others = [wrote(), wrote({ at: "2026-01-10T10:00:00Z", outcome: "rework", by: "hook", expected: "gpt-6" }), wrote({ pr: 8, expected: "gpt-6" }), wrote({ outcome: "checks_failed", expected: "gpt-6" })]
+  const hook = await review({ cfg, ledger: others, result: fromCommand(verdict(), "", "gem-3") })
+  assert.deepEqual([hook.f.calls.agent[0].command, hook.f.mark().models.writer], [".coteam/hooks/gem.sh", "claude-opus-5-5"])
+  // no line that says (written before the ledger kept it, or not readable): the config's executor
+  const none = await review({ cfg, ledger: [wrote({ expected: undefined })], result: fromClaude(verdict(), ["claude-opus-5-5"]) })
+  assert.deepEqual([none.f.calls.agent[0].cli, none.f.mark().models.writer], ["claude", "gpt-6"])
+})
+
 // ---------- what the tick makes of it ----------
 
 const PNOW = new Date("2026-11-16T04:00:00Z")

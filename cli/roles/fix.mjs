@@ -1045,6 +1045,8 @@ function finish(c, order, res) {
     turns: usage.turns || 0,
     usd: usage.usd || 0,
     model: usage.models?.[0] || c.config.models.executor || "",
+    // The model it was expected to run: what the review's models.strict holds the head it wrote to.
+    ...(c.config.models.executor ? { expected: c.config.models.executor } : {}),
     ...(usage.unavailable ? { unavailable: usage.unavailable, ...(usage.resets_at ? { resets_at: usage.resets_at } : {}) } : {}),
   }
   let ledgerError = ""

@@ -68,6 +68,14 @@ function fetchMerge(io, git, pr) {
   return false
 }
 
+// The model the executor was expected to run when it last wrote pull request `pr` (the `expected`
+// of its ledger line: a pull request opened or reworked; a conflict resolved by
+// hooks.resolve_conflict writes nothing of its own). "" when no line says.
+function writtenBy(entries, pr) {
+  const wrote = (entries || []).filter((e) => e?.role === "executor" && Number(e.pr) === pr && (e.outcome === "pr" || e.outcome === "rework") && e.by !== "hook")
+  return String(wrote.toSorted((a, b) => Date.parse(a.at) - Date.parse(b.at)).at(-1)?.expected || "")
+}
+
 // Text from the agent's job that ends up in a comment or a status: one line, and not able to
 // write a mark (marks are HTML comments, believed by who posted them).
 const plain = (s) => String(s || "").replace(/\s+/g, " ").replace(/<!--/g, "&lt;!--").trim().slice(0, 300)
@@ -341,10 +349,11 @@ export function prepare(opts, io) {
   }
   // Which reviewer: the first of the chain that is not cooling down after it could not be used.
   // models.strict, on the pipeline's own pull requests only (a person's has no executor model):
-  // one expected to run the writer's model reviews only when no other can now. The writer is
-  // the executor the base branch's config names, which writes every head of these pull requests.
+  // one expected to run the writer's model reviews only when no other can now. The writer's model
+  // is the one the executor was expected to run when it last wrote this pull request (its ledger
+  // line), or the one the base branch's config names now when no line says.
   const chain = reviewerChain(config)
-  const writerModel = kind === "managed" && config.models?.strict === true ? String(config.models.executor || "") : null
+  const writerModel = kind === "managed" && config.models?.strict === true ? writtenBy(entries, number) || String(config.models.executor || "") : null
   const sameAsWriter = (l) => modelId(l.model, config.models.aliases) === modelId(writerModel, config.models.aliases)
   const pick = writerModel === null ? pickReviewer(chain, entries, io.now()) : pickIndependent(chain, entries, io.now(), sameAsWriter)
   order.link = pick.link

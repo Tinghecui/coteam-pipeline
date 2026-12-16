@@ -1,6 +1,8 @@
 // The ledger: `ledger.jsonl` on the `pipeline/ledger` branch, one JSON object per agent run:
 //   { at, role: "executor"|"reviewer"|"answerer"|"ask", agent: "claude"|"codex", issue, row, pr, run, outcome, turns, usd, model, merged? }
 // (`agent` is missing on lines written before v0.4.0: those were all Claude Code.)
+// An executor line also has `expected` (models.executor, the model the run was expected to run)
+// when the config names one; `model` is the one it reported first.
 // plus, when the agent CLI could not be used at all (outcome "unavailable"):
 //   { unavailable: <reason code>, resets_at?: <ISO time> }
 // Budgets and the cooldown are computed from it; nothing here reads or writes the file.

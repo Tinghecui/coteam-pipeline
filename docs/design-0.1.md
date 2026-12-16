@@ -140,7 +140,7 @@ alone in both cases. Order of comments is `isAfter` (time, then comment id) for 
 `ledger.jsonl`, one JSON object per line:
 `{at, role: "executor"|"reviewer", issue, row, pr, run, outcome, turns, usd, model, merged?}`.
 Executor outcomes: `pr`, `rework`, `cannot_fix`, `forbidden`, `checks_failed`, `conflict`, `failed`,
-`unavailable`. `unavailable` (and `skipped` / `dry`, for which no line is written today) never
+`stale` (authorize.work: the issue changed or was handed over again before the push), `unavailable`. `unavailable` (and `skipped` / `dry`, for which no line is written today) never
 count against an issue: `countedRuns(entries, {issue,row,since})` is the one count the tick and
 the executor share. Reviewer outcomes: the verdict, `failed`, `unavailable`.
 `parseLedger(text)`, `budget(entries, {issue,row,limits,now}) -> {ok, reason}`,

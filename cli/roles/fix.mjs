@@ -20,7 +20,8 @@
 //   - refused before starting  -> a `skip` mark on the issue (or on the PR in rework mode)
 //   - started                  -> a ledger line with the outcome, the claim released, and a
 //                                 `result` mark on the issue (plus a `rework` mark on the PR)
-import { hasWorkLabel } from "../core/config.mjs"
+import { hasWorkLabel, workLabels } from "../core/config.mjs"
+import { commentsBefore, handedOver, issueDigest, labeledEvents, strictWork } from "../core/authorize.mjs"
 import { actionsRef, logTail } from "../core/ci-log.mjs"
 import { ciRuns, isBaseCheck } from "../core/decide.mjs"
 import { cleanResult, orderId } from "../core/handoff.mjs"
@@ -122,6 +123,17 @@ function reviewsOf(c, prComments) {
 }
 const comment = (gh, n, body) => gh.post(`issues/${n}/comments`, { body })
 const labelsOf = (x) => (x?.labels || []).map((l) => (typeof l === "string" ? l : l?.name))
+// authorize.work: who handed issue n over, as GitHub says now (core/authorize.mjs). Events that
+// cannot be read hand nothing over.
+function handOver(c, issue) {
+  let labeled = null
+  try {
+    labeled = labeledEvents(c.gh.list(`issues/${c.issueNo}/events?per_page=100`), workLabels(c.config))
+  } catch {
+    // not readable: not handed over
+  }
+  return handedOver(c.config, { number: c.issueNo, labels: labelsOf(issue), labeled }, c.authors)
+}
 const names = (z) => String(z || "").split("\0").filter(Boolean)
 const iso = (d) => d.toISOString().replace(/\.\d{3}Z$/, "Z")
 
@@ -151,6 +163,14 @@ function precheck(c) {
   if (issue.pull_request) return skip("not_issue", TEXT.notIssue(n))
   if (issue.state !== "open") return skip("closed", TEXT.closed(n))
   if (!hasWorkLabel(labelsOf(issue), config)) return skip("no_label", TEXT.noLabel(n, config.labels.work))
+  // authorize.work.strict: dispatched by the tick, started by hand or sent back for a rework,
+  // the run starts only when someone who may put the work label on.
+  let auth = null
+  if (strictWork(config)) {
+    const a = handOver(c, issue)
+    if (!a.ok) return skip("unauthorized", TEXT.unauthorized(n, a.reason))
+    auth = a.event
+  }
   const comments = commentsOf(c, n)
   const spec = parseSpec(issue.body)
   let row = null
@@ -215,7 +235,7 @@ function precheck(c) {
   const claims = activeClaims(comments, { now })
   if (claims.length) return skip("claimed", TEXT.claimed(claims[0].run))
 
-  return { issue, comments, spec, row, pr, prComments, reviews, attempt }
+  return { issue, comments, spec, row, pr, prComments, reviews, attempt, auth }
 }
 
 // Say on the issue (or the PR, in rework mode) why the run did not start. Without it the
@@ -450,11 +470,14 @@ function plan(c, pre, order) {
     if (git.remote(["ls-remote", git.url, `refs/heads/${branch}`]).trim()) branch = `${branch}-${c.run}`
   }
 
+  // authorize.work: the agent reads the comments the hand-over covers, and the order records
+  // who handed the issue over and what of it was given (publish checks both again).
+  const given = pre.auth ? commentsBefore(pre.comments, pre.auth, c.authors) : pre.comments
   const prompt = buildExecutorPrompt({
     template: io.fs.read(`${io.home}/prompts/executor.md`),
     config,
     issue,
-    comments: pre.comments,
+    comments: given,
     spec: row ? spec : null,
     row,
     branch,
@@ -472,6 +495,7 @@ function plan(c, pre, order) {
     prompt,
     pull: pr ? { title: String(pr.title || ""), body: String(pr.body || ""), draft: Boolean(pr.draft) } : null,
     spec: row ? { rows: spec.rows.length, summary: spec.summary } : null,
+    ...(pre.auth ? { auth: pre.auth, input: { issue: issueDigest(issue), comments: given.map((x) => x.id) } } : {}),
   })
   return null
 }
@@ -749,6 +773,13 @@ function land(c, order, out, bundle, dir) {
   const files = changed.map((f) => f.path)
   const hits = forbiddenHits(config.risk, changed)
   if (hits.length) return { outcome: "forbidden", reason: TEXT.forbidden(hits) }
+  // authorize.work: read again right before the push. The result goes only while the issue is
+  // open, says what the run was given and is handed over by the same label; otherwise it is
+  // thrown away (what the run cost is still recorded).
+  if (order.auth || strictWork(config)) {
+    const stale = staleOrder(c, order)
+    if (stale) return { outcome: "stale", reason: stale }
+  }
 
   // A plain push: never forced, so a branch someone else pushed to in the meantime refuses it.
   const push = git.tryRemote([...NO_HOOKS, "push", "-q", git.url, `${head}:refs/heads/${branch}`])
@@ -845,6 +876,24 @@ function land(c, order, out, bundle, dir) {
     io.log(`the comment on #${n} was not posted: ${e.message}`)
   }
   return { outcome: "pr", pr: created.number, ...done }
+}
+
+// Why the order no longer holds ("" = it does): the issue as GitHub has it now against what the
+// order says it was handed over by and given.
+function staleOrder(c, order) {
+  const n = c.issueNo
+  if (!order.auth || !order.input) return TEXT.stale.noOrder(n)
+  let issue
+  try {
+    issue = c.gh.get(`issues/${n}`)
+  } catch (e) {
+    return TEXT.stale.unreadable(n, String(e?.message || e).split("\n")[0])
+  }
+  if (issue?.state !== "open") return TEXT.stale.closed(n)
+  if (issueDigest(issue) !== order.input.issue) return TEXT.stale.changed(n)
+  const a = handOver(c, issue)
+  if (!a.ok) return TEXT.stale.revoked(n, a.reason)
+  return String(a.event.id) === String(order.auth.id) ? "" : TEXT.stale.relabelled(n)
 }
 
 // What the agent part reported, read as a stranger's word. -> what `finish` is given.
@@ -981,7 +1030,8 @@ export function publish(order, result, io, { bundle = "" } = {}) {
 // from the branch name); row: the row of a spec issue to do (left out = the next one that can
 // be done); pr: rework this open pipeline PR; dry: precheck only, write nothing.
 // -> { ok, outcome, issue, row, pr, reason, ... }.
-//   outcome: pr | rework | cannot_fix | forbidden | checks_failed | conflict | unavailable | skipped | failed | dry
+//   outcome: pr | rework | cannot_fix | forbidden | checks_failed | conflict | stale | unavailable | skipped | failed | dry
+//   (stale: authorize.work, the issue changed or was handed over again while the agent worked)
 //   skipped also carries { why, permanent }; ok is true for pr, rework, cannot_fix, skipped and dry.
 // The three parts in one process, handing over what the three jobs hand over: the order and
 // the result as JSON text, the tree as a bundle file.

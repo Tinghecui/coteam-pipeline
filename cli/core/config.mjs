@@ -69,6 +69,12 @@ export const DEFAULTS = deepFreeze({
   // read by an agent (the reviewer's CLI and model, read-only). apply_after_minutes: a choice
   // it read is applied this long after it said so (at least 5 minutes), unless an owner writes on the item before.
   answers: { agent: false, apply_after_minutes: 15 },
+  // Who may start paid work, per way in. work.strict: false = a work label is enough, whoever put
+  // it on (as before); true = only the newest `labeled` event of a work label counts, made by an
+  // owner or one of work.people and never by a bot. The executor is then shown only the comments
+  // written before that event, and its result is pushed only while that event and the issue's
+  // title and body are still what the run started from (cli/core/authorize.mjs).
+  authorize: { work: { strict: false, people: [] } },
   limits: {
     max_parallel: 2,
     max_rework: 4,
@@ -180,6 +186,7 @@ const SCHEMA = {
   },
   issues: { on_merge: oneOf("close", "verify"), followups: yesNo },
   answers: { agent: yesNo, apply_after_minutes: int(5, 10080) },
+  authorize: { work: { strict: yesNo, people: list } },
   release: {
     tag: yesNo,
     prefix: (v) => (typeof v === "string" && /^[A-Za-z0-9._/-]*$/.test(v) && !v.includes("..") ? "" : "must be a tag prefix such as v (letters, digits, . _ / -)"),
@@ -282,6 +289,13 @@ function crossChecks(c, problems) {
     for (const l of Array.isArray(labels.work_also) ? labels.work_also : [])
       if (filled(l) && seen.has(l) && seen.get(l) !== "work") problems.push(`labels.work_also: "${l}" is already used by labels.${seen.get(l)}`)
   }
+  // authorize.work: with nobody whose label counts every issue would wait for ever, and a list of
+  // people without strict would read as a limit that is not there.
+  const work = isMap(c.authorize) && isMap(c.authorize.work) ? c.authorize.work : null
+  if (work?.strict === true && Array.isArray(c.owners) && !c.owners.length)
+    problems.push(`authorize.work.strict: only a label put on by an owner (or by authorize.work.people) counts, and owners is empty; name the owners`)
+  if (work?.strict === false && Array.isArray(work.people) && work.people.length)
+    problems.push(`authorize.work.people: anyone's work label counts while authorize.work.strict is false; set it to true, or leave the list empty`)
 }
 
 // The preset the user's file asks for (null if none), so the caller knows which preset file to read.

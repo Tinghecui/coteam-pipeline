@@ -158,7 +158,9 @@ export function buildExecutorPrompt({ template, config, issue, comments = [], sp
 // task); diffStat: `git diff --stat` of the PR, text or lines.
 // The reviewer's checkout is the PR's merge ref, so the template tells it to read the diff itself.
 // previews: the names of the screenshots the reviewer finds in PREVIEW_DIR (stack.preview).
-export function buildReviewPrompt({ template, config, pr, issue = null, spec = null, row = null, diffStat = "", previews = [], nonce }) {
+// people: the pull request is one people opened (review.people): the verdict sets its status and
+// nothing else, and the reviewer is not asked for a decision between options.
+export function buildReviewPrompt({ template, config, pr, issue = null, spec = null, row = null, diffStat = "", previews = [], nonce, people = false }) {
   const sv = specVars(spec, row)
   const section = (key) => String(sectionOf(spec?.sections, key) || "").trim() || T.prompt.notWritten
   const prD = delimiters("PR", nonce)
@@ -192,6 +194,7 @@ export function buildReviewPrompt({ template, config, pr, issue = null, spec = n
     preview_dir: PREVIEW_DIR,
     preview_files: previews.join(", "),
     language_note: languageNote(),
+    people: Boolean(people),
   })
 }
 

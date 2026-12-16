@@ -185,7 +185,7 @@ test("v0.3 keys: daily_runs, the status board and its label, self-hosted runners
 
 test("v0.4 keys: which CLI writes and which reviews; a preset's Claude models are not carried to Codex", () => {
   const c = loadConfig("version: 1\n")
-  assert.deepEqual([c.agents, c.review], [{ executor: "claude", reviewer: "claude" }, { independent: false, shadow: [] }])
+  assert.deepEqual([c.agents, c.review], [{ executor: "claude", reviewer: "claude" }, { independent: false, shadow: [], people: false, people_blocks: false, agent_branches: [] }])
   // the startup preset names Claude models; moving the reviewer to Codex drops its model, not the executor's
   const split = loadConfig("version: 1\npreset: startup\nagents:\n  reviewer: codex\n", startup)
   assert.deepEqual(split.agents, { executor: "claude", reviewer: "codex" })
@@ -219,4 +219,18 @@ test("review.shadow: a list of branch prefixes, none of them the pipeline's own"
   assert.match(problemsOf("review:\n  shadow: [\"bad prefix\"]\n")[0], /^review\.shadow: must be a list of branch name prefixes/)
   assert.match(problemsOf("review:\n  shadow: [pipeline/x]\n")[0], /^review\.shadow: "pipeline\/x" and branch_prefix "pipeline\/" cover the same branches/)
   assert.match(problemsOf("review:\n  shadow: [pipe]\n")[0], /cover the same branches/)
+})
+
+test("review.people and review.agent_branches: off by default; agent branches are prefixes, none of them the pipeline's own", () => {
+  const c = loadConfig("version: 1\nreview:\n  people: true\n  agent_branches: [bots/, agent-x/]\n")
+  assert.deepEqual([c.review.people, c.review.agent_branches], [true, ["bots/", "agent-x/"]])
+  assert.match(problemsOf("review:\n  people: yes\n")[0], /^review\.people: must be true or false/)
+  // whether a rejection holds the merge: off unless said
+  assert.equal(c.review.people_blocks, false)
+  assert.equal(loadConfig("version: 1\nreview:\n  people: true\n  people_blocks: true\n").review.people_blocks, true)
+  assert.match(problemsOf("review:\n  people_blocks: sometimes\n")[0], /^review\.people_blocks: must be true or false/)
+  assert.match(problemsOf("review:\n  people_block: true\n")[0], /unknown key "review\.people_block"/)
+  assert.match(problemsOf("review:\n  agent_branches: bots/\n")[0], /^review\.agent_branches: /)
+  assert.match(problemsOf("review:\n  agent_branches: [\"bad prefix\"]\n")[0], /^review\.agent_branches: must be a list of branch name prefixes/)
+  assert.match(problemsOf("review:\n  agent_branches: [pipeline/x]\n")[0], /^review\.agent_branches: "pipeline\/x" and branch_prefix "pipeline\/" cover the same branches/)
 })

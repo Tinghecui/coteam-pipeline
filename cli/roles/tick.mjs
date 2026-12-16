@@ -8,7 +8,7 @@
 // `--dry` prints the plan as JSON and changes nothing. In mode "record" everything is done
 // except merging and applying defaults. One action that fails does not stop the others: the
 // role goes on, lists what failed and returns ok = false.
-import { hasWorkLabel, shadowPrefix, workLabels } from "../core/config.mjs"
+import { hasWorkLabel, reviewKind, shadowPrefix, workLabels } from "../core/config.mjs"
 import { labeledEvents, strictWork } from "../core/authorize.mjs"
 import { renderBoard, sameBoard } from "../core/board.mjs"
 import { ciRuns } from "../core/decide.mjs"
@@ -155,6 +155,11 @@ export async function gather(io) {
     if (p.head?.repo && p.base?.repo && p.head.repo.full_name !== p.base.repo.full_name) continue
     shadowPrs.push({ number: p.number, head: { ref: p.head.ref, sha: p.head.sha || "" }, comments: await comments(p.number) })
   }
+  // review.people: every other pull request of this repository into the base branch, once it
+  // is ready, gets the review as its commit status. A head without a repository is nobody's.
+  const sameRepo = (p) => Boolean(p.head?.repo?.full_name && p.base?.repo?.full_name) && p.head.repo.full_name.toLowerCase() === p.base.repo.full_name.toLowerCase()
+  const isPeople = (p) => !p.draft && reviewKind(p.head?.ref, config) === "people" && p.base?.ref === config.base && sameRepo(p)
+  const peoplePrs = await Promise.all(openPrs.filter(isPeople).map(async (p) => ({ number: p.number, head: { ref: p.head.ref, sha: p.head.sha || "" }, comments: await comments(p.number) })))
   for (const p of openPrs.filter(ours)) {
     // The list does not say whether the PR can be merged; the single PR does.
     // `mergeable` is null while GitHub computes it in the background, which it starts on
@@ -364,7 +369,7 @@ export async function gather(io) {
   const round = parseRound(io.env?.PIPELINE_ROUND, { expected: /^true$/i.test(String(io.env?.PIPELINE_ROUND_HOOKS || "")) })
   // ---- questions about the code (labels.ask; nothing is read when it is not set) ----
   const asks = await gatherAsks(io, problems)
-  return { state: { issues, prs, otherPrs, shadowPrs, closedPrs, items, pausedIssues, ledger, runs, maintainers, markAuthors, repoHasChecks, refsDone, release, previews, round, asks }, problems, board }
+  return { state: { issues, prs, otherPrs, shadowPrs, peoplePrs, closedPrs, items, pausedIssues, ledger, runs, maintainers, markAuthors, repoHasChecks, refsDone, release, previews, round, asks }, problems, board }
 }
 
 // ---------- execute ----------

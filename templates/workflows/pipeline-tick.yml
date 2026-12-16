@@ -14,7 +14,8 @@ on:
   issue_comment:
     types: [created]
   pull_request:
-    types: [closed, labeled, ready_for_review, synchronize]
+    # opened and reopened: with review.people a pull request people open is reviewed at once.
+    types: [closed, labeled, opened, ready_for_review, reopened, synchronize]
   # Checks reported by CI that runs outside GitHub Actions (a GitHub App or the status API).
   check_suite:
     types: [completed]

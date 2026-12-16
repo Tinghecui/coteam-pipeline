@@ -87,6 +87,14 @@ stack:
 #   # Pull requests the pipeline did not open, on these branch prefixes, get its review too:
 #   # as a comment, a second opinion. Nothing is merged, labelled or sent back because of it.
 #   shadow: [team/]
+#   # Every other pull request of this repository gets its review as the commit status:
+#   # approved is success at any level, the level is a label. Nothing is merged or sent back.
+#   people: false
+#   # true: on those, a rejection or "could not decide" is failure, a review that did not run
+#   # is error. false: always success, the description says what the review found.
+#   people_blocks: false
+#   # Branch prefixes of agents outside this pipeline: never taken for a person's pull request.
+#   agent_branches: [bots/]
 
 # Commands of your own that the pipeline runs at fixed moments (docs/install.md, "Hooks").
 # hooks:

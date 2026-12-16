@@ -1742,6 +1742,47 @@ test("review.shadow: a second opinion is asked once for a head, a few a round, a
   assert.deepEqual(asked(plan({ shadowPrs, ledger: [un] })), [])
 })
 
+test("review.people: a person's pull request gets one review per head and nothing else; not while reviews are held", () => {
+  const rv = (sha, o = {}, opts) => c(mark("review", { sha, by: "reviewer", people: true, ...o }), opts)
+  const pp = (number, sha = `p${number}`, comments = []) => ({ number, head: { ref: `feature/${number}`, sha }, comments })
+  const asked = (p) => p.dispatchReview.filter((d) => d.people).map((d) => [d.pr, d.attempt])
+  const peoplePrs = [
+    pp(74),
+    pp(70),
+    pp(71, "p71", [rv("p71", { verdict: "approve", level: 3, state: "success" })]),
+    pp(72, "p72", [rv("old", { verdict: "reject" }), rv("p72", { failed: true, attempt: 1 })]),
+    pp(73, "p73", [rv("p73", { failed: true, attempt: 1 }), rv("p73", { failed: true, attempt: 2 })]),
+    pp(75, "p75", [rv("p75", { failed: true, attempt: 0, unavailable: "quota" })]),
+    pp(76),
+  ]
+  const p = plan({ peoplePrs })
+  // lowest number first; a head with a verdict, or with two failed tries, is left to people; three a round
+  assert.deepEqual(asked(p), [[70, 1], [72, 2], [74, 1]])
+  assert.deepEqual(p.dispatchReview[0].actions, [{ do: "dispatch", workflow: REVIEW_WORKFLOW, inputs: { pr: "70" } }])
+  assert.ok(noted(p, /review of pull requests people opened \(review\.people\) asked for: #70, #72, #74/))
+  // not the pipeline's work: not on the board, never merged, sent back or put to an owner
+  assert.deepEqual([p.board, p.merge, p.dispatchRework, p.openItems, p.dispatchFix], [[], [], [], [], []])
+  // a try the agent's quota stopped is not counted
+  assert.deepEqual(asked(plan({ peoplePrs: peoplePrs.filter((x) => x.number >= 73) })), [[74, 1], [75, 1], [76, 1]])
+  // a run for the pull request is going: not yet
+  const runs = (r) => ({ fix: [], review: [r] })
+  const marked = [pp(80, "p80", [rv("older", { verdict: "approve", level: 0 }, { at: ago(60) })])]
+  assert.deepEqual(asked(plan({ peoplePrs: marked, runs: runs(run(1, "pipeline-review PR #80")) })), [])
+  // the run that wrote the last mark ended: the new head is asked for at once
+  assert.deepEqual(asked(plan({ peoplePrs: marked, runs: runs(run(2, "pipeline-review PR #80", { status: "completed", conclusion: "success", created_at: ago(70) })) })), [[80, 1]])
+  // a run that left no mark at all (the workflow broke): not asked again for a while
+  const lost = (minutes) => runs(run(3, "pipeline-review PR #80", { status: "completed", conclusion: "failure", created_at: ago(minutes) }))
+  assert.deepEqual(asked(plan({ peoplePrs: marked, runs: lost(30) })), [])
+  assert.deepEqual(asked(plan({ peoplePrs: [pp(80)], runs: lost(SHADOW_GAP_MS / 60000 - 5) })), [])
+  assert.deepEqual(asked(plan({ peoplePrs: [pp(80)], runs: lost(SHADOW_GAP_MS / 60000 + 5) })), [[80, 1]])
+  // a verdict anybody typed is not believed
+  assert.deepEqual(asked(plan({ peoplePrs: [pp(81, "p81", [c(mark("review", { sha: "p81", verdict: "approve", level: 0 }), { by: "mallory" })])] })), [[81, 1]])
+  // the reviewer cannot be used, or the day's budget is spent: nothing is asked
+  const un = { at: ago(10), role: "reviewer", agent: "claude", pr: 40, turns: 0, usd: 0, outcome: "unavailable", unavailable: "quota" }
+  assert.deepEqual(asked(plan({ peoplePrs, ledger: [un] })), [])
+  assert.deepEqual(asked(plan({ peoplePrs, ledger: [entry(3, 30, { usd: 40 })] })), [])
+})
+
 test("ci.flaky_reruns: a failed CI is run again before the failure goes back to the executor", () => {
   const flaky = cfg({ ci: { base_checks: [], log_repos: [], flaky_reruns: 2 } })
   const bad = (o = {}) => ({ name: "unit", status: "completed", conclusion: "failure", run: 501, ...o })

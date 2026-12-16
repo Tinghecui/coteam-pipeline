@@ -187,6 +187,10 @@ export const DECIDE_TEXT = {
   approved: (level) => `Approved, level ${level}`,
   rejected: (n) => `Rejected: ${n} problem${n === 1 ? "" : "s"}, see the review comment`,
   needsHuman: "Waiting for an owner: the reviewer could not decide, see the review comment",
+  // review.people: nothing waits for an owner on a pull request people opened.
+  peopleNeedsHuman: "Not approved: the reviewer could not decide, a person has to judge; see the review comment",
+  // review.people_blocks off: the status is success and says what the review found.
+  peopleNotHeld: (description) => `Does not hold the merge: ${description}`,
   waitsOwner: (level, label) => `Approved, level ${level}: waiting for an owner (label "${label}" releases it)`,
   waitsDefault: (level, hours) => `Approved, level ${level}: decision item opened, the recommended option applies after ${hours} h`,
   waitsDecision: (level) => `Approved, level ${level}: decision item opened, waiting for an owner`,
@@ -375,6 +379,16 @@ export const REVIEW_TEXT = {
     note: "**A second opinion only.** This pull request is not the pipeline's: nothing is merged, sent back or asked of anyone because of this comment.",
     again: "A new commit on this PR gets a new second opinion.",
   },
+  // review.people: the review of a pull request people opened, which sets its status and nothing else.
+  people: {
+    note: "**A pull request the pipeline did not open.** This review sets its commit status and its level label, nothing else: nothing is merged, sent back or put to an owner because of it.",
+    ask: "**For a person to judge**",
+    success: "approved, so the status is success at any level; the level is a label for whoever merges.",
+    failure: "the status is failure: fix the problems above and push, and the new commit is reviewed again.",
+    needsHuman: "the status is failure until a person judges the question above; a new commit is reviewed again.",
+    notHeld: "this review does not hold the merge (`review.people_blocks` is off): the status is success and its description says what the review found. Whoever merges decides; a new commit is reviewed again.",
+    problems: "**Problems** (why the reviewer rejected it)",
+  },
   verdict: { approve: "approved", reject: "changes needed", needs_human: "an owner has to look" },
   heading: (verdict, level) => `${verdict}, level ${level}`,
   failedHeading: "did not run",
@@ -442,6 +456,7 @@ export const REVIEW_TEXT = {
     base: (ref, base) => `the PR targets "${ref}", the pipeline works on "${base}"`,
     reviewed: (sha, verdict) => `commit ${sha} was already reviewed (${verdict})`,
     moved: (was, now) => `the head moved from ${was} to ${now} while the review was starting; the new commit gets its own review`,
+    draft: "the PR is a draft: a pull request people opened is reviewed once it is ready",
   },
   failure: {
     budget: (reason) => `budget: ${reason}`,
@@ -454,6 +469,7 @@ export const REVIEW_TEXT = {
     crashed: (detail) => `the reviewer could not be started: ${detail}`,
     handsOver: (name, why) => `the reviewer ${name} could not review (${why}); the next reviewer in the chain takes over until it can be used again`,
     noResult: "the job that runs the reviewer left no usable result (it may have been cancelled, or run out of time)",
+    conflict: (base) => `the PR conflicts with ${base}: resolve the conflict and push, and the new commit is reviewed`,
   },
   synthetic: {
     empty: "After merging, this pull request changes nothing: everything it does is already on the base branch. It was not given to the reviewer.",
@@ -614,6 +630,7 @@ export const PLAN_TEXT = {
     runsUnknown: (what) => `could not read the ${what} runs: no ${what} is dispatched this round`,
     ghost: (id, minutes) => `run ${id} has been queued for ${minutes} minutes without a job (a ghost run): ignored`,
     shadow: (prs) => `second opinion (review.shadow) asked for: ${prs.map((n) => `#${n}`).join(", ")}`,
+    people: (prs) => `review of pull requests people opened (review.people) asked for: ${prs.map((n) => `#${n}`).join(", ")}`,
     followups: (pr, n) => `PR #${pr}: ${n} follow-up(s) of its review go into an issue after the merge`,
     reviewStuck: (id, minutes) => `review run ${id} has not finished after ${minutes} minutes (its reviewer's machine may be off): cancelled, so that the next reviewer in the chain takes over`,
     standIn: (name, reason, since, reviews) => `the reviewer ${name} cannot be used (${unavailableWhy(reason)}) since ${since}; ${reviews} review(s) by a stand-in since then`,

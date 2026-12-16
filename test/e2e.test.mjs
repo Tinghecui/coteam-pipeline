@@ -441,6 +441,8 @@ function makeWorld({ cfg = config(), start = "2026-11-16T04:00:00Z", botLogin = 
       if (a.startsWith("diff --no-color")) {
         const files = w.branches.get(w.prs.get(d.reviewPr).head.ref).files
         if (a.includes("--name-only")) return ok(z(files))
+        // every file counts as changed here: nothing in these stories turns on "added"
+        if (a.includes("--name-status")) return ok(z(files.flatMap((f) => ["M", f])))
         return ok(a.includes("--stat") ? `${files.map((f) => ` ${f} | 2 +-`).join("\n")}\n ${files.length} files changed\n` : `diff --git ${files.join(" ")}\n`)
       }
       // publish takes the tree it was handed through the index and back

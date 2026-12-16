@@ -353,11 +353,14 @@ nothing names that repository.
   in `ci.log_repos`, is read with the bot's token (`gh.text`); the end of each failed job's log, cut at the last error,
   at most three jobs. A log that cannot be read leaves the link and a line saying so.
 - **Diff rules** (`cli/core/policy.mjs`): an entry of `risk.levelN` may be
-  `{ paths, diff_matches, why }`. `withPatches` asks for the diff of the files such a rule
-  covers (review prepare: of the merge it measured; executor publish: base..head); a diff
-  that cannot be read is a hit. Forbidden paths stay globs only.
+  `{ paths, diff_matches, when, why }` with `diff_matches`, `when: added` or both.
+  `withPatches` asks for the diff of the files a `diff_matches` rule covers (review prepare:
+  of the merge it measured; executor publish: base..head) and keeps the file's status; a
+  diff that cannot be read is a hit. `when: added` holds for status `A`; a file whose status
+  is not given is a hit. Forbidden paths stay globs only.
 - **`risk.forbidden_except_new`**: files with status `A` under it are not forbidden hits.
-  Never under `ALWAYS_FORBIDDEN`. `treeProblem` and `land` read `--name-status`.
+  Never under `ALWAYS_FORBIDDEN`. `treeProblem`, `land` and review prepare read
+  `--name-status` through `nameStatus`, which refuses a record it cannot read whole.
 - **Codex endpoint** (`cli/io/codex.mjs`): `OPENAI_BASE_URL` becomes `-c openai_base_url=...` (the CLI ignores the variable).
 - **Runners per role**: the callers pass `vars.PIPELINE_EXECUTOR_RUNS_ON ||
   vars.PIPELINE_AGENT_RUNS_ON` (reviewer likewise). The doctor validates each and asks for a

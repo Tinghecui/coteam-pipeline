@@ -32,24 +32,59 @@ export function globRe(glob) {
 // this list and cannot shrink it.
 export const ALWAYS_FORBIDDEN = [".github/**", ".coteam/**"]
 
+// `git diff --name-status -z` -> [{ status, path }], status A, M, D or T. A rename (R) is the
+// old path deleted and the new one added, a copy (C) the new one added. A record that cannot
+// be read whole is an error: a file dropped here would escape every rule.
+export function nameStatus(z) {
+  const parts = String(z || "").split("\0")
+  if (parts.at(-1) === "") parts.pop()
+  const out = []
+  for (let i = 0; i < parts.length; ) {
+    const code = parts[i]
+    const status = /^[ACDMRT]\d*$/.test(code) ? code[0] : null
+    const paths = status === "R" || status === "C" ? 2 : 1
+    if (!status || i + paths >= parts.length || parts.slice(i + 1, i + 1 + paths).some((p) => !p)) throw new Error(`git diff --name-status: cannot read the record at "${String(code).slice(0, 80)}"`)
+    if (status === "R") out.push({ status: "D", path: parts[i + 1] }, { status: "A", path: parts[i + 2] })
+    else if (status === "C") out.push({ status: "A", path: parts[i + 2] })
+    else out.push({ status, path: parts[i + 1] })
+    i += 1 + paths
+  }
+  return out
+}
+
 const pathOf = (f) => String((f && typeof f === "object" ? f.path : f) ?? "").replace(/^\.\//, "")
 const firstMatch = (globs, path) => (globs || []).find((g) => globRe(g).test(path)) ?? null
 
-// An entry of risk.level1/2/3: a glob, or { paths, diff_matches, why } for a rule that holds
-// only part of a file. diff_matches is a regular expression (case-insensitive) tested against
-// the file's diff: every hunk, with its @@ line (which names the function or block it is in),
-// its context and the lines added and removed. A file whose diff is not known counts as a hit.
-const ruleOf = (e) => (typeof e === "string" ? { globs: [e], re: null, label: e } : { globs: e?.paths || [], re: new RegExp(String(e?.diff_matches || ""), "i"), label: e?.why || `${(e?.paths || []).join(", ")} ~ /${e?.diff_matches}/` })
-const ruleHits = (rule, path, patch) => rule.globs.some((g) => globRe(g).test(path)) && (!rule.re || typeof patch !== "string" || rule.re.test(patch))
+// An entry of risk.level1/2/3: a glob, or { paths, diff_matches, when, why } for a rule that
+// holds only for some changes of a file. diff_matches is a regular expression (case-insensitive)
+// tested against the file's diff: every hunk, with its @@ line (which names the function or
+// block it is in), its context and the lines added and removed. when: "added" holds only for a
+// file the change adds. With both, both must hold. What is not known counts as a hit: a file
+// whose diff could not be read, or whose status was not given.
+const ruleOf = (e) =>
+  typeof e === "string"
+    ? { globs: [e], re: null, added: false, label: e }
+    : {
+        globs: e?.paths || [],
+        re: e?.diff_matches === undefined ? null : new RegExp(String(e.diff_matches), "i"),
+        added: e?.when === "added",
+        label: e?.why || `${(e?.paths || []).join(", ")}${e?.when ? ` (${e.when})` : ""}${e?.diff_matches === undefined ? "" : ` ~ /${e.diff_matches}/`}`,
+      }
+const ruleHits = (rule, path, patch, status) =>
+  rule.globs.some((g) => globRe(g).test(path)) &&
+  (!rule.added || status === undefined || status === "A") &&
+  (!rule.re || typeof patch !== "string" || rule.re.test(patch))
 
 // Does any rule of the levels look at the diff of this path? The callers fetch the diff of
 // those files only (withPatches).
 export const needsDiff = (risk, path) =>
-  [3, 2, 1].some((n) => ((risk || {})[`level${n}`] || []).some((e) => typeof e !== "string" && ruleOf(e).globs.some((g) => globRe(g).test(pathOf(path)))))
+  [3, 2, 1].some((n) => ((risk || {})[`level${n}`] || []).some((e) => typeof e !== "string" && e?.diff_matches !== undefined && ruleOf(e).globs.some((g) => globRe(g).test(pathOf(path)))))
 
-// files (paths) -> the same, with { path, patch } for the files a diff rule looks at.
-// diffOf(path) -> the diff text, or null when it cannot be had (the rule then counts as a hit).
-export const withPatches = (risk, files, diffOf) => (files || []).map((f) => (needsDiff(risk, f) ? { path: pathOf(f), patch: diffOf(pathOf(f)) } : f))
+// files -> the same, with the patch added for the files a diff rule looks at (a path becomes
+// { path, patch }; an object keeps its status). diffOf(path) -> the diff text, or null when it
+// cannot be had (the rule then counts as a hit).
+const patched = (f, patch) => Object.assign(f && typeof f === "object" ? { ...f } : {}, { path: pathOf(f), patch })
+export const withPatches = (risk, files, diffOf) => (files || []).map((f) => (needsDiff(risk, f) ? patched(f, diffOf(pathOf(f))) : f))
 
 // One entry per file: { path, level, forbidden, match }. `level` is the highest level whose
 // list matches (0 when none does); `match` is the rule that set it, for the review comment
@@ -59,10 +94,11 @@ export function classifyPaths(risk, files) {
   return (files || []).map((f) => {
     const path = pathOf(f)
     const patch = f && typeof f === "object" ? f.patch : undefined
+    const status = f && typeof f === "object" ? f.status : undefined
     let level = 0
     let match = null
     for (const n of [3, 2, 1]) {
-      const hit = (r[`level${n}`] || []).map(ruleOf).find((rule) => ruleHits(rule, path, patch))
+      const hit = (r[`level${n}`] || []).map(ruleOf).find((rule) => ruleHits(rule, path, patch, status))
       if (hit) {
         level = n
         match = hit.label

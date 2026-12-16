@@ -264,6 +264,19 @@ test("a level 3 path opens the PR as a draft", async () => {
   assert.equal(w.created[0].draft, true)
 })
 
+test("a rule with when: added raises a file the change adds, not one it edits", async () => {
+  const rule = { paths: ["src/*.js"], when: "added", why: "a new module" }
+  const edits = world()
+  edits.config.risk = { ...edits.config.risk, level3: [...edits.config.risk.level3, rule] }
+  const edited = await run({ issue: 5 }, edits.io)
+  assert.deepEqual([edited.outcome, edited.level, edits.created[0].draft], ["pr", 0, false])
+  const adds = world()
+  adds.config.risk = { ...adds.config.risk, level3: [...adds.config.risk.level3, rule] }
+  adds.agent = (cwd) => put(cwd, "src/sort.js", "export const sort = (a) => a\n")
+  const added = await run({ issue: 5 }, adds.io)
+  assert.deepEqual([added.outcome, added.level, adds.created[0].draft], ["pr", 3, true])
+})
+
 test("rework: base merged in, new commit on the PR branch, description rewritten, rework mark", async () => {
   const w = world()
   const sha = withPr(w)

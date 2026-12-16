@@ -26,7 +26,7 @@ import { ciRuns, isBaseCheck } from "../core/decide.mjs"
 import { cleanResult, orderId } from "../core/handoff.mjs"
 import { agentCooldown, budget } from "../core/ledger.mjs"
 import { activeClaims, believedReviews, branchFor, countSince, findMarks, isAfter, issueOfBranch, lastDecision, latestReview, mark, markAuthors, noClosing, releaseClaim, reworkObsolete, rowOfBranch, takesIssue, trustedComments } from "../core/marks.mjs"
-import { forbiddenHits, globRe, pathLevel, withPatches } from "../core/policy.mjs"
+import { forbiddenHits, globRe, nameStatus, pathLevel, withPatches } from "../core/policy.mjs"
 import { MAX_IMAGE_BYTES, cleanPreviews, previewBranch, previewFolder, previewSection } from "../core/previews.mjs"
 import { BODY_CUT, buildExecutorPrompt, cut, fence, prBody } from "../core/prompts.mjs"
 import { parseSpec, specProgress } from "../core/spec.mjs"
@@ -123,13 +123,6 @@ function reviewsOf(c, prComments) {
 const comment = (gh, n, body) => gh.post(`issues/${n}/comments`, { body })
 const labelsOf = (x) => (x?.labels || []).map((l) => (typeof l === "string" ? l : l?.name))
 const names = (z) => String(z || "").split("\0").filter(Boolean)
-// `git diff --name-status -z` -> [{ status, path }] (status: A, M, D, T; renames are off).
-const changes = (z) => {
-  const parts = names(z)
-  const out = []
-  for (let i = 0; i + 1 < parts.length; i += 2) out.push({ status: parts[i][0], path: parts[i + 1] })
-  return out
-}
 const iso = (d) => d.toISOString().replace(/\.\d{3}Z$/, "Z")
 
 // ---------- precheck ----------
@@ -360,7 +353,7 @@ function treeProblem(git, config, order, tree) {
     const lost = theirs.filter((f) => git.try(["diff", "--quiet", mergeBase, tree, "--", f]).rc === 0)
     if (lost.length) return { outcome: "conflict", reason: TEXT.conflictLost(config.base, lost) }
   }
-  const touched = changes(G(["diff", "--name-status", "--no-renames", "-z", order.baseSha, tree]))
+  const touched = nameStatus(G(["diff", "--name-status", "--no-renames", "-z", order.baseSha, tree]))
   if (!touched.length && !order.pr) return { outcome: "failed", reason: TEXT.noChanges }
   const hits = forbiddenHits(config.risk, touched)
   if (hits.length) return { outcome: "forbidden", reason: TEXT.forbidden(hits) }
@@ -750,8 +743,11 @@ function land(c, order, out, bundle, dir) {
   // pull request contains the base and GitHub sees no conflict any more.
   const parents = order.shape === "conflict" ? [order.sha, baseSha] : [start]
   const head = G(["commit-tree", tree, ...parents.flatMap((p) => ["-p", p]), "-F", "-"], { input: message }).trim()
-  const files = names(G(["diff", "--name-only", "--no-renames", "-z", baseSha, head]))
-  const hits = forbiddenHits(config.risk, changes(G(["diff", "--name-status", "--no-renames", "-z", baseSha, head])))
+  // One list for both questions: what the executor may not touch, and how risky the change is
+  // (a rule with when: added needs to know which files are new).
+  const changed = nameStatus(G(["diff", "--name-status", "--no-renames", "-z", baseSha, head]))
+  const files = changed.map((f) => f.path)
+  const hits = forbiddenHits(config.risk, changed)
   if (hits.length) return { outcome: "forbidden", reason: TEXT.forbidden(hits) }
 
   // A plain push: never forced, so a branch someone else pushed to in the meantime refuses it.
@@ -763,7 +759,7 @@ function land(c, order, out, bundle, dir) {
     const d = git.try(["diff", "--no-color", "--no-renames", baseSha, head, "--", `:(literal)${path}`])
     return d.rc === 0 ? d.stdout : null
   }
-  const level = pathLevel(config.risk, withPatches(config.risk, files, diffOf))
+  const level = pathLevel(config.risk, withPatches(config.risk, changed, diffOf))
   const draft = pull ? pull.draft : level === 3
   const body = !out ? "" : own(prBody(out, {
     verify,

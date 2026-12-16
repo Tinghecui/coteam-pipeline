@@ -104,14 +104,21 @@ stack:
 # level the reviewer gives it, whichever is higher. Patterns are globs (`*` within a
 # directory, `**` across directories).
 #
-# An entry of level1/2/3 may also be a rule that holds only part of a file: it counts when the
-# file's diff matches a regular expression (case-insensitive; the diff includes each hunk's @@
-# line, which names the function it is in). A diff that cannot be read counts as a match.
+# An entry of level1/2/3 may also be a rule that holds only for some changes of a file:
+# - diff_matches: it counts when the file's diff matches a regular expression (case-insensitive;
+#   the diff includes each hunk's @@ line, which names the function it is in). A diff that
+#   cannot be read counts as a match.
+# - when: added: it counts only for a file the change adds, not one it edits or deletes.
+# With both, both must hold.
 #   level3:
 #     - "**/auth/**"
 #     - paths: ["src/server.rs"]
 #       diff_matches: "token|secret|password"
 #       why: the token handling in server.rs
+#   level1:
+#     - paths: ["src/app/**/page.tsx"]
+#       when: added
+#       why: a new page
 risk:
   # The executor may not touch these at all; a change that does is thrown away before it is
   # pushed. Keep the workflows and the pipeline's own config in this list.

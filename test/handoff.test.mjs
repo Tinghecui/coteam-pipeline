@@ -36,6 +36,12 @@ test("cleanUsage: numbers that are numbers, model names that look like names, an
   assert.deepEqual(cleanUsage({ unavailable: "<script>", resets_at: "2026-01-10T15:00:00Z" }), { turns: 0, usd: 0, models: [] })
 })
 
+test("cleanUsage: a model name a gateway gives (provider/model) is a name, as models.* in the config takes it; one that reads as a path is not", () => {
+  const names = ["anthropic/claude-opus-5-5", "openai/gpt-6", "meta-llama/llama-5-405b:free", "claude-opus-5-5"]
+  assert.deepEqual(cleanUsage({ models: names }).models, names)
+  assert.deepEqual(cleanUsage({ models: ["../etc/passwd", "a/../b", "/abs/model", "x/..", "ok/model"] }).models, ["ok/model"])
+})
+
 test("cleanResult: only the known fields, each of its type; anything else is no result", () => {
   for (const bad of [null, undefined, "", "not json", "[]", "7", [], 7, "x".repeat(MAX_RESULT_BYTES + 1)]) assert.equal(cleanResult(bad), null, String(bad).slice(0, 20))
   const r = cleanResult(JSON.stringify({ outcome: "staged", pr: 9, files: ["a"], reason: { toString: "x" }, detail: "d".repeat(9000), rc: "1", output: ["not", "an", "object"], usage: { turns: 3 } }))

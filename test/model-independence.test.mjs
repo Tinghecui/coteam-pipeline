@@ -322,6 +322,15 @@ test("the writer's model is the one the executor was expected to run when it las
   assert.deepEqual([none.f.calls.agent[0].cli, none.f.mark().models.writer], ["claude", "gpt-6"])
 })
 
+test("a gateway command that reports the writer's model by its provider/model name is no approval", async () => {
+  const cfg = strict("  executor: claude\n  reviewer:\n    - command: .coteam/hooks/gw.sh\n      name: gw\n      model: openai/gpt-6\n", "  executor: claude-opus-5-5\n  aliases:\n    claude-opus-5-5: [anthropic/claude-opus-5-5]\n")
+  const writer = await review({ cfg, result: fromCommand(verdict(), "anthropic/claude-opus-5-5", "openai/gpt-6") })
+  assert.deepEqual([writer.r.verdict, writer.r.state, writer.f.mark().models.reported, writer.f.mark().models.held], ["needs_human", "pending", ["anthropic/claude-opus-5-5"], "conflict"])
+  // the one expected, by the same kind of name: the ordinary rules of the level
+  const expected = await review({ cfg, result: fromCommand(verdict(), "openai/gpt-6", "openai/gpt-6") })
+  assert.deepEqual([expected.r.state, expected.f.mark().models.reported, expected.f.mark().models.held], ["success", ["openai/gpt-6"], ""])
+})
+
 // ---------- what the tick makes of it ----------
 
 const PNOW = new Date("2026-11-16T04:00:00Z")

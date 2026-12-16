@@ -47,10 +47,12 @@ const UNAVAILABLE = ["quota", "overloaded", "auth", "not_started", "runner", "co
 const text = (v, max) => (typeof v === "string" ? v.slice(0, max) : "")
 
 // The usage figures of a result, as far as they can be believed: numbers that are numbers,
-// model names that look like model names, an outage reason the engine knows.
+// model names that look like model names, an outage reason the engine knows. A gateway names a
+// model provider/model, as models.* in the config may; a name that reads as a path does not count.
+const modelName = (m) => typeof m === "string" && /^[\w.:@\[\]/-]{1,80}$/.test(m) && !m.startsWith("/") && !m.includes("..")
 export function cleanUsage(u) {
   const n = (v, max) => (Number.isFinite(Number(v)) && Number(v) > 0 ? Math.min(Number(v), max) : 0)
-  const models = (Array.isArray(u?.models) ? u.models : []).filter((m) => typeof m === "string" && /^[\w.:@\[\]-]{1,80}$/.test(m)).slice(0, 8)
+  const models = (Array.isArray(u?.models) ? u.models : []).filter(modelName).slice(0, 8)
   const resets = typeof u?.resets_at === "string" && /^[\dT:.Z+-]{10,35}$/.test(u.resets_at) && Number.isFinite(Date.parse(u.resets_at)) ? u.resets_at : ""
   const unavailable = UNAVAILABLE.includes(u?.unavailable) ? u.unavailable : ""
   return { turns: Math.floor(n(u?.turns, 100000)), usd: n(u?.usd, 100000), models, ...(unavailable ? { unavailable, ...(resets ? { resets_at: resets } : {}) } : {}) }

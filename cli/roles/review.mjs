@@ -24,7 +24,7 @@ import { budget } from "../core/ledger.mjs"
 import { shadowPrefix } from "../core/config.mjs"
 import { applyReviewExtra } from "../core/hooks.mjs"
 import { believedReviews, findMarks, issueOfBranch, latestReview, markAuthors, rowOfBranch, trustedComments } from "../core/marks.mjs"
-import { classifyPaths, pathLevel, withPatches } from "../core/policy.mjs"
+import { classifyPaths, nameStatus, pathLevel, withPatches } from "../core/policy.mjs"
 import { cleanPreviews, PREVIEW_DIR, previewBranch, previewFolder } from "../core/previews.mjs"
 import { buildReviewPrompt } from "../core/prompts.mjs"
 import { reviewComment, TEXT } from "../core/review-comment.mjs"
@@ -315,6 +315,7 @@ export function prepare(opts, io) {
   try {
     // ---- the code: base with the PR merged in, as GitHub merged it ----
     const git = io.makeGit({ cwd: dir })
+    let changed = []
     let files = []
     let diffStat = ""
     let diffBytes = 0
@@ -336,7 +337,9 @@ export function prepare(opts, io) {
       order.mergeSha = git.git(["rev-parse", MERGE_REF]).trim()
       order.baseSha = git.git(["rev-parse", `${MERGE_REF}^1`]).trim()
       // --no-renames: a rename shows as the old path deleted and the new one added, and both count for the path rules.
-      files = git.git(["diff", "--no-color", "--no-renames", "--name-only", "-z", `${MERGE_REF}^1`, MERGE_REF]).split("\0").filter(Boolean)
+      // The status of each file is kept for the rules that hold only for added files (risk.levelN with when: added).
+      changed = nameStatus(git.git(["diff", "--no-color", "--no-renames", "--name-status", "-z", `${MERGE_REF}^1`, MERGE_REF]))
+      files = changed.map((c) => c.path)
       diffStat = git.git(["diff", "--no-color", "--stat=200", `${MERGE_REF}^1`, MERGE_REF]).trimEnd()
       diffBytes = git.git(["diff", "--no-color", `${MERGE_REF}^1`, MERGE_REF]).length
     } catch (e) {
@@ -350,7 +353,7 @@ export function prepare(opts, io) {
         return null
       }
     }
-    const judged = withPatches(config.risk, files, diffOf)
+    const judged = withPatches(config.risk, changed, diffOf)
     order.paths = classifyPaths(config.risk, judged)
     order.byPath = pathLevel(config.risk, judged)
     io.log(`review #${number}: head ${short(sha)} on ${config.base} ${short(order.baseSha)}, ${files.length} files, ${diffBytes} bytes of diff, level ${order.byPath} by path`)

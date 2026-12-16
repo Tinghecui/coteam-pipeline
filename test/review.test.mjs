@@ -79,7 +79,9 @@ function fake({ pr = pull(), comments = [], issue = { number: 12, title: "Paging
     if (a.startsWith("rev-parse -q --verify refs/pipeline/merge^2")) return merge === "stale" ? "c".repeat(40) : HEAD
     if (a === "rev-parse refs/pipeline/merge^1") return `${BASE}\n`
     if (a === "rev-parse refs/pipeline/merge") return `${MERGE}\n`
-    if (a.includes("--name-only")) return files.map((f) => `${f}\0`).join("")
+    // files: paths (modified) or { path, status }
+    if (a.includes("--name-status")) return files.flatMap((f) => (typeof f === "string" ? ["M", f] : [f.status, f.path])).map((s) => `${s}\0`).join("")
+    if (a.includes("--name-only")) return files.map((f) => `${f?.path ?? f}\0`).join("")
     if (a.includes("--stat")) return ` src/page.js | 4 ++--\n ${files.length} files changed\n`
     if (a.startsWith("diff ")) return diff
     return ""
@@ -456,6 +458,17 @@ test("prepare: a risk rule with diff_matches is judged on that file's diff, read
   assert.deepEqual(touches.calls.git.filter((a) => a.includes(":(literal)")), ["diff --no-color --no-renames refs/pipeline/merge^1 refs/pipeline/merge -- :(literal)src/core.rs"])
   const elsewhere = fake({ files: ["src/core.rs"], diff: "@@ -90 +90 @@ fn layout()\n+x\n", cfg: cfg(config()) })
   assert.equal(prepare({ pr: 7 }, elsewhere.io).order.byPath, 0)
+})
+
+test("prepare: a rule with when: added raises a page the PR adds, not one it edits", async () => {
+  const rule = { paths: ["src/app/**/page.tsx"], when: "added", why: "a new page" }
+  const cfg = (c) => ({ ...c, risk: { ...c.risk, level1: [...(c.risk.level1 || []), rule] } })
+  const adds = fake({ files: [{ path: "src/app/home/page.tsx", status: "A" }], cfg: cfg(config()) })
+  const added = prepare({ pr: 7 }, adds.io).order
+  assert.equal(added.byPath, 1)
+  assert.equal(added.paths.find((p) => p.path === "src/app/home/page.tsx").match, "a new page")
+  const edits = fake({ files: [{ path: "src/app/home/page.tsx", status: "M" }], cfg: cfg(config()) })
+  assert.equal(prepare({ pr: 7 }, edits.io).order.byPath, 0)
 })
 
 test("publish takes the level and the base from prepare, not from the agent's machine", async () => {

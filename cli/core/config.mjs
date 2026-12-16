@@ -117,8 +117,8 @@ const positive = (v) => (typeof v === "number" && Number.isFinite(v) && v > 0 ? 
 const yesNo = (v) => (typeof v === "boolean" ? "" : "must be true or false")
 const nonNegative = (v) => (typeof v === "number" && Number.isFinite(v) && v >= 0 ? "" : "must be a number >= 0")
 
-// A list of risk.level1/2/3: globs, or rules { paths, diff_matches, why } (cli/core/policy.mjs).
-const RULE_KEYS = ["paths", "diff_matches", "why"]
+// A list of risk.level1/2/3: globs, or rules { paths, diff_matches, when, why } (cli/core/policy.mjs).
+const RULE_KEYS = ["paths", "diff_matches", "when", "why"]
 const regexProblem = (src) => {
   try {
     new RegExp(src, "i")
@@ -136,8 +136,10 @@ const riskList = (v) => {
     const extra = Object.keys(e).filter((k) => !RULE_KEYS.includes(k))
     if (extra.length) return `${at} has an unknown key "${extra[0]}" (a rule takes ${RULE_KEYS.join(", ")})`
     if (list(e.paths) || !e.paths.length) return `${at}: paths must be a list of globs`
-    if (!filled(e.diff_matches)) return `${at}: diff_matches must be a regular expression (a rule without one is just its globs: list them as they are)`
-    const bad = regexProblem(e.diff_matches)
+    if (e.when !== undefined && e.when !== "added") return `${at}: when must be "added" (the rule then holds only for files the change adds)`
+    if (e.diff_matches === undefined && e.when === undefined) return `${at}: a rule needs diff_matches or when (a rule with neither is just its globs: list them as they are)`
+    if (e.diff_matches !== undefined && !filled(e.diff_matches)) return `${at}: diff_matches must be a regular expression`
+    const bad = e.diff_matches === undefined ? "" : regexProblem(e.diff_matches)
     if (bad) return `${at}: diff_matches is not a valid regular expression (${bad})`
     if (e.why !== undefined && text(e.why)) return `${at}: why must be a string`
   }

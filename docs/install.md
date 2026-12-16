@@ -447,6 +447,24 @@ agents:
   `codex_version` input.
 - **To keep the two sides apart**, set `review: { independent: true }`: the config is then
   refused when the executor and the reviewer are the same CLI.
+- **To keep them apart by model**, set `models: { strict: true }`. Independence is then judged
+  by the models each side is expected to run, never by which CLI runs them:
+  - `models.executor` and the reviewer's model (`models.reviewer`, or each reviewer's own
+    `model` in a list, a command's too) must be named, and the first reviewer's must not be the
+    executor's. Otherwise the config is refused and says what to add.
+  - Two names are one model only when `models.aliases` says so:
+    `aliases: { claude-opus-5-5: [claude-opus-5-5-20261101] }`. No other likeness between
+    names, and no CLI name, counts.
+  - A later reviewer of the executor's model only stands in when no reviewer of another model
+    can be used now. What it approves is not taken as an approval: the level is 2 at least, an
+    owner releases that commit, and it never merges on a recommendation, by default or because
+    an earlier commit was released or reviewed. A rejection stands as it is.
+  - What a reviewer's CLI says it ran is checked too, but it is no proof (Codex repeats the
+    model it was given; a command says what it likes). A report of the executor's model, or one
+    without the expected model, is treated like the same model. No report: the configured
+    models decide.
+  - The review comment shows the configured models, who reviewed, what its CLI reported and,
+    when it is held, why. Pull requests people open (`review.people`) are not judged this way.
 
 The executor runs Codex without Codex's own sandbox, for the same reason Claude Code's
 shell is open: it has to install, build and test. The reviewer runs it in Codex's read-only

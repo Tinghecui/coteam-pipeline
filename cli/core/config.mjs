@@ -5,7 +5,7 @@
 // Every problem is collected and reported in one Error, so the owner fixes the file in one
 // go instead of one failed CI run per typo.
 import { hookProblem } from "./hooks.mjs"
-import { reviewerProblem } from "./reviewers.mjs"
+import { aliasesProblem, modelId, reviewerChain, reviewerProblem } from "./reviewers.mjs"
 import { globMatch } from "./release.mjs"
 import { LOCALES, useLocale } from "./text.mjs"
 import { parseYaml } from "./yaml.mjs"
@@ -35,7 +35,12 @@ export const DEFAULTS = deepFreeze({
   // The agent CLI each role runs: "claude" (Claude Code) or "codex" (the Codex CLI).
   agents: { executor: "claude", reviewer: "claude" },
   // "" = let the agent CLI use its own default model.
-  models: { executor: "", reviewer: "" },
+  // strict: true = the writer and the reviewer count as independent by the models they are
+  // expected to run (executor, reviewer or each reviewer's own model, all of which must then be
+  // named), not by their CLIs. A review by the writer's model, or one whose CLI reports a model
+  // that contradicts that, is no approval: an owner releases that commit (cli/core/reviewers.mjs modelCheck).
+  // aliases: { <model>: [<its other names>] }, the only way two names are one model.
+  models: { executor: "", reviewer: "", strict: false, aliases: {} },
   // independent: true = refuse a configuration in which one CLI both writes and reviews.
   // shadow: branch prefixes of pull requests that are not the pipeline's and still get its
   // review, as a comment and nothing else (no status, no label, no merge, no rework).
@@ -198,7 +203,7 @@ const SCHEMA = {
   stack: { setup: list, test: text, check: list, ui_paths: list, preview: text },
   // reviewer: one CLI, or a chain of reviewers tried in order (cli/core/reviewers.mjs).
   agents: { executor: oneOf(...AGENT_CLIS), reviewer: (v) => reviewerProblem(v, AGENT_CLIS) },
-  models: { executor: text, reviewer: text },
+  models: { executor: text, reviewer: text, strict: yesNo, aliases: aliasesProblem },
   hooks: { review_extra: hookProblem, resolve_conflict: hookProblem, round_before: hookProblem, round_after: hookProblem },
   review: { independent: yesNo, shadow: prefixes, people: yesNo, people_blocks: yesNo, agent_branches: prefixes },
   risk: { forbidden: list, forbidden_except_new: list, level3: riskList, level2: riskList, level1: riskList },
@@ -302,6 +307,21 @@ function crossChecks(c, problems) {
     problems.push(`labels.ask: answering questions needs an agent CLI, and every reviewer in agents.reviewer is a command; add a cli to the chain, or set labels.ask to ""`)
   if (isMap(agents) && Array.isArray(agents.reviewer) && isMap(models) && filled(models.reviewer))
     problems.push(`models.reviewer: agents.reviewer is a chain; give each of its reviewers its own model and leave this ""`)
+  // models.strict: every expected model is named, and the first reviewer is not expected to run
+  // the writer's (a later one may, standing in: then an owner releases what it reviewed).
+  if (isMap(models) && models.strict === true && isMap(agents) && !reviewerProblem(agents.reviewer, AGENT_CLIS)) {
+    const aliases = aliasesProblem(models.aliases) ? {} : models.aliases
+    if (!filled(models.executor)) problems.push(`models.executor: models.strict needs the model the executor runs; name it, or set strict to false`)
+    if (!Array.isArray(agents.reviewer) && !filled(models.reviewer)) problems.push(`models.reviewer: models.strict needs the model the reviewer runs; name it, or set strict to false`)
+    const chain = reviewerChain(c)
+    if (Array.isArray(agents.reviewer))
+      chain.forEach((l, i) => {
+        if (!filled(l.model)) problems.push(`agents.reviewer: entry ${i + 1} (${l.name}) names no model; models.strict needs the model each reviewer runs`)
+      })
+    const first = chain[0]
+    if (filled(models.executor) && filled(first.model) && modelId(first.model, aliases) === modelId(models.executor, aliases))
+      problems.push(`models.strict: the first reviewer (${first.name}) is expected to run ${first.model}, the executor's model (${models.executor}); name another model for it, or set strict to false`)
+  }
   // The first run plus every allowed rework must fit in the per-issue run limit. The source
   // pipeline once raised the rework cap without the run cap: the executor refused its last
   // reworks at startup, left no trace on the PR, and was dispatched again on every tick.

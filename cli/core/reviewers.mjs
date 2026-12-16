@@ -97,3 +97,66 @@ export function reviewersCooldown(chain, entries, now = new Date()) {
   if (!all.every((c) => c?.cooling)) return null
   return all.reduce((a, b) => (Date.parse(a.until) <= Date.parse(b.until) ? a : b))
 }
+
+// ---------- models.strict: writer and reviewer told apart by model ----------
+
+// The reason a link is passed over in `skipped` when it would run the writer's model.
+const SAME_MODEL = "same_model"
+
+// Which model a name stands for: the model models.aliases lists it under, else the name itself.
+// Nothing else makes two names one model: not a CLI's name, not names that look alike.
+export function modelId(name, aliases) {
+  const n = String(name ?? "").trim()
+  if (!n || !isMap(aliases)) return n
+  for (const [model, names] of Object.entries(aliases)) if (model.trim() === n || (Array.isArray(names) && names.some((x) => String(x).trim() === n))) return model.trim()
+  return n
+}
+
+// What is wrong with models.aliases ("" = nothing): { <model>: [<its other names>] }, each name of one model only.
+export function aliasesProblem(v) {
+  if (!isMap(v)) return "must be a map of a model to the list of its other names"
+  const owner = new Map()
+  for (const [model, names] of Object.entries(v)) {
+    if (!Array.isArray(names) || !names.every(filled)) return `${model} must be a list of names (quote numbers)`
+    for (const n of [model, ...names].map((x) => x.trim())) {
+      if (owner.has(n) && owner.get(n) !== model) return `"${n}" is a name of both ${owner.get(n)} and ${model}`
+      owner.set(n, model)
+    }
+  }
+  return ""
+}
+
+// Is a review independent of the change's writer, by model?
+//   writer:   the model the executor is expected to run (models.executor)
+//   expected: the model the reviewer that reviewed is expected to run
+//   reported: the models its CLI said it ran (usage.models; [] = it said none). A report is not
+//             proof: Codex repeats the model it was given, and a command says what it likes.
+// -> { held: "" | "same" | "conflict", why: "" | "same" | "writer" | "other", model }
+//   same:     the reviewer is expected to run the writer's model
+//   conflict: its CLI reported the writer's model ("writer"), or not the one expected ("other")
+// Nothing reported: judged by what is expected. A helper model reported next to the expected one is no conflict.
+export function modelCheck({ writer, expected, reported = [], aliases = {} }) {
+  const w = modelId(writer, aliases)
+  const e = modelId(expected, aliases)
+  const got = [...new Set((reported || []).map((m) => modelId(m, aliases)).filter(Boolean))]
+  if (w === e) return { held: "same", why: "same", model: w }
+  if (got.includes(w)) return { held: "conflict", why: "writer", model: w }
+  if (got.length && !got.includes(e)) return { held: "conflict", why: "other", model: got.join(", ") }
+  return { held: "", why: "", model: "" }
+}
+
+// pickReviewer, unless the link it picks is one to avoid (models.strict: it would run the
+// writer's model) and a link after it can review now and is not: then that one, with the
+// avoided link among the skipped (reason SAME_MODEL). With none such, the pick stands.
+export function pickIndependent(chain, entries, now, avoid) {
+  const pick = pickReviewer(chain, entries, now)
+  if (!avoid(pick.link)) return pick
+  const skipped = [...pick.skipped]
+  for (let index = pick.index; index < chain.length; index++) {
+    const link = chain[index]
+    const c = agentCooldown(entries, now, link.name)
+    if (index > pick.index && !c?.cooling && !avoid(link)) return { link, index, last: index === chain.length - 1, skipped }
+    skipped.push(c?.cooling ? { name: link.name, reason: c.reason, until: c.until } : { name: link.name, reason: SAME_MODEL, until: "" })
+  }
+  return pick
+}

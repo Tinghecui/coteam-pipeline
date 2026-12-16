@@ -65,8 +65,19 @@ export function reviewMark(decision, out, meta) {
     ...(meta.downgraded ? { downgraded: oneLine(meta.downgraded, 300) } : {}),
     // The level was raised because the change's own author reviewed it (review.independent).
     ...(meta.sameAuthor ? { same_author: true } : {}),
+    // models.strict: the configured models, who reviewed, what its CLI reported, and why it is held ("" = it is not).
+    ...(meta.models ? { models: modelsOf(meta.models) } : {}),
   }
 }
+
+const modelsOf = (m) => ({
+  writer: oneLine(m.writer, 80),
+  reviewer: oneLine(m.reviewer, 40),
+  expected: oneLine(m.expected, 80),
+  reported: (Array.isArray(m.reported) ? m.reported : []).map((x) => oneLine(x, 80)),
+  held: String(m.held || ""),
+  ...(m.held ? { why: oneLine(m.why, 300) } : {}),
+})
 
 function footer(meta, reviewed) {
   const F = TEXT.footer
@@ -124,6 +135,12 @@ function render(decision, out, meta) {
   if (meta.sameAuthor) lines.push(TEXT.sameAuthor(oneLine(meta.sameAuthor, 40), decision.level), "")
   if (meta.reviewer && (meta.skipped || []).length)
     lines.push(TEXT.standIn(oneLine(meta.reviewer, 40), meta.skipped.map((k) => ({ name: oneLine(k?.name, 40), reason: oneLine(k?.reason, 80), until: oneLine(k?.until, 30) }))), "")
+  if (meta.models) {
+    const m = modelsOf(meta.models)
+    const plainName = (s) => s.replace(/`/g, "'")
+    lines.push(TEXT.models.line(plainName(m.writer), m.reviewer, plainName(m.expected), m.reported.map(plainName)), "")
+    if (m.held) lines.push(TEXT.models.held(m.why), "")
+  }
 
   lines.push(TEXT.level(decision.level, decision.pathLevel, decision.reviewerLevel))
   const raised = list(meta.paths).filter((p) => p.level > 0).sort((a, b) => b.level - a.level)

@@ -392,7 +392,8 @@ test("the tick caller: triggers, one concurrency group, own-bot and fork events 
   assert.match(t, /^  release:\n    types: \[published\]$/m)
   assert.match(t, /^  issues:\n    types: \[labeled, unlabeled, closed, reopened\]$/m)
   assert.match(t, /^  issue_comment:\n    types: \[created\]$/m)
-  assert.match(t, /^  pull_request:\n    types: \[closed, labeled, ready_for_review, synchronize\]$/m)
+  // opened and reopened: a pull request people open is reviewed without waiting for the schedule (review.people)
+  assert.match(t, /^  pull_request:\n    types: \[closed, labeled, opened, ready_for_review, reopened, synchronize\]$/m)
   assert.ok(!/pull_request_target/.test(t))
   assert.match(t, /^  check_suite:\n    types: \[completed\]$/m)
   assert.match(t, /^  status:$/m)
@@ -411,7 +412,7 @@ test("the tick caller: triggers, one concurrency group, own-bot and fork events 
   assert.match(cond, /github\.event\.pull_request\.head\.repo\.full_name == github\.repository/)
   assert.match(cond, /vars\.PIPELINE_BOT != '' && github\.event\.sender\.login == vars\.PIPELINE_BOT/)
   // closing, pushing and marking ready are never skipped: only comments and label changes are named
-  assert.ok(!/closed|synchronize|ready_for_review|workflow_run|schedule/.test(cond))
+  assert.ok(!/closed|opened|synchronize|ready_for_review|workflow_run|schedule/.test(cond))
   assert.match(f.text, /Only the bot's exact login is skipped/)
 })
 

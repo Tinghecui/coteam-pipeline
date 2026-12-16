@@ -75,6 +75,9 @@ export const DEFAULTS = deepFreeze({
   // written before that event, and its result is pushed only while that event and the issue's
   // title and body are still what the run started from (cli/core/authorize.mjs).
   authorize: { work: { strict: false, people: [] } },
+  // Questions about the code (labels.ask): besides the owners, the logins that may put that
+  // label on. Empty = the owners only.
+  ask: { allow: [] },
   limits: {
     max_parallel: 2,
     max_rework: 4,
@@ -90,6 +93,9 @@ export const DEFAULTS = deepFreeze({
     work: "pipeline",
     // More labels that hand an issue to the pipeline exactly as labels.work does.
     work_also: [],
+    // Put on an issue by an owner (or a login of ask.allow): the question in it is answered
+    // from the code, read-only (cli/roles/ask.mjs). "" = off.
+    ask: "",
     decide: "pipeline:decide",
     approved: "pipeline:approved",
     redo: "pipeline:redo",
@@ -187,6 +193,7 @@ const SCHEMA = {
   issues: { on_merge: oneOf("close", "verify"), followups: yesNo },
   answers: { agent: yesNo, apply_after_minutes: int(5, 10080) },
   authorize: { work: { strict: yesNo, people: list } },
+  ask: { allow: list },
   release: {
     tag: yesNo,
     prefix: (v) => (typeof v === "string" && /^[A-Za-z0-9._/-]*$/.test(v) && !v.includes("..") ? "" : "must be a tag prefix such as v (letters, digits, . _ / -)"),
@@ -202,7 +209,7 @@ const SCHEMA = {
     executor_minutes: int(1),
     reviewer_minutes: int(1),
   },
-  labels: { work: str, work_also: list, decide: str, approved: str, redo: str, followup: str, level_prefix: str, board: str, verify: str, released: str, release_minor: str, release_major: str },
+  labels: { work: str, work_also: list, ask: text, decide: str, approved: str, redo: str, followup: str, level_prefix: str, board: str, verify: str, released: str, release_minor: str, release_major: str },
   status_context: str,
   branch_prefix: (v) => (typeof v === "string" && /^[A-Za-z0-9][A-Za-z0-9._/-]*$/.test(v) ? "" : "must be a branch name prefix such as pipeline/"),
   board: yesNo,
@@ -270,6 +277,8 @@ function crossChecks(c, problems) {
     problems.push(`review.independent: the executor and the reviewer are both ${agents.executor}; set agents.reviewer to another CLI, or independent to false`)
   if (isMap(agents) && Array.isArray(agents.reviewer) && c.answers?.agent === true && !agents.reviewer.some((e) => isMap(e) && e.cli !== undefined))
     problems.push(`answers.agent: reading answers needs an agent CLI, and every reviewer in agents.reviewer is a command; add a cli to the chain, or set answers.agent to false`)
+  if (isMap(agents) && Array.isArray(agents.reviewer) && filled(labels?.ask) && !agents.reviewer.some((e) => isMap(e) && e.cli !== undefined))
+    problems.push(`labels.ask: answering questions needs an agent CLI, and every reviewer in agents.reviewer is a command; add a cli to the chain, or set labels.ask to ""`)
   if (isMap(agents) && Array.isArray(agents.reviewer) && isMap(models) && filled(models.reviewer))
     problems.push(`models.reviewer: agents.reviewer is a chain; give each of its reviewers its own model and leave this ""`)
   // The first run plus every allowed rework must fit in the per-issue run limit. The source
@@ -278,7 +287,7 @@ function crossChecks(c, problems) {
   if (isMap(limits) && Number.isInteger(limits.max_rework) && Number.isInteger(limits.issue_max_runs) && limits.issue_max_runs < limits.max_rework + 1)
     problems.push(`limits.issue_max_runs: must be at least max_rework + 1 (${limits.max_rework + 1}), or the last reworks can never run`)
   if (isMap(labels)) {
-    const names = ["work", "decide", "approved", "redo", "followup", "board", "verify", "released", "release_minor", "release_major"]
+    const names = ["work", "ask", "decide", "approved", "redo", "followup", "board", "verify", "released", "release_minor", "release_major"]
     const seen = new Map()
     for (const k of names) {
       if (!filled(labels[k])) continue

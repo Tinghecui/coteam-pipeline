@@ -540,3 +540,19 @@ test("answers.agent: the answer caller is needed too, on the same engine, with t
   // off: not looked for
   assert.equal(of(await run({}, fake().io), "workflow.answer").length, 0)
 })
+
+test("labels.ask: the ask caller is needed too, on the same engine, with the issue in its run-name; its label is one to create", async () => {
+  const cfg = config({ labels: { ...config().labels, ask: "question" } })
+  assert.deepEqual(neededLabels(cfg).filter((l) => l.name === "question").length, 1)
+  assert.deepEqual(neededLabels(config()).filter((l) => l.name === "question"), [])
+  const res = await run({}, fake({ cfg, over: { [wf("pipeline-ask.yml")]: () => { throw notFound() } } }).io)
+  assert.equal(one(res, "workflow.ask").state, "FAIL")
+  assert.equal(one(res, "workflow.ask").text, TEXT.callers.missing("pipeline-ask.yml", "main"))
+  const ok = await run({}, fake({ cfg, over: { [wf("pipeline-ask.yml")]: content(caller("pipeline-ask.yml")) } }).io)
+  assert.equal(of(ok, "workflow.ask").length, 0)
+  assert.equal(one(ok, "workflow.engine").state, "ok")
+  const noName = { [wf("pipeline-ask.yml")]: content(caller("pipeline-ask.yml", (t) => t.replace(/^run-name:.*$/m, "run-name: pipeline-ask"))) }
+  assert.equal(one(await run({}, fake({ cfg, over: noName }).io), "workflow.ask").state, "FAIL")
+  // off: not looked for
+  assert.equal(of(await run({}, fake().io), "workflow.ask").length, 0)
+})

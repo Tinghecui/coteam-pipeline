@@ -21,6 +21,7 @@ import { TICK_TEXT as TEXT } from "../core/text.mjs"
 import { previewBranch } from "../core/previews.mjs"
 import { globMatch, newestTag, trackOf } from "../core/release.mjs"
 import { carryOver } from "../core/uptodate.mjs"
+import { gatherAsks } from "./ask.mjs"
 import { folders as previewFolders, prune as prunePreviews } from "./preview-store.mjs"
 
 const MERGEABLE_TRIES = 3
@@ -36,7 +37,7 @@ export { TEXT }
 // The order the lists are carried out in. Bookkeeping first, decisions next, then what
 // follows from them; dispatches last, so a round that breaks half-way starts nothing it has
 // not recorded.
-export const ORDER = ["markRows", "applyAnswers", "applyDefaults", "carry", "merge", "update", "closeItems", "refreshItems", "labels", "closeIssues", "release", "released", "openItems", "nudges", "notices", "prune", "interpret", "rerunChecks", "cancelRuns", "dispatchReview", "dispatchRework", "dispatchFix"]
+export const ORDER = ["markRows", "applyAnswers", "applyDefaults", "carry", "merge", "update", "closeItems", "refreshItems", "labels", "closeIssues", "release", "released", "openItems", "nudges", "notices", "prune", "interpret", "dispatchAsk", "rerunChecks", "cancelRuns", "dispatchReview", "dispatchRework", "dispatchFix"]
 
 // The GitHub Actions run of this repository a check run belongs to (0 = not one): what
 // ci.flaky_reruns can run again.
@@ -361,7 +362,9 @@ export async function gather(io) {
   const repoHasChecks = ["true", "1", "yes"].includes(fromEnv) ? true : ["false", "0", "no"].includes(fromEnv) ? false : null
   // What the round_before hook said, handed over by its job as data (never run here).
   const round = parseRound(io.env?.PIPELINE_ROUND, { expected: /^true$/i.test(String(io.env?.PIPELINE_ROUND_HOOKS || "")) })
-  return { state: { issues, prs, otherPrs, shadowPrs, closedPrs, items, pausedIssues, ledger, runs, maintainers, markAuthors, repoHasChecks, refsDone, release, previews, round }, problems, board }
+  // ---- questions about the code (labels.ask; nothing is read when it is not set) ----
+  const asks = await gatherAsks(io, problems)
+  return { state: { issues, prs, otherPrs, shadowPrs, closedPrs, items, pausedIssues, ledger, runs, maintainers, markAuthors, repoHasChecks, refsDone, release, previews, round, asks }, problems, board }
 }
 
 // ---------- execute ----------

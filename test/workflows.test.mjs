@@ -476,6 +476,8 @@ test("docs/install.md names the same things as the workflows and the doctor", as
   const { NEEDED, SECRETS, VARIABLES, BOT_VARIABLE } = await import("../cli/roles/doctor.mjs")
   for (const name of [...SECRETS, ...VARIABLES, BOT_VARIABLE]) assert.ok(doc.includes(name), name)
   for (const c of CALLERS) assert.ok(doc.includes(`.github/workflows/${c.file}`), c.file)
+  // the callers only some keys need are named too, or an upgrade does not know to copy them
+  for (const c of [ANSWER_CALLER, ASK_CALLER]) assert.ok(doc.includes(c.file), c.file)
   const label = { contents: "Contents", issues: "Issues", pull_requests: "Pull requests", statuses: "Commit statuses", actions: "Actions", checks: "Checks" }
   for (const [perm, level] of Object.entries(NEEDED)) assert.match(doc, new RegExp(`\\| ${label[perm]} \\| ${level === "write" ? "Read and write" : "Read-only"} \\|`), perm)
   assert.match(doc, /\| Workflows \| No access \|/)

@@ -262,6 +262,12 @@ labels:
   # More people who may put it on: authorize: { ask: { people: [login] } }. To ask a
   # follow-up, take the label off and put it on again.
   # ask: question
+  # Put on an issue by an owner: the feature request in it is drafted, read-only, into a spec
+  # issue of its own (linked both ways), or one question is asked back on the request. The
+  # spec is not worked on until an owner puts the work label on it. Needs owners and the
+  # pipeline-ask.yml workflow; each draft is an agent run and counts towards the limits.
+  # More people who may put it on: authorize: { feature: { people: [login] } }.
+  # feature: feature-request
   # On the issues the pipeline opens when it needs a decision from an owner.
   decide: "pipeline:decide"
   # An owner puts this on a level-3 pull request to release it.

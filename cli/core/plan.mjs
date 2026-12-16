@@ -137,14 +137,14 @@ import { hasWorkLabel, workLabels } from "./config.mjs"
 import { handedOver, strictWork } from "./authorize.mjs"
 import { reviewerChain, reviewersCooldown } from "./reviewers.mjs"
 import { interpretedComment } from "./answers.mjs"
-import { planAsks } from "./asks.mjs"
+import { featureLabel, hasAskLabel, planAsks } from "./asks.mjs"
 import { ciRuns, isBaseCheck, mergeable, PEOPLE_RETRIES, REVIEW_RETRIES } from "./decide.mjs"
 import { appliedWords, decisionComment, fmtTime, parseAnswer, parseItem, prAskItem, prReleaseItem, stuckItem, TEXT as ITEM_TEXT } from "./items.mjs"
 import { agentCooldown, agentOf, budget, countedRuns, NOT_AN_ATTEMPT } from "./ledger.mjs"
 import { activeClaims, believedReviews, closedRows, countSince, findMarks, hasMark, isAfter, issueOfBranch, latestReview, mark, reworkObsolete, reworks, rowOfBranch, takesIssue, trustedComments } from "./marks.mjs"
 import { PRUNE_DAYS, staleFolders } from "./previews.mjs"
 import { parseSpec, specProgress } from "./spec.mjs"
-import { ANSWERS_TEXT, PLAN_TEXT as TEXT, taskName } from "./text.mjs"
+import { ANSWERS_TEXT, ASK_TEXT, PLAN_TEXT as TEXT, taskName } from "./text.mjs"
 import { bumpOf, nextTag } from "./release.mjs"
 import { UPDATE_RETRY_MS } from "./uptodate.mjs"
 
@@ -1166,6 +1166,13 @@ export function planTick(state, config, now = new Date()) {
   for (const issue of [...issues].sort((a, b) => a.number - b.number)) {
     const n = issue.number
     const shownAs = (state, text, row = 0, extra = {}) => show(`issue:${n}`, { issue: n, row, state, text, ...extra })
+    // A feature request (labels.feature) is drafted into a spec issue of its own; the request
+    // itself is never handed to the executor, whatever other label it carries.
+    if (hasAskLabel(issue.labels, config, "feature")) {
+      note(ASK_TEXT.note.both(n, featureLabel(config)))
+      shownAs("stuck", B.feature(featureLabel(config)))
+      continue
+    }
     let cs = issue.comments
     let it = openByIssue.get(n) || null
     let v = null

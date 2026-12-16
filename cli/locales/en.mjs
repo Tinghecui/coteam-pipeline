@@ -70,6 +70,9 @@ export const T = {
       cycle: (rows) => `"Depends on" forms a cycle: rows ${list(rows)}.`,
       sectionMissing: (name) => `"## ${name}" is missing or empty (write "none" if there is nothing to say).`,
       forbiddenPath: (n, path) => `Row ${n}: "Where" names \`${path}\`, which the executor may not touch (risk.forbidden). Take that part out of the split table and do it by hand.`,
+      // What a drafted spec must also have (cli/core/features.mjs checkFeature).
+      rowNoPath: (n) => `Row ${n}: "Where" names no path in backticks.`,
+      rowNoVerify: (n) => `Row ${n}: "How to verify" is empty.`,
       briefMissing: '"## Summary" is missing: put it first. It is the plain-language brief for people who do not read code (docs/spec-format.md).',
       briefShape: (full, short) => `"## Summary" needs either the full brief (${full.join(" / ")}) or the short one (${short.join(" / ")}), each item starting with its **bold** label.`,
       briefItems: (missing) => `"## Summary" lacks: ${list(missing)}.`,
@@ -618,6 +621,7 @@ export const PLAN_TEXT = {
     runsUnknown: "waits: the pipeline's runs could not be read this round",
     unattributed: "waits: a run is starting that does not say yet what it works on",
     unauthorized: (reason) => `waits for an owner to put the work label on: ${reason}`,
+    feature: (label) => `a feature request ("${label}") that also carries the work label: not worked on; take one of the two off`,
   },
   hold: {
     held: (why) => `held by the round_before hook: ${why}`,
@@ -793,6 +797,7 @@ export const ASK_TEXT = {
     notLatest: (event, latest) => `label event ${event} is not the newest one (${latest || "none"})`,
     done: "this question was answered already",
     claimed: "another run took this question first",
+    bothWays: (n, ask, feature) => `#${n} carries both "${ask}" and "${feature}"`,
   },
   note: {
     both: (n, label) => `#${n} carries both "${label}" and a work label: the question is not answered; take one of the two off`,
@@ -804,6 +809,49 @@ export const ASK_TEXT = {
     cooling: (reason, until) => `the agent cannot be used (${reason}) until ${until}`,
     later: (n, max) => `the question in #${n} waits for the next round (at most ${max} are sent in one)`,
     noCli: "labels.ask needs an agent CLI, and every reviewer in agents.reviewer is a command",
+    bothWays: (n, ask, feature) => `#${n} carries both "${ask}" and "${feature}": nothing is done; take one of the two off`,
+  },
+  // A feature request (labels.feature): drafted into a spec issue of its own (cli/core/features.mjs).
+  feature: {
+    pending: (by) => `Reading the code and drafting a spec from this request (asked for by @${by}). Nothing is changed and no work starts.`,
+    clarify: (by, question, label) => `@${by}, before a spec can be drafted from this request, this has to be settled:\n\n${question}\n\nAnswer here, then take the "${label}" label off and put it on again.`,
+    drafted: (by, spec, work) => `@${by}, the spec is drafted in #${spec}. Nothing starts yet: read it, change what is not right, and an owner puts the "${work}" label on #${spec} to have it worked on.`,
+    failed: (by, why, label) => `@${by}, no spec could be drafted from this request: ${why}. To try again, take the "${label}" label off and put it on again.`,
+    dropped: (why) => `No spec was drafted from this request: ${why}.`,
+    // The top of the spec issue, above its sections.
+    intro: (origin, by, work) =>
+      `Drafted by the pipeline from #${origin}, asked for by @${by}. **Not approved yet:** nothing is worked on until an owner puts the "${work}" label on this issue. Once the work has started, a change to this text stops it; a change goes into a follow-up spec.`,
+    header: ["#", "What", "Where", "Depends on", "How to verify"],
+    source: (text, source) => `${text} (source: ${source})`,
+    // What the request does not say, when the agent names it without a question of its own.
+    missing: { goal: "the goal: what should be different, and for whom", decision: "a decision only an owner can take", acceptance: "how to tell that it is done" },
+    missingAsk: (what) => `The request does not say ${list(what)}.`,
+    invalid: {
+      noOutput: "the agent gave no answer",
+      title: "the draft has no title",
+      summary: "the draft has no summary",
+      requirement: "the draft has no requirement",
+      criteria: "the draft has no acceptance criteria",
+      rows: "the draft has no row in its split table",
+      decisionSource: (n) => `decision ${n} does not say where it comes from`,
+      rowWhat: (n) => `row ${n} does not say what it delivers`,
+      rowPath: (n) => `row ${n} names no path`,
+      badPath: (n, path) => `row ${n}: "${path}" is not a path of the repository`,
+      rowVerify: (n) => `row ${n} does not say how to verify it`,
+      rowDeps: (n) => `row ${n} depends on something that is not a row number`,
+    },
+    incomplete: (why) => `the draft is incomplete: ${why}`,
+    unchecked: (problems) => `the draft does not pass the spec check: ${problems.join(" ")}`,
+    findFailed: (why) => `whether a spec was opened for this request already could not be read (${why}); nothing is opened`,
+    createFailed: (why) => `the spec issue could not be opened (${why})`,
+    // Who may ask for a draft (cli/core/authorize.mjs authorization, worded for the feature label).
+    auth: {
+      unreadable: "who put the feature label on could not be read",
+      noEvent: (label) => `GitHub has no record of who put the "${label}" label on`,
+      incomplete: (label) => `the record of who put the "${label}" label on is incomplete`,
+      bot: (label, login) => `the "${label}" label was put on by @${login}, a bot`,
+      notAllowed: (label, login) => `the "${label}" label was put on by @${login}, who may not ask for a spec (an owner or a login of authorize.feature.people may)`,
+    },
   },
 }
 
@@ -897,6 +945,7 @@ export const FIX_TEXT = {
   notIssue: (n) => `#${n} is a pull request, not an issue`,
   closed: (n) => `#${n} is closed`,
   noLabel: (n, label) => `#${n} does not carry the "${label}" label`,
+  feature: (n, label) => `#${n} is a feature request ("${label}"): it is drafted into a spec issue of its own, and that spec is what an owner hands over`,
   openPr: (n, pr) => `PR #${pr} is already open for #${n}`,
   specProblems: (n, problems) => `the spec in #${n} cannot be worked on: ${problems.join("; ")}`,
   specOpen: (n) => `"Open questions" in #${n} is not empty`,

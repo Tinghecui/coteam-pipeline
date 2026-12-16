@@ -26,8 +26,10 @@ export const CALLERS = [
 ]
 // Needed only when answers.agent is on.
 export const ANSWER_CALLER = { file: "pipeline-answer.yml", reusable: "answer" }
-// Needed only when labels.ask is set.
+// Needed only when labels.ask (or labels.feature: the ask role drafts the spec) is set.
 export const ASK_CALLER = { file: "pipeline-ask.yml", reusable: "ask" }
+// The caller workflows this config needs on the base branch.
+export const callersOf = (config) => [...CALLERS, ...(config.answers?.agent ? [ANSWER_CALLER] : []), ...(config.labels?.ask || config.labels?.feature ? [ASK_CALLER] : [])]
 // Which check runs are the pipeline's own and not the repository's CI: core/decide.mjs.
 export { OWN_CHECK }
 // What the bot token must be allowed to do, as GitHub names the permissions of an App.
@@ -93,6 +95,7 @@ export const TEXT = {
       releaseMinor: "Its release raises the minor version",
       releaseMajor: "Its release raises the major version",
       ask: "A question about the code, answered read-only by the pipeline",
+      feature: "A feature request, drafted by the pipeline into a spec issue of its own",
       level: (n) => `Risk level ${n}`,
     },
   },
@@ -225,6 +228,7 @@ export function neededLabels(config) {
     { name: L.work, color: "1d76db", description: D.work },
     ...(L.work_also || []).map((name) => ({ name, color: "1d76db", description: D.work })),
     ...(L.ask ? [{ name: L.ask, color: "d4c5f9", description: D.ask }] : []),
+    ...(L.feature ? [{ name: L.feature, color: "bfd4f2", description: D.feature }] : []),
     { name: L.decide, color: "d93f0b", description: D.decide },
     { name: L.approved, color: "0e8a16", description: D.approved },
     { name: L.redo, color: "5319e7", description: D.redo },
@@ -348,7 +352,7 @@ export async function run(opts, io) {
   }
 
   // ---- the three caller workflows on the base branch (and the answerer's, the ask role's when on) ----
-  const callers = [...CALLERS, ...(config.answers?.agent ? [ANSWER_CALLER] : []), ...(config.labels?.ask ? [ASK_CALLER] : [])]
+  const callers = callersOf(config)
   const engines = []
   const parsed = []
   let callersOk = true

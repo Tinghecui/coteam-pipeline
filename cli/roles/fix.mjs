@@ -20,6 +20,7 @@
 //   - refused before starting  -> a `skip` mark on the issue (or on the PR in rework mode)
 //   - started                  -> a ledger line with the outcome, the claim released, and a
 //                                 `result` mark on the issue (plus a `rework` mark on the PR)
+import { featureLabel, hasAskLabel } from "../core/asks.mjs"
 import { hasWorkLabel, workLabels } from "../core/config.mjs"
 import { commentsBefore, handedOver, issueDigest, labeledEvents, strictWork } from "../core/authorize.mjs"
 import { actionsRef, logTail } from "../core/ci-log.mjs"
@@ -52,7 +53,7 @@ const AGENT_OUTCOMES = new Set(["staged", "skipped", "unavailable", "cannot_fix"
 
 // Refusals that stay true until a person does something. The tick should stop dispatching
 // and put the item in front of an owner. The others pass by themselves.
-const PERMANENT = new Set(["closed", "not_issue", "no_label", "spec", "no_row", "row_done", "capped", "max_rework", "head_reworked", "not_ours", "pr_closed"])
+const PERMANENT = new Set(["closed", "not_issue", "no_label", "feature", "spec", "no_row", "row_done", "capped", "max_rework", "head_reworked", "not_ours", "pr_closed"])
 
 const tail = (r, n = 3000) => `${r.stdout || ""}\n${r.stderr || ""}`.trim().slice(-n)
 // Text from the agent or from a command's output, put into a comment: it must not be able to
@@ -163,6 +164,8 @@ function precheck(c) {
   if (issue.pull_request) return skip("not_issue", TEXT.notIssue(n))
   if (issue.state !== "open") return skip("closed", TEXT.closed(n))
   if (!hasWorkLabel(labelsOf(issue), config)) return skip("no_label", TEXT.noLabel(n, config.labels.work))
+  // A feature request is drafted into a spec of its own (labels.feature); never worked on as it is.
+  if (hasAskLabel(labelsOf(issue), config, "feature")) return skip("feature", TEXT.feature(n, featureLabel(config)))
   // authorize.work.strict: dispatched by the tick, started by hand or sent back for a rework,
   // the run starts only when someone who may put the work label on.
   let auth = null

@@ -168,9 +168,9 @@ test("the same issue on two rounds is not taken twice: a run going for it, or it
 // ---------- the config ----------
 
 test("config: authorize.work is off unless the file turns it on; strict needs owners; people alone and unknown keys are refused", () => {
-  assert.deepEqual(loadConfig("").authorize, { work: { strict: false, people: [] }, ask: { people: [] } })
+  assert.deepEqual(loadConfig("").authorize, { work: { strict: false, people: [] }, ask: { people: [] }, feature: { people: [] } })
   const on = loadConfig("owners: [ann]\nauthorize:\n  work:\n    strict: true\n    people: [carol]\n")
-  assert.deepEqual(on.authorize, { work: { strict: true, people: ["carol"] }, ask: { people: [] } })
+  assert.deepEqual(on.authorize, { work: { strict: true, people: ["carol"] }, ask: { people: [] }, feature: { people: [] } })
   assert.deepEqual(loadConfig("owners: [ann]\nauthorize:\n  work:\n    strict: true\n").authorize.work.people, [])
   assert.throws(() => loadConfig("authorize:\n  work:\n    strict: true\n"), /authorize\.work\.strict: .*owners is empty/)
   assert.throws(() => loadConfig("owners: [ann]\nauthorize:\n  work:\n    people: [carol]\n"), /authorize\.work\.people: .*authorize\.work\.strict/)

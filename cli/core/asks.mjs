@@ -41,20 +41,31 @@ const namesOf = (labels) => (labels || []).map((l) => (typeof l === "string" ? l
 const oneLine = (s) => String(s ?? "").replace(/\s+/g, " ").trim()
 const squash = oneLine
 
+// Two ways in end up here: a question (labels.ask) and a feature request (labels.feature, drafted
+// into a spec issue: core/features.mjs). `way` names one of them; "ask" when it is not given.
 export const askLabel = (config) => String(config?.labels?.ask || "").trim()
-export const hasAskLabel = (labels, config) => Boolean(askLabel(config)) && namesOf(labels).includes(askLabel(config))
+export const featureLabel = (config) => String(config?.labels?.feature || "").trim()
+export const labelOf = (config, way = "ask") => (way === "feature" ? featureLabel(config) : askLabel(config))
+export const hasAskLabel = (labels, config, way = "ask") => Boolean(labelOf(config, way)) && namesOf(labels).includes(labelOf(config, way))
+// Which way in an issue's labels name: "ask", "feature", "both" (one too many: nothing is done) or "".
+export function wayOf(config, labels) {
+  const ask = hasAskLabel(labels, config)
+  const feature = hasAskLabel(labels, config, "feature")
+  return ask && feature ? "both" : ask ? "ask" : feature ? "feature" : ""
+}
 
 // Who asked the question on an issue: q = { labels: [name], labeled: core/authorize.mjs
-// labeledEvents() of labels.ask, null = not readable }; bots: the pipeline's own logins.
+// labeledEvents() of that way's label, null = not readable }; bots: the pipeline's own logins.
+// The owners may, and the logins of authorize.<way>.people.
 // -> { ok: true, event: { id, label, by, at } } | { ok: false, why, reason }
-export function askedBy(config, q, bots = null) {
-  const label = askLabel(config)
+export function askedBy(config, q, bots = null, way = "ask") {
+  const label = labelOf(config, way)
   return authorization({
-    labels: hasAskLabel(q?.labels, config) ? [label] : [],
+    labels: hasAskLabel(q?.labels, config, way) ? [label] : [],
     events: Array.isArray(q?.labeled) ? q.labeled : null,
-    people: [...(config.owners || []), ...(config.authorize?.ask?.people || [])],
+    people: [...(config.owners || []), ...(config.authorize?.[way]?.people || [])],
     bots,
-    text: TEXT.auth,
+    text: way === "feature" ? TEXT.feature.auth : TEXT.auth,
   })
 }
 
@@ -67,13 +78,14 @@ export const askMarks = (comments, key) => findMarks("ask", comments).filter((m)
 
 // The thread as it stood when the label was put on (core/authorize.mjs commentsBefore: written
 // and last edited before the event; a comment of the same second or with no time is left out):
-// what people wrote, and the pipeline's earlier answers. -> [{ by, body, answer }], oldest first.
+// what people wrote, and the pipeline's earlier answers (or questions back on a feature request).
+// -> [{ by, body, answer }], oldest first.
 export function askInputs(comments, { event, authors = null }) {
   return commentsBefore(trustedComments(comments, authors), event, authors)
     .flatMap((c) => {
       const body = String(c.body || "").replace(/\r/g, "").trim()
       if (!hasMark(body)) return body ? [{ by: String(c.user?.login || ""), body, answer: false }] : []
-      if (findMarks("ask", [c])[0]?.outcome !== "answered") return []
+      if (!["answered", "clarify"].includes(findMarks("ask", [c])[0]?.outcome)) return []
       const text = body.replace(/<!--[\s\S]*?-->/g, "").trim()
       return text ? [{ by: String(c.user?.login || ""), body: text, answer: true }] : []
     })
@@ -81,8 +93,8 @@ export function askInputs(comments, { event, authors = null }) {
 }
 
 // issue: { number, title, body }; comments: askInputs; by: who put the label on;
-// base / sha: the branch and the commit the agent reads.
-export function buildAskPrompt({ template, issue, comments = [], by, base, sha, nonce }) {
+// base / sha: the branch and the commit the agent reads; extra: more values for the template.
+export function buildAskPrompt({ template, issue, comments = [], by, base, sha, nonce, extra = {} }) {
   const q = delimiters("QUESTION", nonce)
   const th = delimiters("THREAD", nonce)
   const thread = comments.map((c) => `${c.answer ? EARLIER : T.prompt.commentBy(c.by)}\n${cut(c.body, COMMENT_CUT * 2)}`).join(`\n\n${T.prompt.commentSeparator}\n\n`)
@@ -101,6 +113,7 @@ export function buildAskPrompt({ template, issue, comments = [], by, base, sha, 
     base_sha: String(sha || "").slice(0, 12),
     max_span: MAX_SPAN,
     language_note: languageNote(),
+    ...extra,
   })
 }
 
@@ -135,7 +148,7 @@ export function validateAsk(out) {
 
 // A path in the repository as `git ls-files` prints it: relative, no "." or ".." part, nothing
 // that could break out of a code span or a link.
-const pathOk = (p) => p.length > 0 && p.length <= 300 && !/^[/~]|\\|[\p{Cc}`<>]/u.test(p) && p.split("/").every((s) => s && s !== "." && s !== "..")
+export const pathOk = (p) => p.length > 0 && p.length <= 300 && !/^[/~]|\\|[\p{Cc}`<>]/u.test(p) && p.split("/").every((s) => s && s !== "." && s !== "..")
 
 // One reference { path, start, end, snippet } against the files of the commit the agent read.
 // read(path) -> the file's text, or null when the commit has no such file.
@@ -190,9 +203,11 @@ export const askText = (s) =>
     .replace(/@(?=[A-Za-z0-9])/g, "@\u200b")
     .trim()
 
-export const claimBody = (key, by) => `${mark("ask", key)}\n${TEXT.pending(by)}`
-export const failedBody = (key, { by, why, label }) => `${mark("ask", { ...key, outcome: "failed" })}\n${TEXT.failed(by, askText(why), label)}`
-export const droppedBody = (key, why) => `${mark("ask", { ...key, outcome: "skipped" })}\n${TEXT.dropped(askText(why))}`
+// way: "feature" for a feature request, whose comments say so; a question's otherwise.
+const said = (way) => (way === "feature" ? TEXT.feature : TEXT)
+export const claimBody = (key, by, way = "ask") => `${mark("ask", key)}\n${said(way).pending(by)}`
+export const failedBody = (key, { by, why, label, way = "ask" }) => `${mark("ask", { ...key, outcome: "failed" })}\n${said(way).failed(by, askText(why), label)}`
+export const droppedBody = (key, why, way = "ask") => `${mark("ask", { ...key, outcome: "skipped" })}\n${said(way).dropped(askText(why))}`
 
 // c: checkAnswer's result. url(ref) -> the link to that place at the commit that was read.
 export function askComment(c, { key, by, author, base, sha, label, url }) {
@@ -210,14 +225,13 @@ export function askComment(c, { key, by, author, base, sha, label, url }) {
 
 // ---------- the tick's part ----------
 
-// Which questions are handed to the ask role this round.
-//   state.asks: [{ number, labels, repo, labeled: labeledEvents() | null, unreadable, comments }]
+// Which questions (and feature requests) are handed to the ask role this round.
+//   state.asks: [{ number, labels, repo, labeled: labeledEvents() of labels.ask and labels.feature | null, unreadable, comments }]
 //   plus state.ledger and state.markAuthors as core/plan.mjs reads them.
 // -> { dispatch: [{ issue, event, by, actions }], notes: [line] }
 export function planAsks(state, config, now = new Date()) {
   const out = { dispatch: [], notes: [] }
-  const label = askLabel(config)
-  if (!label || config.mode === "off" || !(state.asks || []).length) return out
+  if ((!askLabel(config) && !featureLabel(config)) || config.mode === "off" || !(state.asks || []).length) return out
   const note = (line) => {
     if (!out.notes.includes(line)) out.notes.push(line)
   }
@@ -229,6 +243,13 @@ export function planAsks(state, config, now = new Date()) {
   const lost = (m) => now.getTime() - ms(m.at) > Number(config.limits?.reviewer_minutes || 0) * 60000 + LOST_GRACE_MS
   for (const q of state.asks.toSorted((a, b) => a.number - b.number)) {
     const n = q.number
+    const way = wayOf(config, q.labels)
+    if (way === "both") {
+      note(TEXT.note.bothWays(n, askLabel(config), featureLabel(config)))
+      continue
+    }
+    if (!way) continue
+    const label = labelOf(config, way)
     if (hasWorkLabel(namesOf(q.labels), config)) {
       note(TEXT.note.both(n, label))
       continue
@@ -237,7 +258,7 @@ export function planAsks(state, config, now = new Date()) {
       note(TEXT.note.unreadable(n))
       continue
     }
-    const asked = askedBy(config, q, authors)
+    const asked = askedBy(config, q, authors, way)
     if (!asked.ok) {
       note(TEXT.note.refused(n, asked.reason))
       continue
@@ -277,7 +298,7 @@ export function planAsks(state, config, now = new Date()) {
       by: ev.by,
       actions: [
         // The claim first: it is what keeps the same question from being answered twice.
-        { do: "comment", on: n, body: claimBody(key, ev.by) },
+        { do: "comment", on: n, body: claimBody(key, ev.by, way) },
         { do: "dispatch", workflow: ASK_WORKFLOW, inputs: { issue: String(n), event: String(ev.id) } },
       ],
     })

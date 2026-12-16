@@ -41,7 +41,8 @@ const list = (v) => (Array.isArray(v) ? v.filter((x) => x && typeof x === "objec
 export function reviewMark(decision, out, meta) {
   // reviewer, instead_of: only with a chain of reviewers; who reviewed, and whose place it took.
   const names = (meta.skipped || []).map((k) => oneLine(k?.name, 40)).filter(Boolean)
-  const base = { sha: String(meta.sha || ""), by: "reviewer", run: String(meta.run || ""), ...(meta.reviewer ? { reviewer: oneLine(meta.reviewer, 40) } : {}), ...(names.length ? { instead_of: names } : {}) }
+  // people: the pull request is one people opened (review.people), its status set by peopleDecision.
+  const base = { sha: String(meta.sha || ""), by: "reviewer", run: String(meta.run || ""), ...(meta.reviewer ? { reviewer: oneLine(meta.reviewer, 40) } : {}), ...(names.length ? { instead_of: names } : {}), ...(meta.people ? { people: true } : {}) }
   if (decision.failed) {
     return { ...base, failed: true, attempt: Number(meta.attempt) || 0, reason: oneLine(meta.failure, 300), ...(meta.unavailable ? { unavailable: String(meta.unavailable) } : {}) }
   }
@@ -117,6 +118,7 @@ function render(decision, out, meta) {
   lines.push(`### ${title}: ${TEXT.heading(TEXT.verdict[decision.verdict] || String(decision.verdict), decision.level)}`, "")
   lines.push(...(safeText(o.summary) || TEXT.noSummary).split("\n").map((l) => `> ${l}`), "")
   if (shadow) lines.push(TEXT.shadow.note, "")
+  else if (meta.people) lines.push(TEXT.people.note, "")
   if (meta.downgraded) lines.push(TEXT.downgraded(oneLine(meta.downgraded, 400)), "")
   if (meta.sameAuthor) lines.push(TEXT.sameAuthor(oneLine(meta.sameAuthor, 40), decision.level), "")
   if (meta.reviewer && (meta.skipped || []).length)
@@ -128,9 +130,10 @@ function render(decision, out, meta) {
   if (raised.length > MAX_PATHS) lines.push(`- ${TEXT.morePaths(raised.length - MAX_PATHS)}`)
   lines.push("")
 
-  // A human is asked: what about, and between what.
-  if (decision.state === "pending") {
-    lines.push(`${TEXT.ask}: ${oneLine(o.ask) || TEXT.noAsk}`, "")
+  // A human is asked: what about, and between what. On a pull request people opened only what
+  // a reviewer that could not decide asks; nobody chooses between options there.
+  if (decision.state === "pending" || (meta.people && decision.verdict === "needs_human")) {
+    lines.push(`${meta.people ? TEXT.people.ask : TEXT.ask}: ${oneLine(o.ask) || TEXT.noAsk}`, "")
     const options = decision.verdict === "approve" && !meta.downgraded ? list(o.options).slice(0, MAX_ITEMS) : []
     if (options.length >= 2) {
       lines.push(`${TEXT.options}:`, "")
@@ -162,7 +165,8 @@ function render(decision, out, meta) {
   }
 
   let next
-  if (decision.state === "failure") next = N.failure
+  if (meta.people) next = decision.state === "success" ? TEXT.people.success : decision.verdict === "reject" ? TEXT.people.failure : TEXT.people.needsHuman
+  else if (decision.state === "failure") next = N.failure
   else if (decision.state === "success") next = meta.mode && meta.mode !== "on" ? N.record(meta.mode) : N.success
   else if (decision.waits === "owner") next = decision.verdict === "approve" && decision.level < 3 ? N.decision : N.owner(meta.approvedLabel || "")
   // Defaults are applied only in mode "on"; in record mode the item simply waits.

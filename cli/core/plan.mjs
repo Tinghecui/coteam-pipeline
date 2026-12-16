@@ -42,6 +42,8 @@
 //     shadowPrs: [{ number, head: { ref, sha }, comments }]  open, not drafts, on a prefix of review.shadow
 //                every other open PR (a person's own branch, a fork). Read for one thing: a PR that
 //                says it closes a work issue ("Fixes #n") means a person has taken that issue
+//     peoplePrs: [{ number, head: { ref, sha }, comments }]  review.people: the other open pull requests of this
+//                repository into the base branch, not drafts (core/config.mjs reviewKind "people")
 //     closedPrs: [{ number, title, head: { ref, sha }, merged_at, merge_commit_sha, closed_at, labels: [name] }]
 //                PRs on the prefix closed in the last 7 days, merged or not
 //     items:     [{ number, title, body, state, created_at, user: { login }, comments: [comment] }]
@@ -136,7 +138,7 @@ import { handedOver, strictWork } from "./authorize.mjs"
 import { reviewerChain, reviewersCooldown } from "./reviewers.mjs"
 import { interpretedComment } from "./answers.mjs"
 import { planAsks } from "./asks.mjs"
-import { ciRuns, isBaseCheck, mergeable, REVIEW_RETRIES } from "./decide.mjs"
+import { ciRuns, isBaseCheck, mergeable, PEOPLE_RETRIES, REVIEW_RETRIES } from "./decide.mjs"
 import { appliedWords, decisionComment, fmtTime, parseAnswer, parseItem, prAskItem, prReleaseItem, stuckItem, TEXT as ITEM_TEXT } from "./items.mjs"
 import { agentCooldown, agentOf, budget, countedRuns, NOT_AN_ATTEMPT } from "./ledger.mjs"
 import { activeClaims, believedReviews, closedRows, countSince, findMarks, hasMark, isAfter, issueOfBranch, latestReview, mark, reworkObsolete, reworks, rowOfBranch, takesIssue, trustedComments } from "./marks.mjs"
@@ -174,6 +176,10 @@ export const RERUN_SETTLE_MS = 10 * 60000
 export const SHADOW_PER_ROUND = 3
 export const SHADOW_TRIES = 2
 export const SHADOW_GAP_MS = 2 * 3600000
+// review.people: reviews of pull requests people opened asked for in one round at most. A head
+// is tried PEOPLE_RETRIES + 1 times (decide.mjs); a run that left no mark at all holds the next
+// one back for SHADOW_GAP_MS.
+export const PEOPLE_PER_ROUND = 3
 // A rework was recorded for a head, no run is going, and nothing came of it for this long
 // past the executor's time limit: the run was lost. Treated like a rework that failed.
 export const REWORK_LOST_GRACE_MS = 30 * 60000
@@ -1467,6 +1473,26 @@ export function planTick(state, config, now = new Date()) {
     plan.dispatchReview.push({ ...r, actions: [{ do: "dispatch", workflow: REVIEW_WORKFLOW, inputs: { pr: String(r.pr) } }] })
     show(`pr:${r.pr}`, { ...prEntry(r.pr), state: "working", text: B.reviewSent(r.attempt) })
   }
+  // Pull requests people opened (review.people): the review for their status, after the
+  // pipeline's own. Nothing else is planned for them and nothing of them is on the board.
+  const peopleAsked = []
+  for (const p of (state.peoplePrs || []).toSorted((a, b) => a.number - b.number)) {
+    if (!reviewsOk || overDaily || peopleAsked.length >= PEOPLE_PER_ROUND) break
+    const marks = findMarks("review", trusted(p.comments))
+    const mine = marks.filter((m) => m.sha === p.head?.sha)
+    // A try the agent's own outage stopped is not this pull request's.
+    const failed = mine.filter((m) => m.failed === true && !m.unavailable).length
+    if (mine.some((m) => m.verdict) || failed > PEOPLE_RETRIES) continue
+    const runs = reviewRunsOf(p.number)
+    if (runs.some((r) => r.status !== "completed" && !rev.ghosts.includes(r))) continue
+    // A run that started after the last mark and left none (its workflow broke): without a
+    // pause, every round would start another.
+    const last = laterIso(...marks.map((m) => m.updatedAt))
+    if (runs.some((r) => (!last || r.created_at > last) && age(r) < SHADOW_GAP_MS)) continue
+    peopleAsked.push(p.number)
+    plan.dispatchReview.push({ pr: p.number, attempt: failed + 1, people: true, actions: [{ do: "dispatch", workflow: REVIEW_WORKFLOW, inputs: { pr: String(p.number) } }] })
+  }
+  if (peopleAsked.length) note(TEXT.note.people(peopleAsked))
   // Second opinions (review.shadow), after the pipeline's own reviews. Nothing of them is on
   // the board: these pull requests are not the pipeline's work.
   const asked = []

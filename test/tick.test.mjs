@@ -711,6 +711,30 @@ test("gather: review.shadow lists the open pull requests on its prefixes, with t
   assert.ok(!off.reads.includes("issues/60/comments?per_page=100"))
 })
 
+test("gather: review.people lists the other open pull requests of this repository into the base branch, not drafts; nothing without it", async () => {
+  const w = world()
+  const at = (ref, number, o = {}) => pull(number, ref, `h${number}`, o)
+  w.prs.push(
+    at("team/60-thing", 60),
+    at("claude/fix", 61),
+    at("feature/draft", 62, { draft: true }),
+    at("feature/other-base", 63, { base: { ref: "next", repo: { full_name: REPO } } }),
+    at("feature/fork", 64, { head: { ref: "feature/fork", sha: "h64", repo: { full_name: "mallory/app" } } }),
+    at("feature/gone", 65, { head: { ref: "feature/gone", sha: "h65", repo: null } }),
+    at("pipelines/7-alike", 66),
+  )
+  w.comments = { ...w.comments, 46: [comment("hello")] }
+  const config = cfg({ review: { independent: false, shadow: ["team/"], people: true, agent_branches: ["claude/"] } })
+  const on = await gather(fakeIo(w, { config }).io)
+  assert.deepEqual(on.state.peoplePrs.map((p) => [p.number, p.head, p.comments.length]), [[46, { ref: "feature/unrelated", sha: "h46" }, 1], [66, { ref: "pipelines/7-alike", sha: "h66" }, 0]])
+  // a shadow prefix is still a second opinion, and the pipeline's own are what they were
+  assert.deepEqual(on.state.shadowPrs.map((p) => p.number), [60])
+  assert.deepEqual(on.state.prs.map((p) => p.number), (await gather(fakeIo(world()).io)).state.prs.map((p) => p.number))
+  const off = fakeIo(w)
+  assert.deepEqual((await gather(off.io)).state.peoplePrs, [])
+  assert.ok(!off.reads.includes("issues/46/comments?per_page=100"))
+})
+
 test("ci.flaky_reruns: gather names the Actions run of a check; execute runs its failed jobs again", async () => {
   assert.equal(actionsRun({ details_url: `https://github.com/${REPO}/actions/runs/123/job/9` }, REPO), 123)
   assert.equal(actionsRun({ details_url: `https://github.com/${REPO.toUpperCase()}/actions/runs/124` }, REPO), 124)

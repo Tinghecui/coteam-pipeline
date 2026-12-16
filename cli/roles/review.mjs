@@ -18,10 +18,10 @@
 // `prepare`, not reported by the agent's job. The rules the PR is judged by are not the PR's
 // to change: the config is io.config (read from the base branch) and the prompt and schema
 // come from io.home (the engine's checkout), never from the PR's checkout.
-import { REVIEW_RETRIES, reviewDecision, validateReview } from "../core/decide.mjs"
+import { PEOPLE_RETRIES, REVIEW_RETRIES, peopleDecision, reviewDecision, validateReview } from "../core/decide.mjs"
 import { cleanResult, orderId } from "../core/handoff.mjs"
 import { budget } from "../core/ledger.mjs"
-import { shadowPrefix } from "../core/config.mjs"
+import { reviewKind, shadowPrefix } from "../core/config.mjs"
 import { applyReviewExtra } from "../core/hooks.mjs"
 import { believedReviews, findMarks, issueOfBranch, latestReview, markAuthors, rowOfBranch, trustedComments } from "../core/marks.mjs"
 import { classifyPaths, nameStatus, pathLevel, withPatches } from "../core/policy.mjs"
@@ -98,6 +98,10 @@ function writer(io, o) {
   }
   // A second opinion (review.shadow): the comment and the ledger line, nothing else.
   const shadow = Boolean(o.shadow)
+  // A pull request people opened (review.people): the status by peopleDecision, the comment,
+  // the level label and the ledger line; nothing is asked of an owner.
+  const people = Boolean(o.people)
+  const decide = people ? peopleDecision : reviewDecision
   const setStatus = (state, description, url) =>
     shadow ? null : write("commit status", () => gh.post(`statuses/${sha}`, { state, context: config.status_context, description: String(description).slice(0, 140), ...(url ? { target_url: url } : {}) }))
   const postComment = (body) => {
@@ -111,7 +115,7 @@ function writer(io, o) {
         role: "reviewer",
         agent: linkOf().name,
         ...(shadow ? { shadow: true } : {}),
-        issue: shadow ? null : o.issue || null,
+        issue: shadow || people ? null : o.issue || null,
         row: o.row,
         pr: number,
         sha,
@@ -128,10 +132,11 @@ function writer(io, o) {
   // not run. The mark carries no verdict, so this head still counts as not reviewed, and
   // `attempt` lets the tick stop after REVIEW_RETRIES retries. A run where the agent itself
   // was unavailable is not the PR's fault and is not counted.
+  // On a pull request people opened the status is error, not pending: nothing would move it on.
   const fail = (reason, { level = null, usage = null, unavailable = "" } = {}) => {
     const attempt = o.failedBefore + (unavailable ? 0 : 1)
-    const d = reviewDecision({ config, out: null, pathLevel: level, failure: reason })
-    const body = reviewComment(d, null, { sha, failure: reason, unavailable, attempt, retries: REVIEW_RETRIES, model: modelOf(usage), turns: usage?.turns, usd: usage?.usd, run, runUrl, shadow, ...who() })
+    const d = decide({ config, out: null, pathLevel: level, failure: reason })
+    const body = reviewComment(d, null, { sha, failure: reason, unavailable, attempt, retries: people ? PEOPLE_RETRIES : REVIEW_RETRIES, model: modelOf(usage), turns: usage?.turns, usd: usage?.usd, run, runUrl, shadow, people, ...who() })
     io.log(`review #${number}: ${d.description}`)
     const comment = postComment(body)
     setStatus(d.state, d.description, comment)
@@ -142,15 +147,17 @@ function writer(io, o) {
   // output (or one made up here when the reviewer was not asked); ran: the reviewer ran.
   const conclude = (code, { out, usage = null, ran }) => {
     const { byPath } = code
-    const v = validateReview(out, { pathLevel: byPath, config })
+    // People's pull requests have no decision item, so an approval needs no options to stand.
+    const v = people ? { out, downgraded: null } : validateReview(out, { pathLevel: byPath, config })
     if (v.downgraded) io.log(`review #${number}: not taken as an approval: ${v.downgraded}`)
-    let d = reviewDecision({ config, out: v.out, pathLevel: byPath })
+    let d = decide({ config, out: v.out, pathLevel: byPath })
     let judged = v.out
     // review.independent with a chain: a stand-in that is the CLI that wrote the change did
     // the review. Its word is taken, but not for an unattended merge at the lowest levels:
     // the level is at least SAME_AUTHOR_LEVEL, so the merge follows the rule for that level
     // (with the defaults: an owner is asked, and it merges if nobody answers).
-    const sameAuthor = ran && config.review?.independent === true && Boolean(linkOf().cli) && linkOf().cli === (config.agents?.executor || "claude") ? linkOf().name : ""
+    // A pull request people opened was not written by the executor's CLI.
+    const sameAuthor = !people && ran && config.review?.independent === true && Boolean(linkOf().cli) && linkOf().cli === (config.agents?.executor || "claude") ? linkOf().name : ""
     const raised = Boolean(sameAuthor) && d.level < SAME_AUTHOR_LEVEL
     if (raised) {
       // An approval at that level is put to an owner as a question; the reviewer wrote none.
@@ -165,6 +172,7 @@ function writer(io, o) {
     const body = reviewComment(d, judged, {
       ...(raised ? { sameAuthor } : {}),
       shadow,
+      people,
       sha,
       base: config.base,
       baseSha: code.baseSha,
@@ -186,7 +194,19 @@ function writer(io, o) {
     const prefix = config.labels.level_prefix
     const label = `${prefix}${d.level}`
     const have = code.have
-    if (!shadow) write("label", () => {
+    // A person may have pushed again while this head was reviewed. Its status is this head's
+    // alone; the level label is the pull request's, and is left to the review of the newer head.
+    let moved = ""
+    if (people && !dry) {
+      try {
+        const now = String(gh.get(`pulls/${number}`)?.head?.sha || "")
+        if (now && now !== sha) moved = now
+      } catch (e) {
+        io.log(`review #${number}: the pull request was not read again (${firstLine(e)}), labelled as reviewed`)
+      }
+    }
+    if (moved) io.log(`review #${number}: the head moved to ${short(moved)}, the level label is left to its review`)
+    if (!shadow && !moved) write("label", () => {
       try {
         gh.get(`labels/${encodeURIComponent(label)}`)
       } catch {
@@ -241,13 +261,17 @@ export function prepare(opts, io) {
   const ref = String(pr.head?.ref || "")
   if (pr.state !== "open") return skip(TEXT.skip.notOpen(pr.merged_at ? "merged" : pr.state))
   // Somebody else's pull request on a prefix of review.shadow: reviewed as a second opinion.
-  const shadowOn = shadowPrefix(ref, config)
-  if (!ref.startsWith(config.branch_prefix) && !shadowOn) return skip(TEXT.skip.notOurs(ref, config.branch_prefix))
+  // Any other with review.people: reviewed for its status (core/config.mjs reviewKind).
+  const kind = reviewKind(ref, config)
+  const shadowOn = kind === "shadow" ? shadowPrefix(ref, config) : ""
+  const people = kind === "people"
+  if (!kind) return skip(TEXT.skip.notOurs(ref, config.branch_prefix))
   // A fork can name its branch anything. Only branches of this repository are the pipeline's.
   const [headRepo, baseRepo] = [pr.head?.repo?.full_name, pr.base?.repo?.full_name]
   const same = (x, y) => String(x).toLowerCase() === String(y).toLowerCase()
   if (!headRepo || (baseRepo && !same(headRepo, baseRepo)) || (gh.repo && !same(headRepo, gh.repo))) return skip(TEXT.skip.fork(headRepo || "deleted"))
   if (pr.base?.ref !== config.base) return skip(TEXT.skip.base(pr.base?.ref, config.base))
+  if (people && pr.draft) return skip(TEXT.skip.draft)
 
   // Only marks posted by the pipeline's own account count, when the io layer knows which
   // that is. When it does not, an earlier verdict on this head is believed only if the commit
@@ -276,10 +300,12 @@ export function prepare(opts, io) {
     cli: "",
     pr: number,
     sha,
-    // A second opinion is checked against the issue its branch or its description names.
-    issue: shadowOn ? issueOfBranch(ref, shadowOn) || Number(CLOSES.exec(String(pr.body || ""))?.[1]) || 0 : issueOfBranch(ref, config.branch_prefix),
-    row: shadowOn ? 0 : rowOfBranch(ref, config.branch_prefix)?.row || 0,
+    // A second opinion is checked against the issue its branch or its description names;
+    // a pull request people opened against the one its description closes.
+    issue: shadowOn ? issueOfBranch(ref, shadowOn) || Number(CLOSES.exec(String(pr.body || ""))?.[1]) || 0 : people ? Number(CLOSES.exec(String(pr.body || ""))?.[1]) || 0 : issueOfBranch(ref, config.branch_prefix),
+    row: shadowOn || people ? 0 : rowOfBranch(ref, config.branch_prefix)?.row || 0,
     ...(shadowOn ? { shadow: true } : {}),
+    ...(people ? { people: true } : {}),
     dry,
     run,
     runUrl: run && io.env.GITHUB_REPOSITORY ? `${io.env.GITHUB_SERVER_URL || "https://github.com"}/${io.env.GITHUB_REPOSITORY}/actions/runs/${run}` : "",
@@ -325,6 +351,8 @@ export function prepare(opts, io) {
         const fresh = gh.get(`pulls/${number}`)
         if (fresh.head?.sha !== sha) return skip(TEXT.skip.moved(short(sha), short(fresh.head?.sha)), { sha })
         if (fresh.mergeable === false || fresh.mergeable_state === "dirty") {
+          // A person resolves the conflict: said once on this head, and counted, so that the tick stops asking.
+          if (people) return stop(x.fail(TEXT.failure.conflict(config.base)))
           // No verdict and no mark: the head is not reviewed, and reworking the conflict is the tick's call.
           const description = TEXT.status.conflict(config.base)
           io.log(`review #${number}: ${description}`)
@@ -406,6 +434,7 @@ export function prepare(opts, io) {
       diffStat,
       previews: (order.previews || []).map((p) => p.name),
       nonce: io.nonce(),
+      people,
     })
     return { go: true, order }
   } finally {

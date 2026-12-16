@@ -548,6 +548,35 @@ review:
 - A prefix may not overlap `branch_prefix`. Take the key out and the reviews stop; the
   comments stay.
 
+## A review status on pull requests people open
+
+To have the pipeline's review hold the pull requests that people (or a session they run)
+open, the way it holds its own, but without its levels holding them back:
+
+```yaml
+review:
+  people: true
+  # agents outside this pipeline: their pull requests are never taken for a person's
+  agent_branches: [bots/]
+```
+
+- Every open pull request from this repository into the base branch, not a draft, gets one
+  review per head commit. Not the pipeline's own (`branch_prefix`), not those on
+  `review.shadow` (they stay a second opinion) and not those on `agent_branches`.
+- The review sets the commit status (`status_context`) and the level label, and leaves its
+  comment: **approved is success at every level**, the level is only a label; rejected, or
+  approved with a problem listed, is failure; a reviewer that could not decide is failure,
+  with the question for a person; a review that did not run (out of time, no valid answer,
+  the agent's quota, the day's budget, a conflict with the base) is error. Nothing is ever
+  merged, sent back or put to an owner, and no decision item is opened.
+- A new commit is reviewed again. A review that ends after a newer commit was pushed sets
+  the status of its own commit and leaves the level label alone.
+- The dispatcher asks for three a round at most and tries a head twice; a try the agent's
+  quota stopped is tried again once the agent can be used. It costs what a review costs
+  and counts toward `limits.daily_usd`.
+- To make the review required, add `status_context` as a required check of the base branch.
+  Take the key out and the reviews stop; statuses already set stay.
+
 ## Hooks: rules of your own
 
 A hook is a command of your repository that the pipeline runs at a fixed moment. It gets a

@@ -6,6 +6,8 @@ export { TEXT }
 
 // How many times the tick dispatches the reviewer again after a review that did not run.
 export const REVIEW_RETRIES = 3
+// The same for a pull request people opened (review.people): after that a person starts it.
+export const PEOPLE_RETRIES = 1
 
 const VERDICTS = ["approve", "reject", "needs_human"]
 const cut = (s) => String(s).replace(/\s+/g, " ").trim().slice(0, 140)
@@ -63,6 +65,20 @@ export function reviewDecision({ config, out, pathLevel, failure = "" }) {
   // default_after_hours 0 = wait forever, which is the same as waiting for an owner.
   else [waits, description] = ["owner", TEXT.waitsDecision(level)]
   return { state, level, waits, description: cut(description), verdict, pathLevel: byPath, reviewerLevel, problems, failed: false }
+}
+
+// review.people: the commit status of a pull request people opened. The verdict, the level and
+// the problems are reviewDecision's (an approval that lists a problem is a rejection); what the
+// pipeline does with them for its own work is not: nothing waits for an owner, no decision
+// item, nothing merges. Approved is success at every level (the level is a label), rejected and
+// "could not decide" are failure, a review that did not happen is error. Same arguments and
+// shape as reviewDecision; waits is always null.
+export function peopleDecision({ config, out, pathLevel, failure = "" }) {
+  const d = reviewDecision({ config, out, pathLevel, failure })
+  if (d.failed) return { ...d, state: "error" }
+  if (d.verdict === "approve") return { ...d, state: "success", waits: null, description: cut(TEXT.approved(d.level)) }
+  if (d.verdict === "reject") return { ...d, waits: null }
+  return { ...d, state: "failure", waits: null, description: cut(TEXT.peopleNeedsHuman) }
 }
 
 const filledText = (v) => typeof v === "string" && v.trim() !== ""

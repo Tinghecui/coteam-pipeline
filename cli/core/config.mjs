@@ -39,7 +39,12 @@ export const DEFAULTS = deepFreeze({
   // independent: true = refuse a configuration in which one CLI both writes and reviews.
   // shadow: branch prefixes of pull requests that are not the pipeline's and still get its
   // review, as a comment and nothing else (no status, no label, no merge, no rework).
-  review: { independent: false, shadow: [] },
+  // people: true = every other pull request of this repository into the base branch (a
+  // person's, or a session they ran) gets the review as its commit status: approved is success
+  // at every level, the level is a label. Nothing is merged, sent back or put to an owner.
+  // agent_branches: branch prefixes of pull requests that agents open outside this pipeline
+  // (another scheduler's); they are never taken for a person's.
+  review: { independent: false, shadow: [], people: false, agent_branches: [] },
   // Commands of the repository's own, run at fixed moments (cli/core/hooks.mjs). "" = none.
   hooks: { review_extra: "", resolve_conflict: "", round_before: "", round_after: "" },
   // forbidden_except_new: files the executor may add under `forbidden` (not change or delete).
@@ -127,6 +132,7 @@ const int = (min, max = Infinity) => (v) =>
 const positive = (v) => (typeof v === "number" && Number.isFinite(v) && v > 0 ? "" : "must be a number > 0")
 const yesNo = (v) => (typeof v === "boolean" ? "" : "must be true or false")
 const nonNegative = (v) => (typeof v === "number" && Number.isFinite(v) && v >= 0 ? "" : "must be a number >= 0")
+const prefixes = (v) => list(v) || (v.every((x) => /^[A-Za-z0-9][A-Za-z0-9._/-]*$/.test(x)) ? "" : "must be a list of branch name prefixes such as team/")
 
 // A list of risk.level1/2/3: globs, or rules { paths, diff_matches, when, why } (cli/core/policy.mjs).
 const RULE_KEYS = ["paths", "diff_matches", "when", "why"]
@@ -162,6 +168,19 @@ const riskList = (v) => {
 export const workLabels = (config) => [...new Set([config?.labels?.work, ...(config?.labels?.work_also || [])].filter(Boolean))]
 // The prefix of review.shadow a branch is on ("" = none): a pull request that gets the review as a second opinion.
 export const shadowPrefix = (ref, config) => (String(ref || "").startsWith(config?.branch_prefix || "\0") ? "" : (config?.review?.shadow || []).find((s) => s && String(ref || "").startsWith(s)) || "")
+// Which review a pull request's head branch gets; the tick and the reviewer both ask here.
+//   "managed": on branch_prefix, the pipeline's own work
+//   "shadow":  on a prefix of review.shadow, a second opinion (a comment)
+//   "people":  with review.people, any other branch but review.agent_branches: the review as the commit status
+//   "":        none
+// Whether the pull request is from this repository, into the base branch and ready is the caller's to check.
+export function reviewKind(ref, config) {
+  const r = String(ref || "")
+  if (r.startsWith(config?.branch_prefix || "\0")) return "managed"
+  if (shadowPrefix(r, config)) return "shadow"
+  if (!r || config?.review?.people !== true || (config.review.agent_branches || []).some((a) => a && r.startsWith(a))) return ""
+  return "people"
+}
 export const hasWorkLabel = (names, config) => workLabels(config).some((l) => (names || []).includes(l))
 
 export const AGENT_CLIS = ["claude", "codex"]
@@ -178,7 +197,7 @@ const SCHEMA = {
   agents: { executor: oneOf(...AGENT_CLIS), reviewer: (v) => reviewerProblem(v, AGENT_CLIS) },
   models: { executor: text, reviewer: text },
   hooks: { review_extra: hookProblem, resolve_conflict: hookProblem, round_before: hookProblem, round_after: hookProblem },
-  review: { independent: yesNo, shadow: (v) => list(v) || (v.every((x) => /^[A-Za-z0-9][A-Za-z0-9._/-]*$/.test(x)) ? "" : "must be a list of branch name prefixes such as team/") },
+  review: { independent: yesNo, shadow: prefixes, people: yesNo, agent_branches: prefixes },
   risk: { forbidden: list, forbidden_except_new: list, level3: riskList, level2: riskList, level1: riskList },
   ci: { base_checks: list, log_repos: (v) => list(v) || (v.every((x) => /^[\w.-]+\/[\w.-]+$/.test(x)) ? "" : "must be a list of owner/name"), flaky_reruns: int(0, 5) },
   merge: {
@@ -269,8 +288,9 @@ function crossChecks(c, problems) {
   // A chain is judged by its first link: the ones after it only stand in while that one cannot be used.
   const firstReviewer = isMap(agents) && Array.isArray(agents.reviewer) ? (isMap(agents.reviewer[0]) ? agents.reviewer[0].cli : undefined) : agents?.reviewer
   // A branch on both prefixes would be the pipeline's own and a stranger's at once.
-  if (isMap(review) && Array.isArray(review.shadow) && typeof c.branch_prefix === "string")
-    for (const s of review.shadow) if (typeof s === "string" && s && (s.startsWith(c.branch_prefix) || c.branch_prefix.startsWith(s))) problems.push(`review.shadow: "${s}" and branch_prefix "${c.branch_prefix}" cover the same branches`)
+  for (const key of ["shadow", "agent_branches"])
+    if (isMap(review) && Array.isArray(review[key]) && typeof c.branch_prefix === "string")
+      for (const s of review[key]) if (typeof s === "string" && s && (s.startsWith(c.branch_prefix) || c.branch_prefix.startsWith(s))) problems.push(`review.${key}: "${s}" and branch_prefix "${c.branch_prefix}" cover the same branches`)
   if (isMap(review) && review.independent === true && isMap(agents) && agents.executor === firstReviewer)
     problems.push(`review.independent: the executor and the reviewer are both ${agents.executor}; set agents.reviewer to another CLI, or independent to false`)
   if (isMap(agents) && Array.isArray(agents.reviewer) && c.answers?.agent === true && !agents.reviewer.some((e) => isMap(e) && e.cli !== undefined))

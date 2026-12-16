@@ -407,6 +407,7 @@ export const REVIEW_TEXT = {
       writer: (model) => `它的 CLI 自报跑的是 ${model}，也就是写的那个模型`,
       other: (models, expected) => `它的 CLI 自报跑的是 ${models}，不是预期的 ${expected}`,
       unknown: () => "写这个提交的模型没有记录（账本里没有推送它的那次运行）",
+      truncated: () => "它的 CLI 自报的模型太多，查不完，写的那个模型可能在没查的里面",
     },
     ask: (why) => `这次审查不算独立：${why}。就这样放行这个提交吗？`,
   },

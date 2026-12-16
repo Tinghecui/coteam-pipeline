@@ -131,16 +131,19 @@ export function aliasesProblem(v) {
 //   expected: the model the reviewer that reviewed is expected to run
 //   reported: the models its CLI said it ran (usage.models; [] = it said none). A report is not
 //             proof: Codex repeats the model it was given, and a command says what it likes.
-// -> { held: "" | "same" | "conflict", why: "" | "same" | "writer" | "other", model }
+//   truncated: the report was longer than could be kept (usage.models_truncated)
+// -> { held: "" | "same" | "conflict", why: "" | "same" | "writer" | "truncated" | "other", model }
 //   same:     the reviewer is expected to run the writer's model
-//   conflict: its CLI reported the writer's model ("writer"), or not the one expected ("other")
+//   conflict: its CLI reported the writer's model ("writer"), more than could be checked
+//             ("truncated": the writer's may be among the rest), or not the one expected ("other")
 // Nothing reported: judged by what is expected. A helper model reported next to the expected one is no conflict.
-export function modelCheck({ writer, expected, reported = [], aliases = {} }) {
+export function modelCheck({ writer, expected, reported = [], aliases = {}, truncated = false }) {
   const w = modelId(writer, aliases)
   const e = modelId(expected, aliases)
   const got = [...new Set((reported || []).map((m) => modelId(m, aliases)).filter(Boolean))]
   if (w === e) return { held: "same", why: "same", model: w }
   if (got.includes(w)) return { held: "conflict", why: "writer", model: w }
+  if (truncated) return { held: "conflict", why: "truncated", model: "" }
   if (got.length && !got.includes(e)) return { held: "conflict", why: "other", model: got.join(", ") }
   return { held: "", why: "", model: "" }
 }

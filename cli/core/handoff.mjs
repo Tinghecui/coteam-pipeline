@@ -19,6 +19,9 @@ export const RESULT_FILE = "result.json"
 export const BUNDLE_FILE = "change.bundle"
 // A result larger than this is not read at all.
 export const MAX_RESULT_BYTES = 4000000
+// The models of one result that are kept, each once, for models.strict to check; more than this
+// and the usage says it was cut (models_truncated), which models.strict takes as no approval.
+export const MAX_MODELS = 64
 
 export const digest = (text) => createHash("sha256").update(String(text), "utf8").digest("hex")
 
@@ -52,10 +55,11 @@ const text = (v, max) => (typeof v === "string" ? v.slice(0, max) : "")
 const modelName = (m) => typeof m === "string" && /^[\w.:@\[\]/-]{1,80}$/.test(m) && !m.startsWith("/") && !m.includes("..")
 export function cleanUsage(u) {
   const n = (v, max) => (Number.isFinite(Number(v)) && Number(v) > 0 ? Math.min(Number(v), max) : 0)
-  const models = (Array.isArray(u?.models) ? u.models : []).filter(modelName).slice(0, 8)
+  const named = [...new Set((Array.isArray(u?.models) ? u.models : []).filter(modelName))]
+  const models = named.slice(0, MAX_MODELS)
   const resets = typeof u?.resets_at === "string" && /^[\dT:.Z+-]{10,35}$/.test(u.resets_at) && Number.isFinite(Date.parse(u.resets_at)) ? u.resets_at : ""
   const unavailable = UNAVAILABLE.includes(u?.unavailable) ? u.unavailable : ""
-  return { turns: Math.floor(n(u?.turns, 100000)), usd: n(u?.usd, 100000), models, ...(unavailable ? { unavailable, ...(resets ? { resets_at: resets } : {}) } : {}) }
+  return { turns: Math.floor(n(u?.turns, 100000)), usd: n(u?.usd, 100000), models, ...(named.length > MAX_MODELS ? { models_truncated: true } : {}), ...(unavailable ? { unavailable, ...(resets ? { resets_at: resets } : {}) } : {}) }
 }
 
 // The result of an agent part, parsed from untrusted text. -> null when it is not one.

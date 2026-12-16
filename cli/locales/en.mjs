@@ -445,6 +445,7 @@ export const REVIEW_TEXT = {
       writer: (model) => `its CLI reported running ${model}, the writer's model`,
       other: (models, expected) => `its CLI reported running ${models}, not the expected ${expected}`,
       unknown: () => "the model that wrote this commit is not on record (the ledger has no line of the run that pushed it)",
+      truncated: () => "its CLI reported more models than can be checked, and the writer's may be among the rest",
     },
     ask: (why) => `This review does not count as independent: ${why}. Release this commit as it is?`,
   },

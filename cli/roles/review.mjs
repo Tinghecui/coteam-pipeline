@@ -85,6 +85,9 @@ function writtenBy(entries, pr, sha) {
   return ""
 }
 
+// The models a reviewer's CLI reported that the review comment names (all of them are checked).
+const SHOWN_MODELS = 8
+
 // Text from the agent's job that ends up in a comment or a status: one line, and not able to
 // write a mark (marks are HTML comments, believed by who posted them).
 const plain = (s) => String(s || "").replace(/\s+/g, " ").replace(/<!--/g, "&lt;!--").trim().slice(0, 300)
@@ -174,8 +177,9 @@ function writer(io, o) {
     // independent of the writer's model is no approval. A rejection stands; anything else waits
     // for an owner at SAME_AUTHOR_LEVEL at least, with no option that could apply by itself.
     // A head whose writer is not on record (writer "") is no more independent than one of the writer's model.
-    const check = ran && o.models ? (o.models.writer ? modelCheck({ ...o.models, reported: usage?.models || [], aliases: config.models?.aliases }) : { held: "unknown", why: "unknown", model: "" }) : null
-    const models = check && { ...o.models, reviewer: linkOf().name, reported: usage?.models || [], held: check.held, why: check.held ? TEXT.models.why[check.why](check.model, o.models.expected) : "" }
+    const check = ran && o.models ? (o.models.writer ? modelCheck({ ...o.models, reported: usage?.models || [], aliases: config.models?.aliases, truncated: usage?.models_truncated === true }) : { held: "unknown", why: "unknown", model: "" }) : null
+    // Every model reported is checked; the comment shows the first SHOWN_MODELS.
+    const models = check && { ...o.models, reviewer: linkOf().name, reported: (usage?.models || []).slice(0, SHOWN_MODELS), held: check.held, why: check.held ? TEXT.models.why[check.why](check.model, o.models.expected) : "" }
     if (check?.held) {
       if (d.verdict === "approve") judged = { ...judged, verdict: "needs_human", ask: TEXT.models.ask(models.why) }
       d = { ...reviewDecision({ config, out: judged, pathLevel: d.level < SAME_AUTHOR_LEVEL ? SAME_AUTHOR_LEVEL : byPath }), pathLevel: d.pathLevel }

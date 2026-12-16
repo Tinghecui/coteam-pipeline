@@ -10,6 +10,7 @@ import { readFileSync } from "node:fs"
 import { test } from "node:test"
 import { fileURLToPath } from "node:url"
 import { DEFAULTS, loadConfig } from "../cli/core/config.mjs"
+import { MAX_MODELS } from "../cli/core/handoff.mjs"
 import { decisionComment, prReleaseItem } from "../cli/core/items.mjs"
 import { parseMark } from "../cli/core/marks.mjs"
 import { planTick } from "../cli/core/plan.mjs"
@@ -344,6 +345,23 @@ test("models.strict with no record of who wrote this head: an approval is put to
   assert.deepEqual([no.r.verdict, no.r.state], ["reject", "failure"])
   const off = await review({ cfg: loadConfig(`${BASE}agents:\n${CHAIN}models:\n${WRITER}`), written: false, ledger: [], result: fromCodex(verdict(), "gpt-6") })
   assert.deepEqual([off.r.verdict, off.r.state, off.f.mark().models], ["approve", "success", undefined])
+})
+
+test("the writer's model reported after eight others, or among names said many times, is still a conflict; a report too long to check is no approval; the comment shows eight", async () => {
+  // Codex (gpt-6) writes; Claude Code on claude-sonnet-5 reviews
+  const cfg = strict("  executor: codex\n  reviewer: claude\n", "  executor: gpt-6\n  reviewer: claude-sonnet-5\n")
+  const helpers = Array.from({ length: 8 }, (_, i) => `helper-${i}`)
+  const ninth = await review({ cfg, result: fromClaude(verdict(), ["claude-sonnet-5", ...helpers, "gpt-6"]) })
+  assert.deepEqual([ninth.r.verdict, ninth.r.state, ninth.f.mark().models.held, ninth.f.mark().models.why], ["needs_human", "pending", "conflict", ninth.f.mark().models.why])
+  assert.match(ninth.f.mark().models.why, /gpt-6, the writer's model/)
+  assert.equal(ninth.f.mark().models.reported.length, 8)
+  const many = Array.from({ length: MAX_MODELS + 1 }, (_, i) => `helper-${i}`)
+  const long = await review({ cfg, result: fromClaude(verdict(), ["claude-sonnet-5", ...many]) })
+  assert.deepEqual([long.r.verdict, long.r.state, long.f.mark().models.held], ["needs_human", "pending", "conflict"])
+  assert.match(long.f.mark().models.why, /more models than can be checked/)
+  // a short report of the expected model and its helpers: the ordinary rules
+  const fine = await review({ cfg, result: fromClaude(verdict(), ["claude-sonnet-5", ...helpers]) })
+  assert.deepEqual([fine.r.state, fine.f.mark().models.held], ["success", ""])
 })
 
 test("a gateway command that reports the writer's model by its provider/model name is no approval", async () => {

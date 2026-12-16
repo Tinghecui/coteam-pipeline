@@ -301,7 +301,7 @@ test("ask: a result for another order, a second publish, an exhausted budget or 
   assert.equal(res.outcome, "skipped")
   assert.equal(answers(f.state).length, 1)
   assert.deepEqual(f.calls.writes.map((w) => w[0]), ["POST", "PATCH"])
-  assert.deepEqual(f.calls.ledger.map((e) => e.outcome), ["answered", "skipped"])
+  assert.deepEqual(f.calls.ledger.map((e) => e.outcome), ["answered", "stale"])
 
   // the day's limit is used up / the ledger cannot be read
   for (const o of [{ ledger: [{ at: "2026-12-16T08:00:00Z", role: "executor", outcome: "pr", usd: 40 }] }, { ledgerBroken: true }]) {
@@ -333,8 +333,24 @@ test("ask: a question edited, closed, unlabelled, labelled again or no longer au
     assert.match(res.reason, why)
     assert.deepEqual(answers(f.state), [])
     assert.equal(parseMark("ask", claimed(f.state).body).outcome, "skipped")
-    assert.deepEqual(f.calls.ledger.map((e) => [e.outcome, e.usd]), [["skipped", 0.07]])
+    assert.deepEqual(f.calls.ledger.map((e) => [e.outcome, e.usd]), [["stale", 0.07]])
   }
+})
+
+test("ask: a run the agent ran for and whose answer was not posted counts towards limits.daily_runs; with that limit at one, the next question waits", async () => {
+  const f = fake()
+  const order = JSON.parse(JSON.stringify(prepare({ issue: 5, event: 77 }, f.io).order))
+  f.state.issue.body = "Something else now."
+  const res = publish(order, JSON.stringify({ v: 1, order: orderId(order), rc: 0, output: goodOutput(), usage: { turns: 4, usd: 0.07, models: ["m"] } }), f.io)
+  assert.equal(res.outcome, "skipped")
+  const [line] = f.calls.ledger
+  assert.deepEqual([line.role, line.outcome, line.turns, line.usd], ["ask", "stale", 4, 0.07])
+  const limits = { ...DEFAULTS.limits, daily_runs: 1 }
+  assert.deepEqual(budget([line], { issue: -1, limits, now: new Date("2026-12-16T09:05:00Z") }).runsToday, 1)
+  const g = fake({ cfg: config({ limits: { daily_runs: 1 } }), ledger: [line] })
+  const next = await ask({ issue: 5, event: 77 }, g.io)
+  assert.deepEqual([next.outcome, g.calls.agent.length], ["failed", 0])
+  assert.match(next.reason, /daily/)
 })
 
 test("ask: nothing is read for a label put on by someone not allowed, an older label event, a question answered already, an issue that is also work, or with labels.ask unset", async () => {

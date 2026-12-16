@@ -142,7 +142,10 @@ alone in both cases. Order of comments is `isAfter` (time, then comment id) for 
 Executor outcomes: `pr`, `rework`, `cannot_fix`, `forbidden`, `checks_failed`, `conflict`, `failed`,
 `stale` (authorize.work: the issue changed or was handed over again before the push), `unavailable`. `unavailable` (and `skipped` / `dry`, for which no line is written today) never
 count against an issue: `countedRuns(entries, {issue,row,since})` is the one count the tick and
-the executor share. Reviewer outcomes: the verdict, `failed`, `unavailable`.
+the executor share. Reviewer outcomes: the verdict, `failed`, `unavailable`, `stale` (the spec of
+its row froze while it ran). Ask outcomes: `answered`, `clarify`, `drafted`, `failed`, `unavailable`,
+`stale` (the agent ran, the answer was not posted: the question changed or was settled meanwhile);
+`stale` counts towards `limits.daily_runs` like any run that started the agent.
 `parseLedger(text)`, `budget(entries, {issue,row,limits,now}) -> {ok, reason}`,
 `claudeCooldown(entries, now)` (30 min after an "unavailable" outcome), `unavailableReason(msgs, {rc, stderr})`.
 

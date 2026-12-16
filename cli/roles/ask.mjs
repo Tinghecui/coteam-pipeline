@@ -111,11 +111,12 @@ function writer(io, o) {
     if (usage) ledger(usage.unavailable ? "unavailable" : "failed", usage)
     return end("failed", why)
   }
-  // The answer came too late for the question: said on the claim, the run still in the ledger.
+  // The answer came too late for the question: said on the claim, the run still in the ledger as
+  // `stale`, a run that counts (`skipped` is for a run that did not start the agent).
   const drop = (why, usage) => {
     io.log(`ask #${o.issue}: not posted, ${why}`)
     settle(droppedBody(key, why, way))
-    ledger("skipped", usage)
+    ledger("stale", usage)
     return end("skipped", why)
   }
   // A feature request: the claim becomes the link to the spec drafted from it.
@@ -317,7 +318,7 @@ export function publish(order, result, io) {
     const why = mine.some((m) => m.outcome) ? TEXT.skip.done : !own?.run || mine.find((m) => m.run) !== own ? TEXT.skip.claimed : ""
     if (why) {
       io.log(`ask #${order.issue}: ${why}; nothing is posted`)
-      if (ran) x.ledger("skipped", ran)
+      if (ran) x.ledger("stale", ran)
       return x.end("skipped", why)
     }
   }

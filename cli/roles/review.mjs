@@ -579,6 +579,16 @@ export function publish(order, result, io) {
     x.ledger(unavailable ? "unavailable" : "failed", unavailable ? { ...usage, unavailable } : usage)
     return { ...res, ok: !x.errors.length, errors: x.errors }
   }
+  // A row of a drafted spec: the version its work started on has to hold still. Changed, no
+  // longer approved or not readable while the reviewer ran: no verdict is posted and nothing is
+  // approved; the status says why, the run is in the ledger.
+  const bound = order.shadow || order.people ? null : specHold(io, { issue: order.issue, row: order.row })
+  if (bound?.hold) {
+    io.log(`review #${order.pr}: not posted, ${bound.hold}`)
+    x.setStatus("pending", bound.hold)
+    x.ledger("stale", usage)
+    return { ok: !x.errors.length, pr: order.pr, sha: order.sha, outcome: "skipped", reason: bound.hold, errors: x.errors }
+  }
   // A result with a non-zero exit (say, the turn limit hit after the answer) is still a result.
   return x.conclude(order, { out: r.output, usage, ran: true })
 }

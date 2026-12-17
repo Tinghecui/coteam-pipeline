@@ -1,6 +1,6 @@
 # Installing the pipeline by hand
 
-> **Status: `v0.7.1` is the current release, and it is young.** The engine has run end to
+> **Status: `v0.8.0` is the current release, and it is young.** The engine has run end to
 > end on a small demonstration repository, and the installer once from an empty start.
 > Expect corrections.
 
@@ -36,7 +36,7 @@ You need:
   [Use a Claude subscription](#use-a-claude-subscription-instead-of-an-api-key));
 - the `gh` command line tool, logged in (`gh auth status`), for the commands below.
 
-In the commands, `ORG/REPO` is your repository, and `Tinghecui/coteam-pipeline@v0.7.1` stands
+In the commands, `ORG/REPO` is your repository, and `Tinghecui/coteam-pipeline@v0.8.0` stands
 for the engine repository and the release you install.
 
 ## 1. Create the GitHub App (the bot's identity)
@@ -127,8 +127,8 @@ From the engine repository, at the release you install:
 
 Keep the file names: the engine starts the workflows by these names.
 
-In each workflow, replace `Tinghecui/coteam-pipeline` with the engine repository and `v0.7.1`
-with the release, in **both** places (`uses: ...@v0.7.1` and `engine_ref: v0.7.1`). The two
+In each workflow, replace `Tinghecui/coteam-pipeline` with the engine repository and `v0.8.0`
+with the release, in **both** places (`uses: ...@v0.8.0` and `engine_ref: v0.8.0`). The two
 must be equal: the first picks the workflow, the second the code it runs. Use a release tag
 or a full commit SHA, not a branch, so that the pipeline changes only when you change it.
 
@@ -182,7 +182,7 @@ The doctor checks the installation and prints one line per check with what to do
 Run it on your machine, in a checkout of your repository, with a checkout of the engine next to it:
 
 ```sh
-git clone --depth 1 --branch v0.7.1 https://github.com/Tinghecui/coteam-pipeline ../coteam-pipeline
+git clone --depth 1 --branch v0.8.0 https://github.com/Tinghecui/coteam-pipeline ../coteam-pipeline
 GITHUB_REPOSITORY=ORG/REPO PIPELINE_TOKEN="$(gh auth token)" node ../coteam-pipeline/cli/main.mjs doctor
 ```
 
@@ -341,7 +341,7 @@ two each.
 3. On that machine, as that user, run the machine check:
 
    ```sh
-   git clone --depth 1 --branch v0.7.1 https://github.com/Tinghecui/coteam-pipeline ~/coteam-pipeline
+   git clone --depth 1 --branch v0.8.0 https://github.com/Tinghecui/coteam-pipeline ~/coteam-pipeline
    node ~/coteam-pipeline/cli/main.mjs doctor --runner --try                 # add --cli codex (or --cli claude,codex) for Codex
    ```
 
@@ -1090,8 +1090,8 @@ engine at the ref you pinned, GitHub and Anthropic are trusted.
   can spend your subscription's usage, and send its login elsewhere, the same way it can
   the API key. `limits.daily_runs` caps what the pipeline itself starts.
 
-**Upgrading.** From `v0.1.0` up to `v0.7.0`: change the version in your three
-workflow files (twice in each: `uses: ...@` and `engine_ref`). That is all `v0.7.1` needs
+**Upgrading.** From `v0.1.0` up to `v0.7.1`: change the version in your three
+workflow files (twice in each: `uses: ...@` and `engine_ref`). That is all `v0.8.0` needs
 unless you use Codex (see [Use Codex](#use-codex-as-the-executor-or-the-reviewer)). From
 before `v0.3.0`, the first round then opens the status board (create the `pipeline:board` label first, or let the
 doctor's `--fix` do it; the tick creates it otherwise). To use a subscription token or a
@@ -1111,7 +1111,24 @@ the `v0.5.0` callers. `v0.6.0` adds optional keys that are all off by default:
 `stack.preview` (see [Screenshots of visible changes](#screenshots-of-visible-changes)),
 both off by default. `v0.7.1` has no new keys: taking the work label off an open
 issue now pauses the decision item about it instead of closing it (put the label back and it
-carries on).
+carries on). `v0.8.0` adds optional keys, all off by default. These need no new caller:
+`language`, `labels.work_also`, a chain of reviewers in `agents.reviewer`, `review.shadow`,
+`hooks`, `ci.flaky_reruns`, `issues.followups`, `merge.act_on_recommendation`,
+`review.people`, `models.strict`, `authorize.work` and `when: added` in a risk rule (see
+[More than one reviewer](#more-than-one-reviewer-and-a-reviewer-of-your-own),
+[A second opinion](#a-second-opinion-on-pull-requests-that-are-not-the-pipelines),
+[Hooks](#hooks-rules-of-your-own), [A CI that fails now and then](#a-ci-that-fails-now-and-then),
+[Follow-ups](#follow-ups-that-do-not-get-lost),
+[Level 2 without waiting](#level-2-without-waiting),
+[A review status](#a-review-status-on-pull-requests-people-open),
+[Use Codex](#use-codex-as-the-executor-or-the-reviewer) for `models.strict`, and
+`templates/pipeline.yml` for the last two); the hooks of a round also need
+`round_hooks: true` in the tick caller, and `review.people` reviews a pull request as soon as
+it is opened only with `opened` and `reopened` among the tick caller's `pull_request` types
+(otherwise in a later round), both as in the new template. `labels.ask` and `labels.feature`
+(see `templates/pipeline.yml`) need `owners` and a new caller: copy
+`templates/workflows/pipeline-ask.yml` too. The `clock` command can start
+rounds from a machine of your own ([A clock of your own](#a-clock-of-your-own)).
 
 **What to do with this:**
 
@@ -1146,7 +1163,9 @@ carries on).
   deployed result against the acceptance criteria; that is planned for a later version.
 - **Conflicts go back to the agent.** A pull request that conflicts with the
   base branch is sent back to the executor, which resolves the conflict in a merge commit;
-  when that does not work the pull request is put in front of an owner.
+  when that does not work the pull request is put in front of an owner. A
+  `hooks.resolve_conflict` of your own is tried first; when it resolves every file and the
+  conflict was all that was wrong, no agent runs ([Hooks](#hooks-rules-of-your-own)).
 - **One repository per installation.** Work that spans repositories is not coordinated.
 - **Cost**: model usage is billed to your Anthropic (and OpenAI) key and runner minutes to
   your GitHub plan (private repositories). The limits in the config cap the first, not the

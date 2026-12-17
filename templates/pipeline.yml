@@ -290,8 +290,8 @@ labels:
   # A pull request that was closed without merging is not redone by itself. Put this on
   # the issue to have it done again; the pipeline removes the label once it has acted.
   redo: "pipeline:redo"
-  # Reserved for follow-up issues (things the reviewer noted but did not block on).
-  # Version 0.1 lists follow-ups in the review comment and does not open issues yet.
+  # On the follow-up issues (things the reviewer noted but did not block on) that the
+  # pipeline opens after a merge with issues.followups: true.
   followup: "pipeline:followup"
   # On the status board, the one issue the pipeline keeps up to date with where every
   # piece of work is and what it waits for.

@@ -136,7 +136,9 @@ test("checkFeature: besides checkSpec, every row names a path in backticks and s
 
 test("main: spec check passes the complete fixture", async () => {
   const lines = []
-  const code = await main(["spec", "check", "test/fixtures/feature/valid.md"], { out: (s) => lines.push(s), err: (s) => lines.push(s), env: {}, cwd: HOME })
+  // In a folder without .coteam/pipeline.yml: the config of a checkout is loaded, and with it
+  // its language, which would stay switched for the tests after this one.
+  const code = await main(["spec", "check", "valid.md"], { out: (s) => lines.push(s), err: (s) => lines.push(s), env: {}, cwd: FIXTURES })
   assert.equal(code, 0, lines.join("\n"))
   assert.deepEqual(lines, ["The spec has no problems."])
 })

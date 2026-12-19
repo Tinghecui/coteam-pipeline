@@ -1,0 +1,50 @@
+# Written by the coteam-pipeline installer from the engine's template of the same name.
+#
+# The reviewer: reads one pull request with read-only tools and reports a verdict and a risk
+# level. Started by the dispatcher; you can also start it by hand from the Actions tab.
+#
+# Replace the version (twice below) with the release you install. Keep the name,
+# the file name and the run-name: the dispatcher finds this workflow as pipeline-review.yml
+# and tells which pull request a run belongs to from the "PR #<number>" in its title.
+# Keep it dispatch-only: started from a pull request event, a failed review run would count
+# as failed CI on that pull request.
+name: pipeline-review
+run-name: "pipeline-review PR #${{ inputs.pr }}"
+
+on:
+  workflow_dispatch:
+    inputs:
+      pr:
+        description: "Pull request number"
+        type: string
+        required: true
+      dry:
+        description: "Run the reviewer but write nothing"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  pipeline:
+    uses: Tinghecui/coteam-pipeline/.github/workflows/review.yml@v0.8.0
+    with:
+      engine_ref: v0.8.0
+      app_id: ${{ vars.PIPELINE_APP_ID }}
+      # Optional: see the note on PIPELINE_BOT in pipeline-tick.yml.
+      bot_login: ${{ vars.PIPELINE_BOT }}
+      # Optional: where the agent's job runs. Empty = GitHub's machines. PIPELINE_REVIEWER_RUNS_ON moves
+      # this role alone. See "Run the agent on your own machine" in docs/install.md.
+      agent_runs_on: ${{ vars.PIPELINE_REVIEWER_RUNS_ON || vars.PIPELINE_AGENT_RUNS_ON }}
+      pr: ${{ inputs.pr }}
+      dry: ${{ inputs.dry }}
+    secrets:
+      PIPELINE_APP_KEY: ${{ secrets.PIPELINE_APP_KEY }}
+      # One of the two (or neither, on a self-hosted runner whose CLI is logged in).
+      ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+      CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+      # For the Codex CLI (agents: codex in .coteam/pipeline.yml).
+      OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+      # Optional, for Codex: another endpoint in place of api.openai.com (docs/install.md).
+      OPENAI_BASE_URL: ${{ secrets.OPENAI_BASE_URL }}

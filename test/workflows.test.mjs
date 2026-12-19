@@ -18,6 +18,8 @@ const read = (path) => readFileSync(join(ROOT, path), "utf8")
 const REUSABLE = ["tick", "fix", "review", "answer", "ask"].map((n) => ({ name: n, path: `.github/workflows/${n}.yml`, text: read(`.github/workflows/${n}.yml`) }))
 const CALLER = [...CALLERS, ANSWER_CALLER, ASK_CALLER].map((c) => ({ ...c, path: `templates/workflows/${c.file}`, text: read(`templates/workflows/${c.file}`) }))
 const ALL = [...REUSABLE, ...CALLER]
+// This repository's own callers: the engine working on itself (.coteam/pipeline.yml).
+const OWN = CALLERS.map((c) => ({ ...c, path: `.github/workflows/${c.file}`, text: read(`.github/workflows/${c.file}`) }))
 const code = (text) =>
   text
     .split("\n")
@@ -58,7 +60,7 @@ test("runScripts finds one-line and block scripts", () => {
 })
 
 test("the files the task names are all there, and nothing else is in the workflow directories", () => {
-  assert.deepEqual(readdirSync(join(ROOT, ".github/workflows")).sort(), ["answer.yml", "ask.yml", "ci.yml", "fix.yml", "review.yml", "tick.yml"])
+  assert.deepEqual(readdirSync(join(ROOT, ".github/workflows")).sort(), ["answer.yml", "ask.yml", "ci.yml", "fix.yml", "pipeline-fix.yml", "pipeline-review.yml", "pipeline-tick.yml", "review.yml", "tick.yml"])
   assert.deepEqual(readdirSync(join(ROOT, "templates/workflows")).sort(), ["pipeline-answer.yml", "pipeline-ask.yml", "pipeline-fix.yml", "pipeline-review.yml", "pipeline-tick.yml"])
 })
 
@@ -433,6 +435,52 @@ test("the tick caller: triggers, one concurrency group, own-bot and fork events 
   // closing, pushing and marking ready are never skipped: only comments and label changes are named
   assert.ok(!/closed|opened|synchronize|ready_for_review|workflow_run|schedule/.test(cond))
   assert.match(f.text, /Only the bot's exact login is skipped/)
+})
+
+test("this repository's own callers are the templates as the installer writes them: one release, the tick also watching ci", () => {
+  const anyRef = (t) => t.replace(/@v\d+\.\d+\.\d+$/gm, "@REF").replace(/engine_ref: v\d+\.\d+\.\d+$/gm, "engine_ref: REF")
+  // The first line says where the file came from (the template, or the installer).
+  const body = (t) => anyRef(t).split("\n").slice(1).join("\n")
+  const refs = new Set()
+  for (const f of OWN) {
+    const template = CALLER.find((c) => c.file === f.file)
+    let mine = body(f.text)
+    if (f.reusable === "tick") {
+      assert.deepEqual(JSON.parse(/^    workflows: (\[.*\])$/m.exec(f.text)[1]), ["pipeline-fix", "pipeline-review", "ci"], f.path)
+      assert.match(read(".github/workflows/ci.yml"), /^name: ci$/m, "ci is the name of this repository's CI")
+      mine = mine.replace('    workflows: ["pipeline-fix", "pipeline-review", "ci"]', '    workflows: ["pipeline-fix", "pipeline-review"]')
+    }
+    assert.equal(mine, body(template.text), `${f.path} is ${template.path} with nothing else changed`)
+    // Credentials, triggers and permissions, said again for these files.
+    const p = parseCaller(f.text)
+    assert.equal(p.uses.repo, "Tinghecui/coteam-pipeline", f.path)
+    assert.equal(p.uses.reusable, f.reusable, f.path)
+    assert.equal(p.engineRef, p.uses.ref, f.path)
+    assert.match(p.uses.ref, /^v\d+\.\d+\.\d+$/, `${f.path}: a release, never a branch`)
+    refs.add(p.uses.ref)
+    assert.deepEqual(p.triggers.toSorted(), parseCaller(template.text).triggers.toSorted(), f.path)
+    const t = code(f.text)
+    assert.ok(!/secrets:\s*inherit/.test(t), f.path)
+    assert.match(t, /^    secrets:\n      PIPELINE_APP_KEY: \$\{\{ secrets\.PIPELINE_APP_KEY \}\}$/m, f.path)
+    assert.equal(/(ANTHROPIC_API_KEY|OPENAI_API_KEY): \$\{\{ secrets\./.test(t), f.reusable !== "tick", `${f.path}: model keys go to the executor and the reviewer only`)
+    assert.match(t, /^permissions:\n  contents: read\n/m, f.path)
+  }
+  assert.equal(refs.size, 1, "one engine release in all three callers")
+})
+
+test("this repository's own config loads with its preset, keeps the workflows and the config away from the executor, and takes work from an owner's label only", () => {
+  const text = read(".coteam/pipeline.yml")
+  const config = loadConfig(text, read(`presets/${presetOf(text)}.yml`))
+  assert.ok(["off", "record"].includes(config.mode), "nothing merges by itself")
+  assert.equal(config.authorize.work.strict, true)
+  assert.ok(config.owners.length >= 1)
+  for (const p of [".github/**", ".coteam/**"]) {
+    assert.ok(config.risk.forbidden.includes(p), `forbidden: ${p}`)
+    assert.ok(config.risk.level3.includes(p), `level3: ${p}`)
+  }
+  for (const p of ["cli/core/**", "cli/roles/**", "cli/io/**", "prompts/**", "templates/**"]) assert.ok(config.risk.level3.includes(p), `level3: ${p}`)
+  assert.equal(config.merge.auto_max_level, 0)
+  assert.equal(config.self_hosted.allow_public, false)
 })
 
 test("the fix and review callers have no concurrency group (the engine's claims do that job)", () => {

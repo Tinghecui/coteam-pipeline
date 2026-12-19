@@ -1,0 +1,79 @@
+# The pipeline's configuration for this repository: the engine working on itself.
+# Every key and what it does: templates/pipeline.yml. Lists replace the preset's as a whole.
+version: 1
+preset: startup
+
+# record: write code, open pull requests, review them, never merge.
+mode: record
+base: main
+language: zh
+
+owners: [Tinghecui]
+
+# Only a work label an owner put on hands an issue over, and the run's result is pushed only
+# while that label and the issue's title and body are still what the run started from.
+authorize:
+  work:
+    strict: true
+
+# The engine has no dependencies to install; its whole check is the test suite.
+stack:
+  setup: []
+  test: "npm test"
+  check: ["npm test"]
+  ui_paths: []
+
+# Codex writes and reviews (secrets OPENAI_API_KEY, and OPENAI_BASE_URL for another endpoint).
+# With an Anthropic key or a Claude subscription instead: agents claude, and Claude models.
+agents:
+  executor: codex
+  reviewer: codex
+models:
+  executor: gpt-6-astra
+  reviewer: gpt-6-astra
+
+risk:
+  # The executor may not touch these: the pipeline's own rules and workflows stay with people.
+  forbidden:
+    - .github/**
+    - .coteam/**
+    - "**/CLAUDE.md"
+    - "**/AGENTS.md"
+  # The engine itself: a mistake here reaches every repository that runs it. Opened as a
+  # draft and released by an owner.
+  level3:
+    - "**/auth/**"
+    - "**/migrations/**"
+    - .github/**
+    - .coteam/**
+    - .claude-plugin/**
+    - cli/main.mjs
+    - cli/core/**
+    - cli/roles/**
+    - cli/io/**
+    - prompts/**
+    - templates/**
+    - presets/**
+    - package.json
+    - test/workflows.test.mjs
+  level2:
+    - cli/locales/**
+    - test/**
+
+# People merge until the review has earned trust.
+merge:
+  auto_max_level: 0
+  default_after_hours: 0
+  act_on_recommendation: false
+
+release:
+  tag: false
+
+# Codex runs are recorded at $0, so daily_usd does not hold them back: daily_runs does.
+limits:
+  max_parallel: 1
+  daily_runs: 6
+  daily_usd: 20
+
+self_hosted:
+  allow_public: false

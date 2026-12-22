@@ -56,6 +56,8 @@ export const commentRecord = (shown) => shown.map((c) => ({ id: c.id, text: text
 // Without a record (none was shown, or a version before v0.8.1 ran) nothing is read.
 export function commentsGiven(io, { issue, pr, prComments, entries, authors }) {
   const run = (entries || []).findLast((e) => e?.role === "executor" && Number(e.pr) === pr && (e.outcome === "pr" || e.outcome === "rework") && e.by !== "hook")
+  // The ledger could not be read, or not be written by that run.
+  if (!run) io.log(`review #${pr}: no ledger line of the run that wrote it, so which comments its executor was given is not on record; the reviewer is given none`)
   const record = Array.isArray(run?.comments) ? run.comments : []
   if (!record.length) return { comments: [], lost: 0 }
   let now = []

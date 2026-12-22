@@ -655,6 +655,13 @@ test("no record of what the executor was shown (none was, or an older version ra
   assert.doesNotMatch(plain, /COMMENT|comments the executor/)
 })
 
+test("the ledger has no line of the run that wrote the pull request: the reviewer is given no comments, and the log says so", () => {
+  const said = (f) => f.calls.log.filter((l) => /which comments its executor was given is not on record/.test(l)).length
+  const [none, known] = [fake(), fake({ ledger: [pushed([])] })]
+  for (const f of [none, known]) assert.equal(prepare({ pr: 7 }, f.io).go, true)
+  assert.deepEqual([said(none), said(known)], [1, 0])
+})
+
 test("the issue's comments cannot be read: the review goes ahead and the reviewer is told that some are missing", () => {
   const f = fake({ thread: new Error("HTTP 502: Bad Gateway"), ledger: [pushed([comment(1, "x", "ann")])] })
   const first = prepare({ pr: 7 }, f.io)

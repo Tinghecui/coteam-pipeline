@@ -669,6 +669,14 @@ test("the issue's comments cannot be read: the review goes ahead and the reviewe
   assert.ok(f.calls.log.some((l) => /comments of #12 were not read \(HTTP 502/.test(l)), f.calls.log.join("\n"))
 })
 
+test("everything on record reaches the reviewer, also when it is more than the ten comments of the issue: a rework is given decisions on top of them", () => {
+  const ten = Array.from({ length: 10 }, (_, i) => ({ ...comment(1, `Note ${i + 1}.`, "sam"), id: 100 + i }))
+  const two = [1, 2].map((k) => as("decision", { ...comment(2, `${mark("decision", { item: k, key: "B", by: "ann", action: "rework" })}\nDecision ${k}.`), id: 200 + k }))
+  const f = fake({ thread: ten, comments: two, ledger: [pushed([...ten, ...two], { outcome: "rework" })] })
+  const { prompt } = prepare({ pr: 7 }, f.io).order
+  assert.deepEqual(commentsIn(prompt), [...ten.map((c) => `@sam\n${c.body}`), "@pipeline-bot (decision)\nDecision 1.", "@pipeline-bot (decision)\nDecision 2."])
+})
+
 test("whose word counts is what the record says, not what the config says now; without a word on it, or with one that is not known, it is anyone else's", () => {
   const known = [as("owner", comment(1, "One.", "max")), as("decision", comment(2, "Two."))]
   const odd = ["Owner", "admin", "", 1, true, null, ["owner"], { owner: true }].map((standing, i) => ({ ...comment(3, `Odd ${i}.`, "ann"), id: 10 + i, standing }))

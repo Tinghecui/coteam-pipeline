@@ -1,7 +1,7 @@
 # Installing the pipeline by hand
 
-> **Status: `v0.8.0` is the current release, and it is young.** The engine has run end to
-> end on a small demonstration repository, and the installer once from an empty start.
+> **Status: `v0.8.1` is the current release, and it is young.** The engine has run end to
+> end on a few small repositories set up to try it, and the installer once from an empty start.
 > Expect corrections.
 
 **The quick way** is the installer skill for Claude Code, which does everything below for
@@ -36,7 +36,7 @@ You need:
   [Use a Claude subscription](#use-a-claude-subscription-instead-of-an-api-key));
 - the `gh` command line tool, logged in (`gh auth status`), for the commands below.
 
-In the commands, `ORG/REPO` is your repository, and `Tinghecui/coteam-pipeline@v0.8.0` stands
+In the commands, `ORG/REPO` is your repository, and `Tinghecui/coteam-pipeline@v0.8.1` stands
 for the engine repository and the release you install.
 
 ## 1. Create the GitHub App (the bot's identity)
@@ -127,8 +127,8 @@ From the engine repository, at the release you install:
 
 Keep the file names: the engine starts the workflows by these names.
 
-In each workflow, replace `Tinghecui/coteam-pipeline` with the engine repository and `v0.8.0`
-with the release, in **both** places (`uses: ...@v0.8.0` and `engine_ref: v0.8.0`). The two
+In each workflow, replace `Tinghecui/coteam-pipeline` with the engine repository and `v0.8.1`
+with the release, in **both** places (`uses: ...@v0.8.1` and `engine_ref: v0.8.1`). The two
 must be equal: the first picks the workflow, the second the code it runs. Use a release tag
 or a full commit SHA, not a branch, so that the pipeline changes only when you change it.
 
@@ -184,7 +184,7 @@ The doctor checks the installation and prints one line per check with what to do
 Run it on your machine, in a checkout of your repository, with a checkout of the engine next to it:
 
 ```sh
-git clone --depth 1 --branch v0.8.0 https://github.com/Tinghecui/coteam-pipeline ../coteam-pipeline
+git clone --depth 1 --branch v0.8.1 https://github.com/Tinghecui/coteam-pipeline ../coteam-pipeline
 GITHUB_REPOSITORY=ORG/REPO PIPELINE_TOKEN="$(gh auth token)" node ../coteam-pipeline/cli/main.mjs doctor
 ```
 
@@ -354,7 +354,7 @@ two each.
 3. On that machine, as that user, run the machine check:
 
    ```sh
-   git clone --depth 1 --branch v0.8.0 https://github.com/Tinghecui/coteam-pipeline ~/coteam-pipeline
+   git clone --depth 1 --branch v0.8.1 https://github.com/Tinghecui/coteam-pipeline ~/coteam-pipeline
    node ~/coteam-pipeline/cli/main.mjs doctor --runner --try                 # add --cli codex (or --cli claude,codex) for Codex
    ```
 
@@ -997,8 +997,8 @@ still runs each of them as one job. See "Known gaps" below for what that means.)
 
 ## Threat model and known gaps
 
-Read this as a statement of design, not of experience: the pipeline has run on one
-demonstration repository, and nobody has tried to attack it.
+Read this as a statement of design, not of experience: the pipeline has run on a few small
+repositories set up to try it, and nobody has tried to attack it.
 
 **What is assumed.** The agent reads text that an attacker may have written: an issue, a
 comment, a file in the repository, the output of a test. Such text can talk the agent into
@@ -1112,8 +1112,8 @@ engine at the ref you pinned, GitHub and Anthropic are trusted.
   can spend your subscription's usage, and send its login elsewhere, the same way it can
   the API key. `limits.daily_runs` caps what the pipeline itself starts.
 
-**Upgrading.** From `v0.1.0` up to `v0.7.1`: change the version in your three
-workflow files (twice in each: `uses: ...@` and `engine_ref`). That is all `v0.8.0` needs
+**Upgrading.** From `v0.1.0` up to `v0.8.0`: change the version in your three
+workflow files (twice in each: `uses: ...@` and `engine_ref`). That is all `v0.8.1` needs
 unless you use Codex (see [Use Codex](#use-codex-as-the-executor-or-the-reviewer)). From
 before `v0.3.0`, the first round then opens the status board (create the `pipeline:board` label first, or let the
 doctor's `--fix` do it; the tick creates it otherwise). To use a subscription token or a
@@ -1150,7 +1150,12 @@ it is opened only with `opened` and `reopened` among the tick caller's `pull_req
 (otherwise in a later round), both as in the new template. `labels.ask` and `labels.feature`
 (see `templates/pipeline.yml`) need `owners` and a new caller: copy
 `templates/workflows/pipeline-ask.yml` too. The `clock` command can start
-rounds from a machine of your own ([A clock of your own](#a-clock-of-your-own)).
+rounds from a machine of your own ([A clock of your own](#a-clock-of-your-own)). `v0.8.1` has no
+new keys: the reviewer is given the comments on the issue that the executor was given, and only
+an owner's comments still change what an issue asks for; the executor used to go by everyone's
+alike ([Write the first issue](#7-write-the-first-issue)). Which comments they were is recorded
+when the executor pushes, so a pull request an earlier version wrote is reviewed without them,
+as before, until the executor runs on it again.
 
 **What to do with this:**
 

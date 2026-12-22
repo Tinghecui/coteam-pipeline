@@ -14,7 +14,7 @@ project see nothing of your code or credentials.
 
 ## Status
 
-**The current release is `v0.8.0`. It is young.**
+**The current release is `v0.8.1`. It is young.**
 
 The engine (`cli/`), the reusable workflows and the templates have run end to end on a
 small public demonstration repository, with the real Claude Code CLI and the real GitHub
@@ -76,8 +76,26 @@ about the code in a comment or drafts a feature request into a spec issue (a spe
 has approved is then held to that version); work handed over only by the label of an owner
 or someone listed, and held to the issue as it was then; a review, as their commit status, of
 pull requests people open; the writer and the reviewer kept apart by the models they are set
-to run rather than by their CLIs; and risk rules for the files a change adds. So far it is
-tested in the test suite; the demonstration repository has not run this release yet.
+to run rather than by their CLIs; and risk rules for the files a change adds. On 2026-12-19 it
+ran, in `record` mode and with Codex as executor and reviewer, on two repositories other than
+the public demonstration repository above: a private one with a small Node project, and a
+public test copy of this repository. Seen there: a change sent back once, then
+approved and merged by hand; an issue without the label left alone, and one whose label did not
+count (tried by taking the person who had put it on off the list of owners for that test); a
+result thrown away because the label was taken off meanwhile; a change to the engine's own core
+opened as a draft and put to an owner. Of the new keys only `authorize.work` and `language` were
+on there; the others are tested only in the test suite so far.
+
+`v0.8.1` is one fix and adds no keys. The executor reads the comments on an issue, the reviewer
+read only its title and body and could send back as unrequested what an owner had asked for in a
+comment. The reviewer is now given the comments the executor was given, and both are told what
+they count for: an owner's adds to the issue or changes it, anyone else's is background
+([more](docs/install.md#7-write-the-first-issue)). On 2026-12-22 its candidate ran on the private
+repository above, in `record` mode, with `authorize.work.strict` on and Codex as executor and
+reviewer: one documentation issue, to which an owner added a requirement in a comment before
+putting the label on. The executor did what the comment asked, and the reviewer was given that
+comment and approved; a comment written after the label reached neither. A rework, a spec issue
+and comments by people who are not owners are tested only in the test suite so far.
 
 What has not been verified: a codebase of real size, or any stack but a small Node
 project; a repository owned by an organisation; answers by people who are not owners and

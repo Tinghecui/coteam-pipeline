@@ -90,8 +90,12 @@ on there; the others are tested only in the test suite so far.
 read only its title and body and could send back as unrequested what an owner had asked for in a
 comment. The reviewer is now given the comments the executor was given, and both are told what
 they count for: an owner's adds to the issue or changes it, anyone else's is background
-([more](docs/install.md#7-write-the-first-issue)). It is tested in the test suite and has not
-run on a repository yet.
+([more](docs/install.md#7-write-the-first-issue)). On 2026-12-22 its candidate ran on the private
+repository above, in `record` mode, with `authorize.work.strict` on and Codex as executor and
+reviewer: one documentation issue, to which an owner added a requirement in a comment before
+putting the label on. The executor did what the comment asked, and the reviewer was given that
+comment and approved; a comment written after the label reached neither. A rework, a spec issue
+and comments by people who are not owners are tested only in the test suite so far.
 
 What has not been verified: a codebase of real size, or any stack but a small Node
 project; a repository owned by an organisation; answers by people who are not owners and

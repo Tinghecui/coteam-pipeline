@@ -20,22 +20,11 @@ import { findMarks, hasMark, markAuthors, trustedComments } from "../core/marks.
 import { buildAnswerPrompt } from "../core/prompts.mjs"
 import { firstCli } from "../core/reviewers.mjs"
 import { ANSWERS_TEXT as TEXT } from "../core/text.mjs"
+import { isOwner } from "./thread.mjs"
 
 export const MAX_TURNS = 10
 const firstLine = (e) => String(e?.message || e).split("\n")[0].slice(0, 300)
 const lower = (s) => String(s || "").toLowerCase()
-
-// Is this login an owner? config.owners, or (when that is empty) an admin or maintainer.
-function isOwner(io, login) {
-  const owners = (io.config.owners || []).map(lower)
-  if (owners.length) return owners.includes(lower(login))
-  try {
-    const p = io.gh.get(`collaborators/${encodeURIComponent(login)}/permission`)
-    return ["admin", "maintain"].includes(String(p?.role_name || p?.permission || ""))
-  } catch {
-    return false
-  }
-}
 
 // Everything that writes. o: the order.
 function writer(io, o) {

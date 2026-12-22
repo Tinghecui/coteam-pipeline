@@ -34,9 +34,10 @@ mode: record
 # The branch pull requests are opened against and merged into. Use your default branch.
 base: main
 
-# GitHub logins whose answers count on decision items, and who may release a level-3 pull
-# request. Leave empty to mean "the repository's admins and maintainers"; naming them is
-# safer and does not depend on what the bot is allowed to list.
+# GitHub logins whose answers count on decision items, who may release a level-3 pull request,
+# and whose comments on an issue add to it or change it (anyone else's are background). Leave
+# empty to mean "the repository's admins and maintainers"; naming them is safer and does not
+# depend on what the bot is allowed to list.
 owners: []
 
 # Who may hand an issue to the executor with the work label. Off by default: a work label
@@ -45,9 +46,9 @@ owners: []
 # authorize:
 #   work:
 #     # true: only the newest time the label was put on counts, by an owner or a login of
-#     # people below, never by a bot. The executor is then shown only the comments written
-#     # before that, and its result is pushed only while that label and the issue's title and
-#     # body are still what the run started from. Needs owners.
+#     # people below, never by a bot. The executor, and the reviewer after it, are then shown
+#     # only the comments written before that, and the result is pushed only while that label and
+#     # the issue's title and body are still what the run started from. Needs owners.
 #     strict: false
 #     # Besides the owners, these logins may hand work over (with strict: true only).
 #     people: []

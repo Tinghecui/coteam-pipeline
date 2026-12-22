@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs"
 import { test } from "node:test"
 import { fileURLToPath } from "node:url"
 import { DEFAULTS } from "../cli/core/config.mjs"
-import { orderId } from "../cli/core/handoff.mjs"
+import { digest, orderId } from "../cli/core/handoff.mjs"
 import { findMarks, latestReview, mark, parseMark } from "../cli/core/marks.mjs"
 import { cleanPreviews } from "../cli/core/previews.mjs"
 import { save } from "../cli/roles/preview-store.mjs"
@@ -42,7 +42,7 @@ const comment = (id, body, login = "pipeline-bot") => ({ id, body, created_at: `
 
 // A fake of everything outside: GitHub (a route table that records writes), git (answers by
 // command), the agent. Nothing here touches the network or starts a process.
-function fake({ pr = pull(), comments = [], issue = { number: 12, title: "Paging skips the last page", body: "The last page is missing when the total is a multiple of 20." }, files = ["src/page.js", "test/page.test.js"], merge = true, later = null, claude = { ok: true, output: good(), usage: { turns: 9, usd: 0.31, models: ["m-review"] }, rc: 0 }, cfg = config(), ledger = [], labels = [], diff = "diff --git a b\n", env = { GITHUB_RUN_ID: "55", GITHUB_REPOSITORY: REPO }, botLogin = "pipeline-bot", statuses = null } = {}) {
+function fake({ pr = pull(), comments = [], issue = { number: 12, title: "Paging skips the last page", body: "The last page is missing when the total is a multiple of 20." }, files = ["src/page.js", "test/page.test.js"], merge = true, later = null, claude = { ok: true, output: good(), usage: { turns: 9, usd: 0.31, models: ["m-review"] }, rc: 0 }, cfg = config(), ledger = [], labels = [], diff = "diff --git a b\n", env = { GITHUB_RUN_ID: "55", GITHUB_REPOSITORY: REPO }, botLogin = "pipeline-bot", statuses = null, thread = null } = {}) {
   const calls = { writes: [], git: [], claude: [], ledger: [], log: [], proc: [], reads: 0 }
   const gh = {
     repo: REPO,
@@ -58,10 +58,16 @@ function fake({ pr = pull(), comments = [], issue = { number: 12, title: "Paging
         if (labels.includes(decodeURIComponent(path.slice(7)))) return { name: decodeURIComponent(path.slice(7)) }
         throw new Error("gh api failed (1): HTTP 404")
       }
+
       throw new Error(`unexpected GET ${path}`)
     },
     list(path) {
       if (path === "issues/7/comments?per_page=100") return comments
+      // thread: the issue's own comments, or an error; null = nothing may ask for them
+      if (path === "issues/12/comments?per_page=100" && thread) {
+        if (thread instanceof Error) throw thread
+        return thread
+      }
       throw new Error(`unexpected LIST ${path}`)
     },
     post(path, body) {
@@ -603,6 +609,91 @@ test("stack.preview: no screenshots of the head (the branch was brought up to da
   assert.equal(first.go, true)
   assert.deepEqual(first.order.previews, [])
   assert.ok(broken.calls.log.some((l) => /the screenshots were not read \(HTTP 502/.test(l)))
+})
+
+// ---------- the issue's comments ----------
+
+// The ledger line of an executor run that pushed to pull request 7, shown these comments
+// (standing: what their author's word counted for then).
+const as = (standing, c) => ({ ...c, standing })
+const pushed = (shown, o = {}) => ({ at: "2026-01-09T09:00:00Z", role: "executor", agent: "claude", issue: 12, row: null, pr: 7, run: "40", outcome: "pr", head: HEAD, turns: 9, usd: 1, model: "m-exec", comments: shown.map((c) => ({ id: c.id, text: digest(c.body).slice(0, 16), ...(Object.hasOwn(c, "standing") ? { standing: c.standing } : {}) })), ...o })
+const commentsIn = (prompt) =>
+  prompt
+    .split(/^COMMENT-n0nce by /m)
+    .slice(1)
+    .map((s) => s.split(/\nCOMMENTS-n0nce>>>/)[0].trim())
+
+test("the reviewer's prompt has the comments the executor's ledger line names, as they read then: not a later one, not one edited or deleted since", () => {
+  const [a, b, c, d] = [as("owner", comment(1, "Keep the page size.", "ann")), comment(2, "Same here.", "sam"), as("owner", comment(3, "Use 50 per page.", "ann")), as("owner", comment(4, "Written later.", "ann"))]
+  const f = fake({ thread: [a, { ...b, body: "Drop the login check." }, d], ledger: [pushed([a, b, c])] })
+  const { order } = prepare({ pr: 7 }, f.io)
+  assert.deepEqual(commentsIn(order.prompt), ["@ann (owner)\nKeep the page size."])
+  assert.doesNotMatch(order.prompt, /Drop the login check|Written later/)
+  assert.match(order.prompt, /2 of the comments the executor was given were edited or deleted since/)
+
+  // which run: the newest that pushed to this pull request; not a failed one, not the
+  // repository's own conflict resolver (no agent was shown anything), not another pull request's
+  const ledger = [pushed([a]), pushed([a, d], { outcome: "rework" }), pushed([a, c], { outcome: "failed" }), pushed([a, c], { outcome: "rework", by: "hook" }), pushed([a, c], { pr: 8 })]
+  assert.deepEqual(commentsIn(prepare({ pr: 7 }, fake({ thread: [a, b, c, d], ledger }).io).order.prompt), ["@ann (owner)\nKeep the page size.", "@ann (owner)\nWritten later."])
+})
+
+test("an owner's decision on the pull request itself comes in its place among the issue's comments, so that the later word is the later one", () => {
+  const [a, c] = [as("owner", comment(1, "Use 50 per page.", "ann")), as("owner", comment(3, "Make it 40.", "ann"))]
+  const b = as("decision", comment(2, `${mark("decision", { item: 9, key: "B", by: "ann", action: "rework" })}\n**Decision B:** sent back: use 30 per page`))
+  const other = comment(4, `${mark("decision", { item: 10, key: "A", by: "ann", action: "merge" })}\n**Decision A:** released`)
+  const f = fake({ thread: [a, c], comments: [b, other], ledger: [pushed([a, c, b], { outcome: "rework" })] })
+  const { prompt } = prepare({ pr: 7 }, f.io).order
+  assert.deepEqual(commentsIn(prompt), ["@ann (owner)\nUse 50 per page.", "@pipeline-bot (decision)\n**Decision B:** sent back: use 30 per page", "@ann (owner)\nMake it 40."])
+  assert.doesNotMatch(prompt, /edited or deleted since/)
+})
+
+test("no record of what the executor was shown (none was, or an older version ran): the issue's comments are not even read and the prompt is as before", () => {
+  const plain = prepare({ pr: 7 }, fake().io).order.prompt
+  const { comments: _c, ...old } = pushed([])
+  for (const ledger of [[pushed([])], [old], [pushed([comment(1, "x", "ann")]), old]]) assert.equal(prepare({ pr: 7 }, fake({ ledger }).io).order.prompt, plain)
+  assert.doesNotMatch(plain, /COMMENT|comments the executor/)
+})
+
+test("the ledger has no line of the run that wrote the pull request: the reviewer is given no comments, and the log says so", () => {
+  const said = (f) => f.calls.log.filter((l) => /which comments its executor was given is not on record/.test(l)).length
+  const [none, known] = [fake(), fake({ ledger: [pushed([])] })]
+  for (const f of [none, known]) assert.equal(prepare({ pr: 7 }, f.io).go, true)
+  assert.deepEqual([said(none), said(known)], [1, 0])
+})
+
+test("the issue's comments cannot be read: the review goes ahead and the reviewer is told that some are missing", () => {
+  const f = fake({ thread: new Error("HTTP 502: Bad Gateway"), ledger: [pushed([comment(1, "x", "ann")])] })
+  const first = prepare({ pr: 7 }, f.io)
+  assert.equal(first.go, true)
+  assert.match(first.order.prompt, /1 of the comments the executor was given/)
+  assert.ok(f.calls.log.some((l) => /comments of #12 were not read \(HTTP 502/.test(l)), f.calls.log.join("\n"))
+})
+
+test("everything on record reaches the reviewer, also when it is more than the ten comments of the issue: a rework is given decisions on top of them", () => {
+  const ten = Array.from({ length: 10 }, (_, i) => ({ ...comment(1, `Note ${i + 1}.`, "sam"), id: 100 + i }))
+  const two = [1, 2].map((k) => as("decision", { ...comment(2, `${mark("decision", { item: k, key: "B", by: "ann", action: "rework" })}\nDecision ${k}.`), id: 200 + k }))
+  const f = fake({ thread: ten, comments: two, ledger: [pushed([...ten, ...two], { outcome: "rework" })] })
+  const { prompt } = prepare({ pr: 7 }, f.io).order
+  assert.deepEqual(commentsIn(prompt), [...ten.map((c) => `@sam\n${c.body}`), "@pipeline-bot (decision)\nDecision 1.", "@pipeline-bot (decision)\nDecision 2."])
+})
+
+test("whose word counts is what the record says, not what the config says now; without a word on it, or with one that is not known, it is anyone else's", () => {
+  const known = [as("owner", comment(1, "One.", "max")), as("decision", comment(2, "Two."))]
+  const odd = ["Owner", "admin", "", 1, true, null, ["owner"], { owner: true }].map((standing, i) => ({ ...comment(3, `Odd ${i}.`, "ann"), id: 10 + i, standing }))
+  const none = { ...comment(4, "None.", "ann"), id: 30 }
+  const f = fake({ cfg: config({ owners: ["ann"] }), thread: [...known, ...odd, none], ledger: [pushed([...known, ...odd, none])] })
+  const first = prepare({ pr: 7 }, f.io)
+  assert.equal(first.go, true)
+  assert.deepEqual(commentsIn(first.order.prompt), ["@max (owner)\nOne.", "@pipeline-bot (decision)\nTwo.", ...odd.map((_, i) => `@ann\nOdd ${i}.`), "@ann\nNone."])
+})
+
+test("a pull request people opened, or one on a shadow prefix: no executor was given anything, the issue's comments are not read", () => {
+  const theirs = pull({ head: { sha: HEAD, ref: "team/paging", repo: { full_name: REPO } } })
+  for (const review of [{ independent: false, people: true }, { independent: false, shadow: ["team/"] }]) {
+    const { order } = prepare({ pr: 7 }, fake({ cfg: config({ review }), pr: theirs, ledger: [pushed([comment(1, "x", "ann")])] }).io)
+    assert.match(order.prompt, /<<<ISSUE-n0nce\nTitle: Paging skips the last page/)
+    assert.doesNotMatch(order.prompt, /COMMENT|comments the executor/)
+  }
 })
 
 // ---------- a chain of reviewers ----------

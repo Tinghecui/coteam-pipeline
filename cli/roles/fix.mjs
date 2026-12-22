@@ -32,11 +32,12 @@ import { agentCooldown, budget } from "../core/ledger.mjs"
 import { activeClaims, believedReviews, branchFor, countSince, findMarks, isAfter, issueOfBranch, lastDecision, latestReview, mark, markAuthors, noClosing, releaseClaim, reworkObsolete, rowOfBranch, takesIssue, trustedComments } from "../core/marks.mjs"
 import { forbiddenHits, globRe, nameStatus, pathLevel, withPatches } from "../core/policy.mjs"
 import { MAX_IMAGE_BYTES, cleanPreviews, previewBranch, previewFolder, previewSection } from "../core/previews.mjs"
-import { BODY_CUT, buildExecutorPrompt, cut, fence, prBody } from "../core/prompts.mjs"
+import { BODY_CUT, buildExecutorPrompt, cut, fence, humanComments, prBody } from "../core/prompts.mjs"
 import { parseSpec, specProgress } from "../core/spec.mjs"
 import { T as CORE } from "../core/text.mjs"
 import { FIX_TEXT as TEXT, taskName as item } from "../core/text.mjs"
 import { save as saveShots } from "./preview-store.mjs"
+import { commentRecord, decisionsGiven, weigher } from "./thread.mjs"
 
 // The agent's turn limit. The time limit (limits.executor_minutes) is the one that normally ends a run.
 export const MAX_TURNS = 400
@@ -309,7 +310,7 @@ function collectFeedback(c, pre, mergedBase) {
   const review = latestReview(pre.reviews)
   if (review?.sha === c.sha) parts.push(`${TEXT.fb.review(review.verdict)}\n\n${stripMarks(pre.reviews.find((x) => x.id === review.id)?.body)}`)
   else parts.push(TEXT.fb.noReview(review?.sha || ""))
-  const people = pre.prComments.filter((x) => /<!-- pipeline-decision /.test(String(x.body || ""))).slice(-3)
+  const people = decisionsGiven(pre.prComments)
   if (people.length) parts.push(`${TEXT.fb.people}\n\n${people.map((x) => stripMarks(x.body)).join("\n\n-----\n\n")}`)
   try {
     const runs = ciRuns(gh.get(`commits/${c.sha}/check-runs?per_page=100`)?.check_runs, config.status_context).filter((r) => ["failure", "timed_out"].includes(r.conclusion) && !isBaseCheck(config, r.name))
@@ -496,11 +497,17 @@ function plan(c, pre, order) {
   // authorize.work: the agent reads the comments the hand-over covers, and the order records
   // who handed the issue over and what of it was given (publish checks both again).
   const given = pre.auth ? commentsBefore(pre.comments, pre.auth, c.authors) : pre.comments
+  // Those of them the prompt shows, and whose word each is. The order carries both, and the same
+  // of the decisions on the pull request a rework is given, for the ledger line of what is
+  // pushed: the reviewer is given the same (cli/roles/thread.mjs).
+  const weigh = weigher(io, c.authors)
+  const shown = humanComments(given).map((x) => weigh(x.comment))
+  const record = commentRecord([...shown, ...decisionsGiven(pre.prComments).map(weigh)])
   const prompt = buildExecutorPrompt({
     template: io.fs.read(`${io.home}/prompts/executor.md`),
     config,
     issue,
-    comments: given,
+    comments: shown,
     spec: row ? spec : null,
     row,
     branch,
@@ -516,6 +523,7 @@ function plan(c, pre, order) {
     conflict: c.conflict,
     ...(c.conflictOnly ? { conflictOnly: true } : {}),
     prompt,
+    ...(record.length ? { comments: record } : {}),
     pull: pr ? { title: String(pr.title || ""), body: String(pr.body || ""), draft: Boolean(pr.draft) } : null,
     spec: row ? { rows: spec.rows.length, summary: spec.summary, ...(pre.lock ? { lock: pre.lock } : {}) } : null,
     ...(pre.auth ? { auth: pre.auth, input: { issue: issueDigest(issue), comments: given.map((x) => x.id) } } : {}),
@@ -1044,6 +1052,8 @@ function finish(c, order, res) {
     outcome,
     // The head it pushed, by which the review's models.strict finds who wrote it.
     ...(res.head ? { head: res.head } : {}),
+    // The comments its prompt showed, by which the reviewer of that head is given the same ones.
+    ...(pushed && !c.byHook && order.comments ? { comments: order.comments } : {}),
     // hooks.resolve_conflict did the work: no agent ran, and it is not one of the issue's attempts.
     // Its head holds the code of the head it merged the base into (`from`), and that one's writer.
     ...(c.byHook && outcome === "rework" ? { by: "hook", from: order.sha } : {}),

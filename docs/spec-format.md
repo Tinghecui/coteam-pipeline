@@ -133,7 +133,8 @@ them. There is no length limit to worry about: the criteria are passed on in ful
 
 What people settled, with date and name. The executor follows these and does not swap in another
 approach; the reviewer rejects a pull request that departs from them, even for something that
-looks better.
+looks better. What an owner writes in a comment on the issue counts the same way for the rows
+started after it, and the later word holds.
 
 ### Open questions
 

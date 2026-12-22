@@ -85,8 +85,9 @@ export const DEFAULTS = deepFreeze({
   // Who may start paid work, per way in. work.strict: false = a work label is enough, whoever put
   // it on (as before); true = only the newest `labeled` event of a work label counts, made by an
   // owner or one of work.people and never by a bot. The executor is then shown only the comments
-  // written before that event, and its result is pushed only while that event and the issue's
-  // title and body are still what the run started from (cli/core/authorize.mjs).
+  // written before that event (and the reviewer the same ones: cli/roles/thread.mjs), and its
+  // result is pushed only while that event and the issue's title and body are still what the run
+  // started from (cli/core/authorize.mjs).
   // ask.people: a question (labels.ask) is always held to the same rule; besides the owners,
   // these logins may put that label on. Empty = the owners only.
   // feature.people: the same for a feature request (labels.feature): who may have a spec drafted.

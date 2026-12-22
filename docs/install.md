@@ -147,7 +147,9 @@ In `.coteam/pipeline.yml`, every field is explained in the file. Set at least:
 
 - `base`: your default branch;
 - `stack.setup`, `stack.test`, `stack.check`: how to install, test and lint your project;
-- `owners`: the GitHub logins who answer the pipeline's questions;
+- `owners`: the GitHub logins who answer the pipeline's questions, and whose comments on an issue
+  add to it or change it ([step 7](#7-write-the-first-issue)); empty: the repository's admins and
+  maintainers;
 - `risk.level3`: the paths where a mistake is expensive (login, payments, migrations, secrets);
 - leave `mode: record`.
 
@@ -217,6 +219,17 @@ is fixed. Then put the label `pipeline` on it.
 Only people who can label issues can hand work to the pipeline, and that is the point: an
 issue written by a stranger is not given to the agent until one of you labels it. Read an
 outsider's issue before you label it; its text becomes instructions to the agent.
+
+Comments on the issue count too. The executor is given the last ten that people wrote before
+its run started (with `authorize.work.strict`: before the label was put on), and the reviewer
+is given the same ones. What an owner writes in a comment adds to the issue or changes it,
+and the later word holds. What anyone else writes is background, for the executor too: put a
+requirement of theirs into the issue's text. An owner is a login in `owners`, or an admin or
+maintainer of the repository when that list is empty; someone who may put the label on
+(triage or write access, `authorize.work.people`) is not one for that alone. A comment written
+later reaches neither of them until the executor runs on the issue again, for a rework say
+(with `authorize.work.strict`: once the label was also taken off and put on again). One that is
+edited or deleted after the executor read it is not shown to the reviewer, who is told so.
 
 If one of you would rather do a labelled issue yourself, open your own pull request and
 write `Fixes #<issue>` in its description (or title). While that pull request is open the
@@ -558,7 +571,7 @@ review:
   such a pull request and never sends it back to an executor. A required check of yours is
   not touched.
 - The review is checked against the issue the branch names (`team/12-...`) or the one the
-  description closes ("Fixes #12"), when there is one.
+  description closes ("Fixes #12"), when there is one: its title and body, not its comments.
 - It costs what a review costs and counts toward `limits.daily_usd`. The dispatcher asks
   for three a round at most, tries a head twice, and waits two hours after a run for a pull
   request before asking again (a run can end without a comment, on a conflict with the
@@ -583,6 +596,8 @@ review:
 - Every open pull request from this repository into the base branch, not a draft, gets one
   review per head commit. Not the pipeline's own (`branch_prefix`), not those on
   `review.shadow` (they stay a second opinion) and not those on `agent_branches`.
+- The review is checked against the issue the description closes ("Fixes #12"), when there is
+  one: its title and body, not its comments.
 - The review sets the commit status (`status_context`) and the level label, and leaves its
   comment. **Approved is success at every level**; the level is only a label.
 - With `people_blocks: false` (the default) every other outcome is success too, and the
@@ -959,8 +974,9 @@ still runs each of them as one job. See "Known gaps" below for what that means.)
   to the engine, through environment variables, and the engine rejects anything that is not
   a whole number. Issue text goes to the agent inside the prompt, marked as untrusted.
 - **Who can start work**: people who can label issues (triage access and up). **Who can
-  answer decisions and release level-3 pull requests**: the `owners` in the config, or the
-  repository's admins and maintainers if that list is empty.
+  answer decisions and release level-3 pull requests, and whose comments change what an issue
+  asks for**: the `owners` in the config, or the repository's admins and maintainers if that
+  list is empty.
 - **What the agent cannot change**: the paths in `risk.forbidden` (by default the
   workflows, `.coteam/` and the agent instruction files). A change that touches them is
   refused by the publishing job before anything is pushed, and the App has no Workflows
@@ -1055,9 +1071,15 @@ engine at the ref you pinned, GitHub and Anthropic are trusted.
   word. So: your CI on the pull request is the test run that counts, not the executor's;
   and a hostile run could under-report its cost to the pipeline's budget. The spend limit
   on the key at Anthropic does not depend on the pipeline's arithmetic.
-- **The reviewer reads what the executor wrote.** The pull request's text and code are
-  input to the reviewing agent and can try to talk it into approving. The path levels, your
+- **The reviewer reads what the executor wrote**, and the issue with the comments the
+  executor was given, a stranger's among them. All of it is input to the reviewing agent and
+  can try to talk it into approving. The path levels, your
   CI and (if you set them up) branch protection rules do not depend on the reviewer's opinion.
+- **An engine that does not know its own login cannot tell its marks from typed ones.** It
+  asks GitHub for the login; this is about the case that GitHub does not say and `PIPELINE_BOT`
+  is not set (the log of `pipeline-tick` then says so). A decision that a stranger types on a
+  pull request in the form of a mark then reaches the executor of a rework as a decision, also
+  with `authorize.work.strict`. The reviewer gets it too, as background.
 - **The agent's job shares what every job of a workflow run shares.** It can replace the
   run's artifacts (which is why the order is checked by digest and the result is treated
   as hostile) and it can write to the repository's Actions cache from a run on the base

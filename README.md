@@ -14,7 +14,7 @@ project see nothing of your code or credentials.
 
 ## Status
 
-**The current release is `v0.8.0`. It is young.**
+**The current release is `v0.8.1`. It is young.**
 
 The engine (`cli/`), the reusable workflows and the templates have run end to end on a
 small public demonstration repository, with the real Claude Code CLI and the real GitHub
@@ -76,8 +76,20 @@ about the code in a comment or drafts a feature request into a spec issue (a spe
 has approved is then held to that version); work handed over only by the label of an owner
 or someone listed, and held to the issue as it was then; a review, as their commit status, of
 pull requests people open; the writer and the reviewer kept apart by the models they are set
-to run rather than by their CLIs; and risk rules for the files a change adds. So far it is
-tested in the test suite; the demonstration repository has not run this release yet.
+to run rather than by their CLIs; and risk rules for the files a change adds. It has run in
+`record` mode on a private demonstration repository and on a public test copy of this
+repository, with Codex as executor and reviewer: a change sent back once, approved and merged
+by hand; issues without the label, or labelled by someone who is not an owner, left alone; a
+result thrown away because the label was taken off meanwhile; a change to the engine's own core
+opened as a draft and put to an owner. Of the new keys only `authorize.work` and `language` were
+on there; the others are tested only in the test suite so far.
+
+`v0.8.1` is one fix and adds no keys. The executor reads the comments on an issue, the reviewer
+read only its title and body and could send back as unrequested what an owner had asked for in a
+comment. The reviewer is now given the comments the executor was given, and both are told what
+they count for: an owner's adds to the issue or changes it, anyone else's is background
+([more](docs/install.md#7-write-the-first-issue)). It is tested in the test suite and has not
+run on a repository yet.
 
 What has not been verified: a codebase of real size, or any stack but a small Node
 project; a repository owned by an organisation; answers by people who are not owners and

@@ -1240,6 +1240,28 @@ test("l. a row of a spec issue, and an owner's decision that sent a stuck issue 
   assert.deepEqual(shown(s, "executor")[1], [decision])
 })
 
+test("l. an owner's decision on the pull request that sent it back: the reviewer of the rework has it as the executor had it", async () => {
+  const w = makeWorld()
+  w.script.reviewer = (call) => ({ output: call.n === 1 ? level2() : approve(0) })
+  const n = w.as(OWNER).open("New default for entries")
+  w.as(OWNER).comment(n, "Ask me before you touch old entries.")
+  await w.drive()
+  w.as(OWNER).comment(w.items()[0].number, "B: and say so in the help text")
+  w.advance(MINUTE)
+  await w.round()
+  w.as(OWNER).comment(n, "Too late for this run.")
+  await w.drive()
+  assert.equal(w.merged().length, 1)
+
+  assert.match(w.calls.executor[1].prompt, /<<<FEEDBACK-n0nce\n[\s\S]*Every entry gets the new default and say so in the help text[\s\S]*\nFEEDBACK-n0nce>>>/)
+  const [first, second] = shown(w, "reviewer")
+  const said = `@${OWNER} (owner)\nAsk me before you touch old entries.`
+  assert.deepEqual(first, [said])
+  assert.equal(second.length, 2, JSON.stringify(second))
+  assert.equal(second[0], said)
+  assert.match(second[1], /^@coteam-pipeline\[bot\] \(decision\)\n[\s\S]*Every entry gets the new default and say so in the help text/)
+})
+
 // ---------- beyond the list: other places where the roles have to agree ----------
 
 test("j. marks typed by a random user on the issue (a claim, a finished row, a decision) change nothing for any role", async () => {

@@ -638,6 +638,16 @@ test("the reviewer's prompt has the comments the executor's ledger line names, a
   assert.deepEqual(commentsIn(prepare({ pr: 7 }, fake({ cfg, thread: [a, b, c, d], ledger }).io).order.prompt), ["@ann (owner)\nKeep the page size.", "@ann (owner)\nWritten later."])
 })
 
+test("an owner's decision on the pull request itself comes in its place among the issue's comments, so that the later word is the later one", () => {
+  const [a, c] = [comment(1, "Use 50 per page.", "ann"), comment(3, "Make it 40.", "ann")]
+  const b = comment(2, `${mark("decision", { item: 9, key: "B", by: "ann", action: "rework" })}\n**Decision B:** sent back: use 30 per page`)
+  const other = comment(4, `${mark("decision", { item: 10, key: "A", by: "ann", action: "merge" })}\n**Decision A:** released`)
+  const f = fake({ cfg: config({ owners: ["ann"] }), thread: [a, c], comments: [b, other], ledger: [pushed([a, c, b], { outcome: "rework" })] })
+  const { prompt } = prepare({ pr: 7 }, f.io).order
+  assert.deepEqual(commentsIn(prompt), ["@ann (owner)\nUse 50 per page.", "@pipeline-bot (decision)\n**Decision B:** sent back: use 30 per page", "@ann (owner)\nMake it 40."])
+  assert.doesNotMatch(prompt, /edited or deleted since/)
+})
+
 test("no record of what the executor was shown (none was, or an older version ran): the issue's comments are not even read and the prompt is as before", () => {
   const plain = prepare({ pr: 7 }, fake().io).order.prompt
   const { comments: _c, ...old } = pushed([])

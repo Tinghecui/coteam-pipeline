@@ -127,6 +127,9 @@ function makeWorld({ cfg = config(), start = "2026-11-16T04:00:00Z", botLogin = 
       reviewer: () => ({ output: approve(0) }),
     },
     now: () => new Date(clock),
+    // What GitHub says a login may do here (asked only when the config names no owners), and who asked: "<role> <login>".
+    permission: (login) => ({ role_name: login === OWNER ? "admin" : "read" }),
+    asked: [],
     advance: (ms) => {
       clock += ms
     },
@@ -173,6 +176,10 @@ function makeWorld({ cfg = config(), start = "2026-11-16T04:00:00Z", botLogin = 
       if ((m = /^actions\/workflows\/([\w.-]+)\/runs$/.exec(p))) return { workflow_runs: w.runs.filter((r) => r.workflow === m[1]).reverse() }
       if ((m = /^actions\/runs\/(\d+)\/jobs$/.exec(p))) return { total_count: 1 }
       if (p === "collaborators") return [{ login: OWNER, permissions: { admin: true } }]
+      if ((m = /^collaborators\/(.+)\/permission$/.exec(p))) {
+        w.asked.push(`${w.current?.role} ${decodeURIComponent(m[1])}`)
+        return w.permission(decodeURIComponent(m[1]), w.current?.role)
+      }
       if ((m = /^labels\/(.+)$/.exec(p))) {
         if (!w.repoLabels.has(decodeURIComponent(m[1]))) throw notFound(`label ${m[1]}`)
         return { name: decodeURIComponent(m[1]) }
@@ -1260,6 +1267,39 @@ test("l. an owner's decision on the pull request that sent it back: the reviewer
   assert.equal(second.length, 2, JSON.stringify(second))
   assert.equal(second[0], said)
   assert.match(second[1], /^@coteam-pipeline\[bot\] \(decision\)\n[\s\S]*Every entry gets the new default and say so in the help text/)
+})
+
+test("l. no owners in the config: GitHub is asked who is one when the executor starts, once per author, and the reviewer goes by that answer, also when GitHub cannot be asked any more", async () => {
+  const w = makeWorld({ cfg: config({ owners: [] }) })
+  w.permission = (login, role) => {
+    if (role !== "fix") throw new Error("gh api failed (1): HTTP 502 Bad Gateway")
+    return { role_name: { [OWNER]: "admin", max: "maintain", wes: "write" }[login] || "read" }
+  }
+  const n = w.as(OWNER).open("List loses its last entry")
+  const said = [[OWNER, "Also show the number of entries."], ["max", "Above the list."], ["wes", "In bold?"], ["sam", "Same here."], [OWNER, "Not in bold."]]
+  for (const [login, body] of said) w.as(login).comment(n, body)
+  await w.drive()
+  const expected = [`@${OWNER} (owner)\nAlso show the number of entries.`, "@max (owner)\nAbove the list.", "@wes\nIn bold?", "@sam\nSame here.", `@${OWNER} (owner)\nNot in bold.`]
+  assert.deepEqual(shown(w, "executor"), [expected])
+  assert.deepEqual(shown(w, "reviewer"), [expected])
+  assert.deepEqual(w.asked, [`fix ${OWNER}`, "fix max", "fix wes", "fix sam"])
+})
+
+test("l. GitHub cannot say whether an author is an owner when the executor starts: anyone else's word for both roles, and the log says whose, without what they wrote", async () => {
+  const w = makeWorld({ cfg: config({ owners: [] }) })
+  w.permission = (_login, role) => {
+    if (role === "fix") throw new Error("gh api failed (1): HTTP 403 Resource not accessible by integration")
+    return { role_name: "admin" }
+  }
+  const n = w.as(OWNER).open("List loses its last entry")
+  w.as(OWNER).comment(n, "Also show the number of entries.")
+  await w.drive()
+  assert.deepEqual(shown(w, "executor"), [[`@${OWNER}\nAlso show the number of entries.`]])
+  assert.deepEqual(shown(w, "reviewer"), shown(w, "executor"))
+  const said = w.logs.filter((l) => l.includes(`@${OWNER}`))
+  assert.equal(said.length, 1, w.logs.join("\n"))
+  assert.match(said[0], /not taken for an owner.*HTTP 403/)
+  assert.ok(!w.logs.some((l) => l.includes("number of entries")))
 })
 
 // ---------- beyond the list: other places where the roles have to agree ----------

@@ -42,14 +42,19 @@ export function shownComments(io, comments, authors, max) {
   })
 }
 
+// Of a pull request's comments, the decisions the executor of a rework is given (with the
+// reviewer's feedback): what an owner answered about it.
+export const decisionsGiven = (prComments) => (prComments || []).filter(isDecision).slice(-3)
+
 // What the ledger line of a run says of the comments its executor was shown.
 export const commentRecord = (shown) => shown.map((c) => ({ id: c.id, text: textId(c) }))
 
 // For the reviewer of pull request `pr`: the comments the executor was shown in the run that
-// last pushed to it (entries: the ledger), as far as they still say what they said then.
+// last pushed to it (entries: the ledger), as far as they still say what they said then, the
+// issue's and the decisions on the pull request (prComments) in the order they were written.
 // -> { comments, lost }: lost = how many were edited or deleted since, or could not be read.
 // Without a record (none was shown, or a version before v0.8.1 ran) nothing is read.
-export function commentsGiven(io, { issue, pr, entries, authors }) {
+export function commentsGiven(io, { issue, pr, prComments, entries, authors }) {
   const run = (entries || []).findLast((e) => e?.role === "executor" && Number(e.pr) === pr && (e.outcome === "pr" || e.outcome === "rework") && e.by !== "hook")
   const record = Array.isArray(run?.comments) ? run.comments : []
   if (!record.length) return { comments: [], lost: 0 }
@@ -59,10 +64,12 @@ export function commentsGiven(io, { issue, pr, entries, authors }) {
   } catch (e) {
     io.log(`review #${pr}: the comments of #${issue} were not read (${String(e?.message || e).split("\n")[0].slice(0, 300)}), reviewing without them`)
   }
-  const byId = new Map(now.map((c) => [String(c?.id), c]))
-  const same = record.flatMap((r) => {
-    const c = byId.get(String(r?.id))
-    return c && textId(c) === r.text ? [c] : []
-  })
+  const byId = new Map([...now, ...(prComments || [])].map((c) => [String(c?.id), c]))
+  const same = record
+    .flatMap((r) => {
+      const c = byId.get(String(r?.id))
+      return c && textId(c) === r.text ? [c] : []
+    })
+    .toSorted((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at) || Number(a.id) - Number(b.id))
   return { comments: shownComments(io, same, authors, record.length), lost: record.length - same.length }
 }

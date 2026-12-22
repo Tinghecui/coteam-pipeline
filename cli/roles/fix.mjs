@@ -37,7 +37,7 @@ import { parseSpec, specProgress } from "../core/spec.mjs"
 import { T as CORE } from "../core/text.mjs"
 import { FIX_TEXT as TEXT, taskName as item } from "../core/text.mjs"
 import { save as saveShots } from "./preview-store.mjs"
-import { commentRecord, shownComments } from "./thread.mjs"
+import { commentRecord, decisionsGiven, shownComments } from "./thread.mjs"
 
 // The agent's turn limit. The time limit (limits.executor_minutes) is the one that normally ends a run.
 export const MAX_TURNS = 400
@@ -310,7 +310,7 @@ function collectFeedback(c, pre, mergedBase) {
   const review = latestReview(pre.reviews)
   if (review?.sha === c.sha) parts.push(`${TEXT.fb.review(review.verdict)}\n\n${stripMarks(pre.reviews.find((x) => x.id === review.id)?.body)}`)
   else parts.push(TEXT.fb.noReview(review?.sha || ""))
-  const people = pre.prComments.filter((x) => /<!-- pipeline-decision /.test(String(x.body || ""))).slice(-3)
+  const people = decisionsGiven(pre.prComments)
   if (people.length) parts.push(`${TEXT.fb.people}\n\n${people.map((x) => stripMarks(x.body)).join("\n\n-----\n\n")}`)
   try {
     const runs = ciRuns(gh.get(`commits/${c.sha}/check-runs?per_page=100`)?.check_runs, config.status_context).filter((r) => ["failure", "timed_out"].includes(r.conclusion) && !isBaseCheck(config, r.name))
@@ -497,9 +497,11 @@ function plan(c, pre, order) {
   // authorize.work: the agent reads the comments the hand-over covers, and the order records
   // who handed the issue over and what of it was given (publish checks both again).
   const given = pre.auth ? commentsBefore(pre.comments, pre.auth, c.authors) : pre.comments
-  // Those of them the prompt shows. The order carries which they are for the ledger line of what
-  // is pushed: the reviewer is given the same ones (cli/roles/thread.mjs).
+  // Those of them the prompt shows. The order carries which they are, and which decisions on the
+  // pull request a rework is given, for the ledger line of what is pushed: the reviewer is given
+  // the same ones (cli/roles/thread.mjs).
   const shown = shownComments(io, given, c.authors)
+  const record = commentRecord([...shown, ...decisionsGiven(pre.prComments)])
   const prompt = buildExecutorPrompt({
     template: io.fs.read(`${io.home}/prompts/executor.md`),
     config,
@@ -520,7 +522,7 @@ function plan(c, pre, order) {
     conflict: c.conflict,
     ...(c.conflictOnly ? { conflictOnly: true } : {}),
     prompt,
-    ...(shown.length ? { comments: commentRecord(shown) } : {}),
+    ...(record.length ? { comments: record } : {}),
     pull: pr ? { title: String(pr.title || ""), body: String(pr.body || ""), draft: Boolean(pr.draft) } : null,
     spec: row ? { rows: spec.rows.length, summary: spec.summary, ...(pre.lock ? { lock: pre.lock } : {}) } : null,
     ...(pre.auth ? { auth: pre.auth, input: { issue: issueDigest(issue), comments: given.map((x) => x.id) } } : {}),

@@ -150,7 +150,7 @@ test("zh: a spec issue in the Chinese format reads; the English format still rea
 test("zh: the models are told to write Chinese and how this repository names the sections; en prompts say nothing about language", () => {
   const config = { base: "main", stack: { setup: [], test: "make test", check: [] }, risk: { forbidden: [".github/**"] }, branch_prefix: "pipeline/", labels: { work: "pipeline" } }
   const issue = { number: 3, title: "存不上", body: "点保存没反应。" }
-  const exec = () => buildExecutorPrompt({ template: read("executor.md"), config, issue, comments: [], branch: "pipeline/3-x", base: "0123456789ab", nonce: "n", today: "2026-12-09" })
+  const exec = (o = {}) => buildExecutorPrompt({ template: read("executor.md"), config, issue, comments: [], branch: "pipeline/3-x", base: "0123456789ab", nonce: "n", today: "2026-12-09", ...o })
   const review = (o = {}) => buildReviewPrompt({ template: read("reviewer.md"), config, pr: { number: 60, title: "接上保存", body: "Fixes #3", labels: [] }, issue, diffStat: " a | 1 +", nonce: "n", ...o })
   const answer = () => buildAnswerPrompt({ template: read("answerer.md"), item: { number: 8, body: "问", options: [{ key: "A", what: "合", action: "merge" }] }, does: { merge: "merges it" }, answer: { by: "o", body: "合吧" }, nonce: "n" })
   assert.equal(languageNote(), "")
@@ -172,6 +172,11 @@ test("zh: the models are told to write Chinese and how this repository names the
     assert.match(p, /## Acceptance criteria\n\n1\. 字段存下来了。/)
     assert.match(p, /## Decisions\n\n1\. 默认关。/)
     assert.match(p, /## Out of scope\n\n1\. 不做手机端。/)
+    // the comments, in both prompts, are set apart and marked the same way in every language
+    const comments = [{ body: "标题为空时才这样。", user: { login: "sam" } }, { body: "手机端先不动。", user: { login: "ann" }, standing: "owner" }]
+    const text = "COMMENT-n by @sam\n标题为空时才这样。\n\nCOMMENT-n by @ann (owner)\n手机端先不动。\n"
+    assert.ok(review({ comments }).includes(`<<<COMMENTS-n\n${text}COMMENTS-n>>>\n`))
+    assert.ok(exec({ comments }).endsWith(`${text}ISSUE-n>>>\n`))
   })
 })
 

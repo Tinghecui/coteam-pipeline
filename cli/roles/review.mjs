@@ -32,6 +32,7 @@ import { modelCheck, modelId, pickIndependent, pickReviewer, reviewerChain } fro
 import { parseSpec } from "../core/spec.mjs"
 import { load as loadShots } from "./preview-store.mjs"
 import { specHold } from "./spec-gate.mjs"
+import { commentsGiven } from "./thread.mjs"
 
 // A diff larger than this is not given to the reviewer: it could not read all of it, and a
 // verdict on half a diff is worse than none. An owner looks instead.
@@ -455,6 +456,9 @@ export function prepare(opts, io) {
         io.log(`review #${number}: issue #${issue} not readable (${firstLine(e)}), reviewing without it`)
       }
     }
+    // The comments of the issue the executor was given (cli/roles/thread.mjs). No executor wrote a
+    // pull request people opened: that one is checked against the issue's title and body, as before.
+    const given = kind === "managed" && issueObj ? commentsGiven(io, { issue, pr: number, entries, authors }) : { comments: [], lost: 0 }
     // ---- the screenshots of this head (stack.preview), or the ones its description shows ----
     // The folder they go in must not be a path of the change itself (a file, or a link that
     // would point the writes elsewhere): then the reviewer goes without them.
@@ -478,6 +482,8 @@ export function prepare(opts, io) {
       config,
       pr: { number, title: pr.title, body: pr.body, labels: labelNames(pr) },
       issue: issueObj ? { number: issue, title: issueObj.title, body: issueObj.body } : null,
+      comments: given.comments,
+      commentsLost: given.lost,
       spec,
       row: specRow,
       diffStat,

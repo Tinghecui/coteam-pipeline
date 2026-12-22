@@ -37,6 +37,7 @@ import { parseSpec, specProgress } from "../core/spec.mjs"
 import { T as CORE } from "../core/text.mjs"
 import { FIX_TEXT as TEXT, taskName as item } from "../core/text.mjs"
 import { save as saveShots } from "./preview-store.mjs"
+import { commentRecord, shownComments } from "./thread.mjs"
 
 // The agent's turn limit. The time limit (limits.executor_minutes) is the one that normally ends a run.
 export const MAX_TURNS = 400
@@ -496,11 +497,14 @@ function plan(c, pre, order) {
   // authorize.work: the agent reads the comments the hand-over covers, and the order records
   // who handed the issue over and what of it was given (publish checks both again).
   const given = pre.auth ? commentsBefore(pre.comments, pre.auth, c.authors) : pre.comments
+  // Those of them the prompt shows. The order carries which they are for the ledger line of what
+  // is pushed: the reviewer is given the same ones (cli/roles/thread.mjs).
+  const shown = shownComments(io, given, c.authors)
   const prompt = buildExecutorPrompt({
     template: io.fs.read(`${io.home}/prompts/executor.md`),
     config,
     issue,
-    comments: given,
+    comments: shown,
     spec: row ? spec : null,
     row,
     branch,
@@ -516,6 +520,7 @@ function plan(c, pre, order) {
     conflict: c.conflict,
     ...(c.conflictOnly ? { conflictOnly: true } : {}),
     prompt,
+    ...(shown.length ? { comments: commentRecord(shown) } : {}),
     pull: pr ? { title: String(pr.title || ""), body: String(pr.body || ""), draft: Boolean(pr.draft) } : null,
     spec: row ? { rows: spec.rows.length, summary: spec.summary, ...(pre.lock ? { lock: pre.lock } : {}) } : null,
     ...(pre.auth ? { auth: pre.auth, input: { issue: issueDigest(issue), comments: given.map((x) => x.id) } } : {}),
@@ -1044,6 +1049,8 @@ function finish(c, order, res) {
     outcome,
     // The head it pushed, by which the review's models.strict finds who wrote it.
     ...(res.head ? { head: res.head } : {}),
+    // The comments its prompt showed, by which the reviewer of that head is given the same ones.
+    ...(pushed && !c.byHook && order.comments ? { comments: order.comments } : {}),
     // hooks.resolve_conflict did the work: no agent ran, and it is not one of the issue's attempts.
     // Its head holds the code of the head it merged the base into (`from`), and that one's writer.
     ...(c.byHook && outcome === "rework" ? { by: "hook", from: order.sha } : {}),

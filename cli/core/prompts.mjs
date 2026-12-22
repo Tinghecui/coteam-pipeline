@@ -65,19 +65,21 @@ const bullets = (items) => (items.length ? items.map((x) => `  - \`${x}\``).join
 
 // Comments worth showing to a model, oldest first: what people wrote. The pipeline's own
 // bookkeeping comments (hidden marks plus a line of status) are dropped; a human decision keeps
-// its text and loses only the mark.
-export function humanComments(comments) {
+// its text and loses only the mark. `standing` is what the role said the author's word counts for
+// (cli/roles/thread.mjs), `comment` the comment itself.
+export function humanComments(comments, max = MAX_COMMENTS) {
   return (comments || [])
-    .map((c) => ({ by: c?.user?.login || c?.by || "", raw: clean(c?.body) }))
+    .map((c) => ({ by: c?.user?.login || c?.by || "", standing: c?.standing || "", comment: c, raw: clean(c?.body) }))
     .filter((c) => c.raw && (!/<!-- pipeline-/.test(c.raw) || /<!-- pipeline-decision /.test(c.raw)))
-    .map((c) => ({ by: c.by, body: stripMarks(c.raw) }))
+    .map(({ raw, ...c }) => ({ ...c, body: stripMarks(raw) }))
     .filter((c) => c.body)
-    .slice(-MAX_COMMENTS)
+    .slice(-max)
 }
-const commentsText = (comments) =>
-  humanComments(comments)
-    .map((c) => `${c.by ? `${T.prompt.commentBy(c.by)}\n` : ""}${cut(c.body, COMMENT_CUT)}`)
-    .join(`\n\n${T.prompt.commentSeparator}\n\n`)
+// The line a comment starts with holds the nonce: an owner's word counts for more than anyone
+// else's, so nobody may type the start of one into a comment (or into the issue). Not in the
+// language packs: only a model reads it. A deleted account is GitHub's @ghost.
+const commentMark = (nonce) => `COMMENT-${nonce} by`
+const commentsText = (list, nonce) => list.map((c) => `${commentMark(nonce)} @${c.by || "ghost"}${c.standing ? ` (${c.standing})` : ""}\n${cut(c.body, COMMENT_CUT)}`).join("\n\n")
 
 const specVars = (spec, row) => {
   const on = Boolean(spec?.isSpec && row)
@@ -106,7 +108,7 @@ export function languageNote() {
 
 // ---------- executor ----------
 
-// issue: { number, title, body }; comments: the issue's comments ({ body, user: { login } }).
+// issue: { number, title, body }; comments: the issue's comments ({ body, user: { login }, standing }).
 // spec + row: parseSpec(issue.body) and the row to do; leave both out for a single task.
 // branch: the work branch that is checked out. base: commit of config.base the branch started from
 //   (in a rework: where the PR branched off), so `git diff <base>...HEAD` is the whole PR.
@@ -118,7 +120,7 @@ export function buildExecutorPrompt({ template, config, issue, comments = [], sp
   const issueD = delimiters("ISSUE", nonce)
   const feedbackD = delimiters("FEEDBACK", nonce)
   const bodyD = delimiters("BODY", nonce)
-  const thread = commentsText(comments)
+  const thread = commentsText(humanComments(comments), nonce)
   return fillTemplate(template, {
     ...specVars(spec, row),
     issue_number: issue.number,
@@ -146,6 +148,7 @@ export function buildExecutorPrompt({ template, config, issue, comments = [], sp
     // The whole issue, spec or not: the acceptance criteria are never trimmed to fit.
     issue_body: cut(clean(issue.body) || T.prompt.emptyBody, SPEC_CUT),
     has_comments: Boolean(thread),
+    comment_mark: commentMark(nonce),
     comments: thread,
     language_note: languageNote(),
   })
@@ -156,16 +159,21 @@ export function buildExecutorPrompt({ template, config, issue, comments = [], sp
 // pr: { number, title, body, labels }; issue: the issue the PR was opened for ({ number, title,
 // body }, or null when it could not be found); spec + row as for the executor (null for a single
 // task); diffStat: `git diff --stat` of the PR, text or lines.
+// comments: the comments of the issue the executor was given (cli/roles/thread.mjs chose them, so
+// none is left out here); commentsLost: how many more it was given that can no longer be shown.
 // The reviewer's checkout is the PR's merge ref, so the template tells it to read the diff itself.
 // previews: the names of the screenshots the reviewer finds in PREVIEW_DIR (stack.preview).
 // people: the pull request is one people opened (review.people): the verdict sets its status and
 // nothing else, and the reviewer is not asked for a decision between options.
-export function buildReviewPrompt({ template, config, pr, issue = null, spec = null, row = null, diffStat = "", previews = [], nonce, people = false }) {
+export function buildReviewPrompt({ template, config, pr, issue = null, comments = [], commentsLost = 0, spec = null, row = null, diffStat = "", previews = [], nonce, people = false }) {
   const sv = specVars(spec, row)
   const section = (key) => String(sectionOf(spec?.sections, key) || "").trim() || T.prompt.notWritten
   const prD = delimiters("PR", nonce)
   const specD = delimiters("SPEC", nonce)
   const issueD = delimiters("ISSUE", nonce)
+  const commentsD = delimiters("COMMENTS", nonce)
+  const thread = issue ? commentsText(humanComments(comments, Infinity), nonce) : ""
+  const lost = issue ? commentsLost : 0
   const labels = (pr.labels || []).map((l) => (typeof l === "string" ? l : l?.name)).filter(Boolean)
   return fillTemplate(template, {
     ...sv,
@@ -185,6 +193,13 @@ export function buildReviewPrompt({ template, config, pr, issue = null, spec = n
     issue_close: issueD.close,
     issue_title: oneLine(issue?.title),
     issue_body: issue ? cut(clean(issue.body) || T.prompt.emptyBody, SPEC_CUT) : "",
+    comments_section: Boolean(thread || lost),
+    has_comments: Boolean(thread),
+    comment_mark: commentMark(nonce),
+    comments_open: commentsD.open,
+    comments_close: commentsD.close,
+    comments: thread,
+    comments_lost: lost,
     open: prD.open,
     close: prD.close,
     title: oneLine(pr.title),

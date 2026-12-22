@@ -32,12 +32,12 @@ import { agentCooldown, budget } from "../core/ledger.mjs"
 import { activeClaims, believedReviews, branchFor, countSince, findMarks, isAfter, issueOfBranch, lastDecision, latestReview, mark, markAuthors, noClosing, releaseClaim, reworkObsolete, rowOfBranch, takesIssue, trustedComments } from "../core/marks.mjs"
 import { forbiddenHits, globRe, nameStatus, pathLevel, withPatches } from "../core/policy.mjs"
 import { MAX_IMAGE_BYTES, cleanPreviews, previewBranch, previewFolder, previewSection } from "../core/previews.mjs"
-import { BODY_CUT, buildExecutorPrompt, cut, fence, prBody } from "../core/prompts.mjs"
+import { BODY_CUT, buildExecutorPrompt, cut, fence, humanComments, prBody } from "../core/prompts.mjs"
 import { parseSpec, specProgress } from "../core/spec.mjs"
 import { T as CORE } from "../core/text.mjs"
 import { FIX_TEXT as TEXT, taskName as item } from "../core/text.mjs"
 import { save as saveShots } from "./preview-store.mjs"
-import { commentRecord, decisionsGiven, shownComments } from "./thread.mjs"
+import { commentRecord, decisionsGiven, weigher } from "./thread.mjs"
 
 // The agent's turn limit. The time limit (limits.executor_minutes) is the one that normally ends a run.
 export const MAX_TURNS = 400
@@ -497,11 +497,12 @@ function plan(c, pre, order) {
   // authorize.work: the agent reads the comments the hand-over covers, and the order records
   // who handed the issue over and what of it was given (publish checks both again).
   const given = pre.auth ? commentsBefore(pre.comments, pre.auth, c.authors) : pre.comments
-  // Those of them the prompt shows. The order carries which they are, and which decisions on the
-  // pull request a rework is given, for the ledger line of what is pushed: the reviewer is given
-  // the same ones (cli/roles/thread.mjs).
-  const shown = shownComments(io, given, c.authors)
-  const record = commentRecord([...shown, ...decisionsGiven(pre.prComments)])
+  // Those of them the prompt shows, and whose word each is. The order carries both, and the same
+  // of the decisions on the pull request a rework is given, for the ledger line of what is
+  // pushed: the reviewer is given the same (cli/roles/thread.mjs).
+  const weigh = weigher(io, c.authors)
+  const shown = humanComments(given).map((x) => weigh(x.comment))
+  const record = commentRecord([...shown, ...decisionsGiven(pre.prComments).map(weigh)])
   const prompt = buildExecutorPrompt({
     template: io.fs.read(`${io.home}/prompts/executor.md`),
     config,

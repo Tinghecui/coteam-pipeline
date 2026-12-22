@@ -458,7 +458,7 @@ export function prepare(opts, io) {
     }
     // The comments of the issue the executor was given (cli/roles/thread.mjs). No executor wrote a
     // pull request people opened: that one is checked against the issue's title and body, as before.
-    const given = kind === "managed" && issueObj ? commentsGiven(io, { issue, pr: number, prComments: comments, entries, authors }) : { comments: [], lost: 0 }
+    const given = kind === "managed" && issueObj ? commentsGiven(io, { issue, pr: number, prComments: comments, entries }) : { comments: [], lost: 0 }
     // ---- the screenshots of this head (stack.preview), or the ones its description shows ----
     // The folder they go in must not be a path of the change itself (a file, or a link that
     // would point the writes elsewhere): then the reviewer goes without them.

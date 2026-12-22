@@ -5,8 +5,9 @@
 // was expected to run) when the config names one; `model` is the one it reported first. A line
 // that pushed a head names it (`head`); one of hooks.resolve_conflict (`by: "hook"`) also the
 // head it merged the base into (`from`). A line that pushed also names the comments its executor
-// was shown, when there were any (`comments`: [{ id, text }], text = the start of a digest of
-// what the comment said): the reviewer is given the same ones (cli/roles/thread.mjs).
+// was shown, when there were any (`comments`: [{ id, text, standing? }], text = the start of a
+// digest of what the comment said, standing = "owner" or "decision" when its author's word counted
+// for more than anyone's): the reviewer is given the same (cli/roles/thread.mjs).
 // plus, when the agent CLI could not be used at all (outcome "unavailable"):
 //   { unavailable: <reason code>, resets_at?: <ISO time> }
 // Budgets and the cooldown are computed from it; nothing here reads or writes the file.

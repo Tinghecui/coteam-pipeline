@@ -26,7 +26,6 @@ export const MAX_TURNS = 10
 const firstLine = (e) => String(e?.message || e).split("\n")[0].slice(0, 300)
 const lower = (s) => String(s || "").toLowerCase()
 
-
 // Everything that writes. o: the order.
 function writer(io, o) {
   const errors = []

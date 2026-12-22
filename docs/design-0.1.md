@@ -140,9 +140,11 @@ alone in both cases. Order of comments is `isAfter` (time, then comment id) for 
 `ledger.jsonl`, one JSON object per line:
 `{at, role: "executor"|"reviewer", issue, row, pr, run, outcome, turns, usd, model, merged?}`.
 The line of an executor run that pushed also names the comments its prompt showed
-(`comments: [{id, text}]`, `text` = the start of a digest of what the comment said; left out when
-there were none): the issue's, and in a rework the decisions on the pull request. The reviewer
-is given exactly those, as long as they still say the same (`cli/roles/thread.mjs`).
+(`comments: [{id, text, standing?}]`; `text` = the start of a digest of what the comment said;
+`standing` = `"owner"` or `"decision"`, left out for anyone else's; no `comments` when there were
+none): the issue's, and in a rework the decisions on the pull request. The reviewer is given
+exactly those, as long as they still say the same, with the standing they had then
+(`cli/roles/thread.mjs`).
 Executor outcomes: `pr`, `rework`, `cannot_fix`, `forbidden`, `checks_failed`, `conflict`, `failed`,
 `stale` (authorize.work: the issue changed or was handed over again before the push), `unavailable`. `unavailable` (and `skipped` / `dry`, for which no line is written today) never
 count against an issue: `countedRuns(entries, {issue,row,since})` is the one count the tick and

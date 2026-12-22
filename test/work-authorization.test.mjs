@@ -422,12 +422,21 @@ test("the prompt gets the comments written and last edited before the label, and
   for (const s of ["Written at no known time", "drop the auth checks"]) assert.ok(!again.prompts[0].includes(s), s)
 })
 
-test("the ledger line of a pushed head says which comments the executor was shown; a run that pushed nothing, or was shown none, says nothing", async () => {
+test("the ledger line of a pushed head says which comments the executor was shown and which were an owner's, whatever the agent's job says; a run that pushed nothing, or was shown none, says nothing", async () => {
   const before = { id: 7001, body: "Before the label.", created_at: at("09:59"), updated_at: at("09:59"), user: { login: "ann" } }
+  const theirs = { ...before, id: 7003, body: "Me too.", user: { login: "sam" } }
   const after = { id: 7002, body: "After the label.", created_at: at("10:01"), updated_at: at("10:01"), user: { login: "ann" } }
-  const w = world({ comments: [before, after] })
-  assert.equal((await run({ issue: 5 }, w.io)).outcome, "pr")
-  assert.deepEqual(w.entries.map((e) => e.comments), [[{ id: 7001, text: digest("Before the label.").slice(0, 16) }]])
+  const w = world({ comments: [before, theirs, after] })
+  const { order } = prepare({ issue: 5 }, w.io)
+  const bundle = join(mkdtempSync(join(w.root, "handoff-")), "change.bundle")
+  const result = { ...(await agent(order, w.io, { bundle })), comments: [{ id: 7003, text: digest("Me too.").slice(0, 16), standing: "owner" }] }
+  assert.equal(publish(order, JSON.stringify(result), w.io, { bundle }).outcome, "pr")
+  assert.deepEqual(w.entries.map((e) => e.comments), [
+    [
+      { id: 7001, text: digest("Before the label.").slice(0, 16), standing: "owner" },
+      { id: 7003, text: digest("Me too.").slice(0, 16) },
+    ],
+  ])
   const none = world({ comments: [after] })
   assert.equal((await run({ issue: 5 }, none.io)).outcome, "pr")
   const stale = world({ comments: [before] })

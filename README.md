@@ -76,10 +76,12 @@ about the code in a comment or drafts a feature request into a spec issue (a spe
 has approved is then held to that version); work handed over only by the label of an owner
 or someone listed, and held to the issue as it was then; a review, as their commit status, of
 pull requests people open; the writer and the reviewer kept apart by the models they are set
-to run rather than by their CLIs; and risk rules for the files a change adds. It has run in
-`record` mode on a private demonstration repository and on a public test copy of this
-repository, with Codex as executor and reviewer: a change sent back once, approved and merged
-by hand; issues without the label, or labelled by someone who is not an owner, left alone; a
+to run rather than by their CLIs; and risk rules for the files a change adds. On 2026-12-19 it
+ran, in `record` mode and with Codex as executor and reviewer, on two repositories other than
+the public demonstration repository above: a private one with a small Node project, and a
+public test copy of this repository. Seen there: a change sent back once, then
+approved and merged by hand; an issue without the label left alone, and one whose label did not
+count (tried by taking the person who had put it on off the list of owners for that test); a
 result thrown away because the label was taken off meanwhile; a change to the engine's own core
 opened as a draft and put to an owner. Of the new keys only `authorize.work` and `language` were
 on there; the others are tested only in the test suite so far.

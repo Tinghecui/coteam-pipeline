@@ -1151,10 +1151,11 @@ it is opened only with `opened` and `reopened` among the tick caller's `pull_req
 (see `templates/pipeline.yml`) need `owners` and a new caller: copy
 `templates/workflows/pipeline-ask.yml` too. The `clock` command can start
 rounds from a machine of your own ([A clock of your own](#a-clock-of-your-own)). `v0.8.1` has no
-new keys: the reviewer is given the comments on the issue that the executor was given
-([Write the first issue](#7-write-the-first-issue)). Which ones they were is recorded when the
-executor pushes, so a pull request an earlier version wrote is reviewed without them, as
-before, until the executor runs on it again.
+new keys: the reviewer is given the comments on the issue that the executor was given, and only
+an owner's comments still change what an issue asks for; the executor used to go by everyone's
+alike ([Write the first issue](#7-write-the-first-issue)). Which comments they were is recorded
+when the executor pushes, so a pull request an earlier version wrote is reviewed without them,
+as before, until the executor runs on it again.
 
 **What to do with this:**
 

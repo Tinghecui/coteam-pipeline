@@ -45,9 +45,9 @@ owners: []
 # authorize:
 #   work:
 #     # true: only the newest time the label was put on counts, by an owner or a login of
-#     # people below, never by a bot. The executor is then shown only the comments written
-#     # before that, and its result is pushed only while that label and the issue's title and
-#     # body are still what the run started from. Needs owners.
+#     # people below, never by a bot. The executor, and the reviewer after it, are then shown
+#     # only the comments written before that, and the result is pushed only while that label and
+#     # the issue's title and body are still what the run started from. Needs owners.
 #     strict: false
 #     # Besides the owners, these logins may hand work over (with strict: true only).
 #     people: []

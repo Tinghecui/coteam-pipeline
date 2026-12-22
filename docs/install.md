@@ -218,6 +218,14 @@ Only people who can label issues can hand work to the pipeline, and that is the 
 issue written by a stranger is not given to the agent until one of you labels it. Read an
 outsider's issue before you label it; its text becomes instructions to the agent.
 
+Comments on the issue count too. The executor is given the last ten that people wrote before
+its run started (with `authorize.work.strict`: before the label was put on), and the reviewer
+is given the same ones. What an owner writes in a comment adds to the issue or changes it,
+and the later word holds; what anyone else writes is background. A comment written later
+reaches neither of them until the executor runs on the issue again, for a rework say (with
+`authorize.work.strict`: once the label was also taken off and put on again). One that is
+edited or deleted after the executor read it is not shown to the reviewer, who is told so.
+
 If one of you would rather do a labelled issue yourself, open your own pull request and
 write `Fixes #<issue>` in its description (or title). While that pull request is open the
 pipeline leaves the issue alone: no run, no comment; the `pipeline-tick` log says so in one
@@ -558,7 +566,7 @@ review:
   such a pull request and never sends it back to an executor. A required check of yours is
   not touched.
 - The review is checked against the issue the branch names (`team/12-...`) or the one the
-  description closes ("Fixes #12"), when there is one.
+  description closes ("Fixes #12"), when there is one: its title and body, not its comments.
 - It costs what a review costs and counts toward `limits.daily_usd`. The dispatcher asks
   for three a round at most, tries a head twice, and waits two hours after a run for a pull
   request before asking again (a run can end without a comment, on a conflict with the
@@ -583,6 +591,8 @@ review:
 - Every open pull request from this repository into the base branch, not a draft, gets one
   review per head commit. Not the pipeline's own (`branch_prefix`), not those on
   `review.shadow` (they stay a second opinion) and not those on `agent_branches`.
+- The review is checked against the issue the description closes ("Fixes #12"), when there is
+  one: its title and body, not its comments.
 - The review sets the commit status (`status_context`) and the level label, and leaves its
   comment. **Approved is success at every level**; the level is only a label.
 - With `people_blocks: false` (the default) every other outcome is success too, and the
@@ -1055,8 +1065,9 @@ engine at the ref you pinned, GitHub and Anthropic are trusted.
   word. So: your CI on the pull request is the test run that counts, not the executor's;
   and a hostile run could under-report its cost to the pipeline's budget. The spend limit
   on the key at Anthropic does not depend on the pipeline's arithmetic.
-- **The reviewer reads what the executor wrote.** The pull request's text and code are
-  input to the reviewing agent and can try to talk it into approving. The path levels, your
+- **The reviewer reads what the executor wrote**, and the issue with the comments the
+  executor was given, a stranger's among them. All of it is input to the reviewing agent and
+  can try to talk it into approving. The path levels, your
   CI and (if you set them up) branch protection rules do not depend on the reviewer's opinion.
 - **The agent's job shares what every job of a workflow run shares.** It can replace the
   run's artifacts (which is why the order is checked by digest and the result is treated

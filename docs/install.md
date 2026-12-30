@@ -691,7 +691,9 @@ hooks:
 ```
 
 `round_hooks: true` adds one short job to every round (and a second one to rounds that did
-something), which on a private repository is billed like any job. A hook runs in a checkout
+something), which on a private repository is billed like any job. (On a private repository,
+`hosted_runner: ubuntu-slim` in the same `with:` puts the round's jobs on GitHub's 1-core
+machine, a third of the price per minute; each job of a round is billed at least one minute.) A hook runs in a checkout
 of the default branch and gets two things besides an ordinary environment:
 `$PIPELINE_HOOK_SECRET`, if you pass that secret (a credential of your own, for the board
 or chat the hook talks to), and `$GH_TOKEN`, the job's own token, which can read this
@@ -938,7 +940,7 @@ still runs each of them as one job. See "Known gaps" below for what that means.)
 
 | What | Where it runs | What it holds |
 |---|---|---|
-| Dispatcher (`pipeline-tick`) | A GitHub-hosted runner in your repository's Actions | The App key. No model key. Never runs the agent and never checks out a pull request's code. |
+| Dispatcher (`pipeline-tick`) | A GitHub-hosted runner in your repository's Actions (`ubuntu-latest`, or `ubuntu-slim` with `hosted_runner: ubuntu-slim`; never one of yours) | The App key. No model key. Never runs the agent and never checks out a pull request's code. |
 | Hooks of a round (`pipeline-tick-before`, `-after`; only with `round_hooks: true`) | GitHub-hosted runners, jobs of their own | No App key, no model key. Your hook's code from the default branch, the job's read-only token and, if you pass it, `PIPELINE_HOOK_SECRET`. |
 | Executor and reviewer, job 1: `prepare` | Its own runner | The App key. No model key. Reads the issue and the pull request, decides whether the run may start, writes the work order (the prompt, the commits to start from). Runs the engine and git; nothing from your repository is executed. |
 | Executor and reviewer, job 2: the agent | Its own runner: GitHub's, or one of yours (`PIPELINE_AGENT_RUNS_ON`) | The model credential of the CLI the role runs (the Anthropic key or subscription token, the OpenAI key, or the login of your machine's CLI), and the workflow's built-in token limited to reading this repository's contents (that is how it fetches the code). **No App key**: this job has nothing it could push, comment or merge with. Runs `stack.setup`, the agent, `stack.check` and `stack.preview`. |

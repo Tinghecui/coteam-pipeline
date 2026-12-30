@@ -91,6 +91,9 @@ jobs:
       # true: run hooks.round_before and hooks.round_after of .coteam/pipeline.yml, in jobs of
       # their own that never see the App's key (docs/install.md, "Hooks"). One more job a round.
       # round_hooks: true
+      # ubuntu-slim: the round's jobs on GitHub's 1-core machine, a third of the price per minute
+      # in a private repository (a round is a few dozen API calls). Only GitHub-hosted machines.
+      # hosted_runner: ubuntu-slim
     secrets:
       PIPELINE_APP_KEY: ${{ secrets.PIPELINE_APP_KEY }}
       # Optional, for the hooks of a round only: a credential of your own that they need

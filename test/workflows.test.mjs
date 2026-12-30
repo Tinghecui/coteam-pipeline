@@ -268,6 +268,8 @@ test("every job has a fixed timeout and a name the dispatcher can tell from the 
       if (j.id === "agent" && f.name === "review")
         assert.match(j.text, /^    runs-on: \$\{\{ needs\.prepare\.outputs\.agent_runs_on != '' && fromJSON\(needs\.prepare\.outputs\.agent_runs_on\) \|\| startsWith\(inputs\.agent_runs_on, '\['\) && fromJSON\(inputs\.agent_runs_on\) \|\| inputs\.agent_runs_on \|\| 'ubuntu-latest' \}\}$/m, `${f.path} ${j.id}`)
       else if (j.id === "agent") assert.match(j.text, /^    runs-on: \$\{\{ startsWith\(inputs\.agent_runs_on, '\['\) && fromJSON\(inputs\.agent_runs_on\) \|\| inputs\.agent_runs_on \|\| 'ubuntu-latest' \}\}$/m, `${f.path} ${j.id}`)
+      // The dispatcher and the hooks of a round: GitHub's machines only, the smaller one if asked for.
+      else if (f.name === "tick") assert.match(j.text, /^    runs-on: \$\{\{ inputs\.hosted_runner == 'ubuntu-slim' && 'ubuntu-slim' \|\| 'ubuntu-latest' \}\}$/m, `${f.path} ${j.id}`)
       else assert.match(j.text, /^    runs-on: ubuntu-latest$/m, `${f.path} ${j.id}`)
     }
     assert.ok(!OWN_CHECK.test("build / test"))

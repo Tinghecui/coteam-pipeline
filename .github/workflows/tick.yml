@@ -44,6 +44,10 @@ on:
         description: "Run the repository's hooks.round_before and hooks.round_after, in jobs of their own without the App's key. Costs one more job every round."
         type: boolean
         default: false
+      hosted_runner:
+        description: "The GitHub-hosted machine the round's jobs run on: ubuntu-latest (2 cores) or ubuntu-slim (1 core; a third of the price per minute in a private repository, and a round needs no more). Anything else means ubuntu-latest: these jobs never move to a machine of yours."
+        type: string
+        default: ubuntu-latest
     secrets:
       PIPELINE_APP_KEY:
         description: "The private key (PEM) of the GitHub App."
@@ -62,7 +66,7 @@ jobs:
   round_before:
     if: ${{ inputs.round_hooks }}
     name: pipeline-tick-before
-    runs-on: ubuntu-latest
+    runs-on: ${{ inputs.hosted_runner == 'ubuntu-slim' && 'ubuntu-slim' || 'ubuntu-latest' }}
     timeout-minutes: 10
     outputs:
       data: ${{ steps.hook.outputs.data }}
@@ -105,7 +109,7 @@ jobs:
     # ("<caller job> / pipeline-tick") does sit on pull request heads. The name is fixed so
     # that it can be told apart from the repository's own CI; do not rename it.
     name: pipeline-tick
-    runs-on: ubuntu-latest
+    runs-on: ${{ inputs.hosted_runner == 'ubuntu-slim' && 'ubuntu-slim' || 'ubuntu-latest' }}
     # A fixed ceiling. A round is a few dozen API calls; it never runs the agent.
     timeout-minutes: 15
     outputs:
@@ -159,7 +163,7 @@ jobs:
     needs: tick
     if: ${{ !cancelled() && inputs.round_hooks && needs.tick.outputs.summary != '' }}
     name: pipeline-tick-after
-    runs-on: ubuntu-latest
+    runs-on: ${{ inputs.hosted_runner == 'ubuntu-slim' && 'ubuntu-slim' || 'ubuntu-latest' }}
     timeout-minutes: 10
     steps:
       - name: Check out the repository
